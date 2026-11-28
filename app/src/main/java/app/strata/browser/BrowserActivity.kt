@@ -527,34 +527,44 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         fileCallback?.onReceiveValue(null)
         fileCallback = callback
         return try {
-            val intent = params.createIntent().apply {
+            // WebView's own intent passes only the first accept entry, raw (".pdf" matches nothing).
+            val types = acceptedMimeTypes(params.acceptTypes)
+            val intent = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).apply {
+                type = types.singleOrNull() ?: "*/*"
+                if (types.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
                 if (params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             }
-            val type = params.acceptTypes.joinToString()
-            val wantsMedia = type.isBlank() || type.contains("image") || type.contains("video") || type.contains("*/*")
-            if (!wantsMedia) {
+            val media = types.any { it.startsWith("image/") || it.startsWith("video/") }
+            val cameraAllowed = ContextCompat.checkSelfPermission(this, android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            // The camera is offered for photo and video fields (asking for it then), and for fields
+            // that take anything once it is allowed: a generic upload never asks for the camera.
+            if (!media && !(types.isEmpty() && cameraAllowed)) {
                 fileChooser.launch(intent)
                 return true
             }
             // Offer the camera next to the file picker; it needs the CAMERA permission and an output file.
             requestAndroidPermissions(arrayOf(android.Manifest.permission.CAMERA)) { granted ->
                 val chooser = Intent.createChooser(intent, null)
-                if (granted) runCatching {
-                    val video = type.contains("video") && !type.contains("image")
+                val capture = if (granted) runCatching {
+                    val video = types.any { it.startsWith("video/") } && types.none { it.startsWith("image/") }
                     val dir = java.io.File(cacheDir, "captures").apply { mkdirs() }
                     val file = java.io.File(dir, "capture-${System.currentTimeMillis()}.${if (video) "mp4" else "jpg"}")
                     val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
                     captureUri = uri
                     captureFile = file
-                    val capture = Intent(if (video) android.provider.MediaStore.ACTION_VIDEO_CAPTURE else android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                    Intent(if (video) android.provider.MediaStore.ACTION_VIDEO_CAPTURE else android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
                         .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
                         .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(capture))
-                }
-                runCatching { fileChooser.launch(chooser) }.onFailure {
-                    fileCallback?.onReceiveValue(null)
-                    fileCallback = null
-                }
+                }.getOrNull() else null
+                capture?.let { chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(it)) }
+                // <input capture>: straight to the camera, as in Chrome.
+                val direct = capture?.takeIf { params.isCaptureEnabled && media }
+                runCatching { fileChooser.launch(direct ?: chooser) }
+                    .recoverCatching { if (direct != null) fileChooser.launch(chooser) else throw it }
+                    .onFailure {
+                        fileCallback?.onReceiveValue(null)
+                        fileCallback = null
+                    }
             }
             true
         } catch (t: Throwable) {
@@ -756,6 +766,14 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
                 .putExtra(EXTRA_PRIVATE, privateWindow)
                 .apply { tabId?.let { putExtra(EXTRA_TAB, it) } }
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        }
+
+        /** MIME types an upload field accepts (".pdf" → application/pdf); empty means anything. */
+        fun acceptedMimeTypes(accept: Array<String>): List<String> {
+            val types = accept.flatMap { it.split(',') }.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.map { t ->
+                if (t.startsWith('.')) android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(t.removePrefix(".")) ?: "*/*" else t
+            }.distinct()
+            return if ("*/*" in types) emptyList() else types
         }
 
         /**

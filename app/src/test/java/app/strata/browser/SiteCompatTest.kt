@@ -515,4 +515,37 @@ class SiteCompatTest {
         app.engine.unregisterHost(host)
         app.settings.update { it.copy(desktopMode = DesktopMode.AUTO) }
     }
+
+    @Test
+    fun uploadFieldsOfferEveryAcceptedTypeAndOnlyPhotoFieldsAskForTheCamera() {
+        assertEquals(listOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+            BrowserActivity.acceptedMimeTypes(arrayOf(".pdf,.DOCX")))
+        assertEquals(listOf("image/png", "application/pdf"), BrowserActivity.acceptedMimeTypes(arrayOf("image/png, application/pdf")))
+        assertEquals(emptyList<String>(), BrowserActivity.acceptedMimeTypes(arrayOf("")))
+        assertEquals(emptyList<String>(), BrowserActivity.acceptedMimeTypes(arrayOf(".pdf", "*/*")))
+
+        val controller = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        val activity = controller.get()
+        shadowOf(app).denyPermissions(android.Manifest.permission.CAMERA)
+        // A job application's CV field: both document types, no camera, no permission dialog.
+        activity.showFileChooser({}, params(arrayOf(".pdf,.docx"), multiple = false))
+        val docs = shadowOf(activity).nextStartedActivityForResult.intent
+        assertEquals(Intent.ACTION_GET_CONTENT, docs.action)
+        assertEquals("*/*", docs.type)
+        assertEquals(2, docs.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.size)
+        // A field without accept: the files, without asking for the camera first.
+        activity.showFileChooser({}, params(arrayOf(""), multiple = false))
+        val any = shadowOf(activity).nextStartedActivityForResult.intent
+        assertEquals(Intent.ACTION_GET_CONTENT, any.action)
+        assertEquals("*/*", any.type)
+        // <input accept="image/*" capture>: straight to the camera once it's allowed.
+        shadowOf(app).grantPermissions(android.Manifest.permission.CAMERA)
+        activity.showFileChooser({}, params(arrayOf("image/*"), multiple = false, capture = true))
+        assertEquals(android.provider.MediaStore.ACTION_IMAGE_CAPTURE, shadowOf(activity).nextStartedActivityForResult.intent.action)
+        // Without capture: the picker, with the camera next to it.
+        activity.showFileChooser({}, params(arrayOf("image/*"), multiple = false))
+        val chooser = shadowOf(activity).nextStartedActivityForResult.intent
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        controller.pause().stop().destroy()
+    }
 }
