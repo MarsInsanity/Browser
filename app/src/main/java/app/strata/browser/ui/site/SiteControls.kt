@@ -187,6 +187,7 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
         // A launcher shortcut would keep a private page's address, title and icon, and reopen it outside Private.
         if (!c.engine.isPrivate(session.tabId)) {
             ActionRow(Icons.Rounded.AppShortcut, "Add to Home Screen") { c.siteControls = false; c.activity?.addToHomeScreen(session) }
+        ActionRow(Icons.Rounded.DeveloperMode, if (session.devTools) "Close Developer Tools" else "Developer Tools") { c.siteControls = false; c.toggleDevTools() }
         }
     }
     SitePermissions(c, session)

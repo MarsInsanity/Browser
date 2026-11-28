@@ -52,6 +52,11 @@ object Shortcuts {
         Binding("Move Split Card Right", KeyEvent.KEYCODE_DPAD_RIGHT, shift = true, active = ::inSplit) { it.moveSplitCard(1) },
         Binding("Separate All Tabs", KeyEvent.KEYCODE_U, alt = true) { it.separateSplit() },
         Binding("Find in Page", KeyEvent.KEYCODE_F) { it.openFind() },
+        // Chrome's keys (Cmd+Option+I/J/C on a Mac): Ctrl+Shift+J and C already show Downloads and copy the link.
+        Binding("Developer Tools", KeyEvent.KEYCODE_I, shift = true) { it.toggleDevTools() },
+        Binding("Developer Tools", KeyEvent.KEYCODE_I, alt = true) { it.toggleDevTools() },
+        Binding("JavaScript Console", KeyEvent.KEYCODE_J, alt = true) { it.toggleDevTools("console") },
+        Binding("Inspect Elements", KeyEvent.KEYCODE_C, alt = true) { it.toggleDevTools("elements") },
         Binding("Zoom In", KeyEvent.KEYCODE_EQUALS) { it.zoom(1) },
         Binding("Zoom In", KeyEvent.KEYCODE_PLUS) { it.zoom(1) },
         // Ctrl++ on most layouts is Ctrl+Shift+=.
@@ -86,6 +91,7 @@ object Shortcuts {
         }
         when (e.keyCode) {
             KeyEvent.KEYCODE_F5 -> { c.reload(bypass = ctrl); return true }
+            KeyEvent.KEYCODE_F12 -> { c.toggleDevTools(); return true }
             KeyEvent.KEYCODE_ESCAPE -> {
                 c.fullscreenSession()?.let { c.exitFullscreen(it); return true }
                 if (c.palette != null || c.peek != null || c.siteControls || c.findOpen || c.reader != null || c.utility != null || c.contextMenu != null) {

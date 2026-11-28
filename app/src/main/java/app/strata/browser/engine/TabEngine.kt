@@ -45,6 +45,7 @@ import androidx.webkit.Navigation
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import app.strata.browser.data.ThemeMode
 import app.strata.browser.StrataApp
 import app.strata.browser.adblock.AdblockNative
 import app.strata.browser.data.DesktopMode
@@ -236,7 +237,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val built = s.webViewActivity?.get() as? android.app.Activity
             if (built !== host.activityContext && host.activityContext is android.app.Activity && (built == null || built.isFinishing || built.isDestroyed)) unload(tabId)
         }
-        val wv = s.webView ?: create(s, host)
+        val existing = s.webView
+        val wv = existing ?: create(s, host)
         if (wv.parent !== container) {
             (wv.parent as? ViewGroup)?.removeView(wv)
             wv.setBaseContext(host.activityContext)
@@ -248,8 +250,52 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             WebSettingsCompat.setOffscreenPreRaster(wv.settings, true)
         }
         markUsed(tabId)
+        // Shown again: the address field shows what this page shows (see syncFromPage).
+        if (existing != null) syncFromPage(s, wv)
         updateDesktopMode(s, host)
         enforceLimit()
+    }
+
+    /**
+     * The address field, title and Back/Forward follow what the page itself reports. The page
+     * callbacks normally keep them current; this catches anything they missed (a restored page,
+     * a page moved between windows) whenever a page is shown, finishes loading or its window
+     * comes back, so the address field never names a page other than the one on screen.
+     */
+    private fun syncFromPage(s: TabSession, wv: WebView) {
+        if (s.webView !== wv) return
+        s.canGoBack = wv.canGoBack()
+        s.canGoForward = wv.canGoForward()
+        if (s.loading || s.error != null) return
+        // The committed entry: getUrl() already names an address the user typed while it loads.
+        val entry = runCatching { wv.copyBackForwardList().currentItem }.getOrNull() ?: return
+        val shown = entry.url ?: return
+        if (shown == s.url || !Urls.isHttp(shown)) return
+        s.url = shown
+        (entry.title?.takeIf { it.isNotBlank() } ?: wv.title?.takeIf { it.isNotBlank() })?.let { s.title = it }
+        s.favicon = app.favicons.memory(shown) ?: s.favicon
+        app.store.updateTab(s.tabId) { it.copy(url = shown, title = s.title) }
+    }
+
+    /** A window came back to the front: its pages' addresses are checked against the pages (see [syncFromPage]). */
+    fun syncWindowPages(windowId: String) {
+        for (s in sessions.values) {
+            if (s.hostWindowId != windowId) continue
+            s.webView?.let { syncFromPage(s, it) }
+        }
+    }
+
+    /**
+     * The open window showing [tabId] other than [except], if any: never a window that is closing
+     * (a Custom Tab that just handed its page to the browser) or a Custom Tab.
+     */
+    fun openWindowShowing(tabId: String, except: String): String? {
+        val id = sessions[tabId]?.hostWindowId?.takeIf { it != except } ?: return null
+        val host = hosts[id] ?: return null
+        if (host.isCustomTab) return null
+        val activity = host.activityContext as? android.app.Activity
+        if (activity != null && (activity.isFinishing || activity.isDestroyed)) return null
+        return id
     }
 
     fun detach(tabId: String, container: FrameLayout) {
@@ -418,13 +464,30 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 s.pageUrlForBlocking = url
                 s.levelCache = levelFor(s.tabId, url)
                 val restored = restoreState(s.tabId)?.let { runCatching { wv.restoreState(it) }.getOrNull() }
+                val pending = s.pendingUrl
                 if (restored == null || restored.size == 0) {
-                    if (url != Urls.NEW_TAB) load(s, url, host)
+                    s.pendingUrl = null
+                    val first = pending ?: url
+                    if (first != Urls.NEW_TAB) load(s, first, host)
                 } else {
                     // Nothing is in the back/forward cache after a restore: the neighbouring entries
                     // (also reached by page-initiated history.back()) load as fresh documents.
                     prepareHistory(s, restored, (0 until restored.size).sortedBy { kotlin.math.abs(it - restored.currentIndex) }.take(RESTORED_ENTRIES))
-                    if (navigateTo != null && navigateTo != Urls.NEW_TAB) load(s, navigateTo, host)
+                    // An address given while the tab was unloaded goes on from the restored pages.
+                    // Otherwise the restored page is what shows, and the address field follows it
+                    // (never an older or newer address over it).
+                    s.pendingUrl = null
+                    val next = (navigateTo ?: pending)?.takeIf { it != Urls.NEW_TAB }
+                    if (next != null) load(s, next, host)
+                    else restored.currentItem?.let { item ->
+                        item.title?.takeIf { it.isNotBlank() }?.let { s.title = it }
+                        item.url?.takeIf { Urls.isHttp(it) && it != s.url }?.let { shown ->
+                            s.url = shown
+                            app.store.updateTab(s.tabId) { it.copy(url = shown, title = s.title) }
+                        }
+                    }
+                    s.canGoBack = restored.currentIndex > 0 || next != null
+                    s.canGoForward = restored.currentIndex < restored.size - 1 && next == null
                 }
             }
         }
@@ -605,6 +668,49 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     }
 
     private val blobIo by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+
+    // ---- Developer tools ------------------------------------------------------------------
+    // Eruda (bundled in assets/js, MIT): Elements, Console, Network, Resources, Sources and Info
+    // inside the page. Desktop Chrome's DevTools reach pages through Remote debugging instead.
+
+    @Volatile private var devToolsSource: String? = null
+
+    private fun withDevToolsSource(done: (String) -> Unit) {
+        devToolsSource?.let { done(it); return }
+        blobIo.execute {
+            val src = runCatching { app.assets.open("js/eruda.js").bufferedReader().use { it.readText() } }.getOrNull() ?: return@execute
+            devToolsSource = src
+            main.post { done(src) }
+        }
+    }
+
+    private fun devToolsDark(): Boolean = when (app.settings.current.themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        else -> (app.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
+
+    /**
+     * Opens (or, with [open] false, removes) the developer tools in a tab. [panel]: "elements",
+     * "console", "network", "resources", "sources" or "info". [inspect]: select the element under
+     * the last right click or long press in Elements.
+     */
+    fun setDevTools(tabId: String, open: Boolean, panel: String? = null, inspect: Boolean = false) {
+        val s = session(tabId)
+        s.devTools = open
+        if (!open) {
+            evaluate(tabId, DEVTOOLS_CLOSE)
+            return
+        }
+        val at = if (inspect) s.webView?.let { it.lastSecondaryX to it.lastSecondaryY } else null
+        withDevToolsSource { src -> evaluate(tabId, devToolsScript(src, show = true, panel = panel, selectAt = at, dark = devToolsDark())) }
+    }
+
+    /** After a page load in a tab with developer tools on: their button is back (tap it to open them). */
+    private fun restoreDevTools(s: TabSession) {
+        if (!s.devTools) return
+        withDevToolsSource { src -> if (s.devTools) evaluate(s.tabId, devToolsScript(src, show = false, panel = null, selectAt = null, dark = devToolsDark())) }
+    }
 
     private val bridgeEvents = object : JsBridge.Events {
         override fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int) {
@@ -981,6 +1087,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = s.webView
         if (wv == null) {
             s.url = url
+            s.pendingUrl = url
             app.store.updateTab(s.tabId) { it.copy(url = url) }
             return
         }
@@ -1256,9 +1363,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     fun close(tabId: String) {
         forgetNowPlaying(tabId)
         snapshots.remove(tabId)
-        val s = sessions.remove(tabId) ?: return
+        // Also for a tab not loaded since the last start: its history from then is still on disk.
         savedStates.remove(tabId)
         File(stateDir, "$tabId.bin").delete()
+        val s = sessions.remove(tabId) ?: return
         destroyWebView(s)
         peekSpaces.remove(tabId)
     }
@@ -1274,6 +1382,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         snapshots.remove(tabId)
         val s = sessions[tabId] ?: return
         s.error = null
+        s.pendingUrl = null
         destroyWebView(s)
         app.store.current.tab(tabId)?.let { t ->
             s.url = t.homeUrl ?: t.url
@@ -1618,6 +1727,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onPageFinished(view: WebView, url: String) {
+            restoreDevTools(s)
             s.loading = false
             s.progress = 100
             s.canGoBack = view.canGoBack()
@@ -1626,6 +1736,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.blocked = s.blockedCounter.get()
             view.title?.takeIf { it.isNotBlank() }?.let { s.title = it }
             app.store.updateTab(s.tabId) { it.copy(url = url, title = s.title) }
+            syncFromPage(s, view)
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -2092,6 +2203,35 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
          */
         fun runOnce(code: String, name: String): String =
             "(function(){if(window['${name}sl'])return;Object.defineProperty(window,'${name}sl',{value:1});var scriptletGlobals={};\n$code\n})();"
+
+        internal const val DEVTOOLS_CLOSE = "(function(){try{if(window.eruda&&window.__strataDevtools){eruda.destroy();window.__strataDevtools=0}}catch(e){}})();"
+
+        /**
+         * Loads Eruda into the page (once per document) and shows it. The UMD wrapper is fed no
+         * define/module/exports, so a page that uses an AMD loader still gets window.eruda.
+         */
+        internal fun devToolsScript(src: String, show: Boolean, panel: String?, selectAt: Pair<Float, Float>?, dark: Boolean): String = buildString {
+            append("(function(){try{")
+            // Pages that enforce Trusted Types (Google, YouTube) reject the tools' HTML: a pass-through
+            // default policy lets them render. Only ever added when the user opens the tools.
+            append("if(window.trustedTypes&&trustedTypes.createPolicy&&!trustedTypes.defaultPolicy){try{trustedTypes.createPolicy('default',{createHTML:function(s){return s},createScript:function(s){return s},createScriptURL:function(s){return s}})}catch(e){}}")
+            append("if(!window.eruda){(function(define,module,exports){\n")
+            append(src)
+            append("\n}).call(window);}")
+            append("var e=window.eruda;if(!e)return;")
+            append("if(!window.__strataDevtools){e.init({defaults:{theme:'").append(if (dark) "Dark" else "Light").append("',displaySize:55,transparency:1}});window.__strataDevtools=1;}")
+            if (show) {
+                val p = panel?.takeIf { it.matches(Regex("[a-z]{1,16}")) }
+                // show(name) only switches panels: open the tools first.
+                append("e.show();")
+                if (p != null) append("e.show('$p');")
+            }
+            if (selectAt != null) {
+                append("var d=window.devicePixelRatio||1,el=document.elementFromPoint(${selectAt.first}/d,${selectAt.second}/d);")
+                append("if(el){e.show();e.show('elements');try{e.get('elements').select(el)}catch(x){}}")
+            }
+            append("}catch(err){console.error('Developer tools: '+err)}})();")
+        }
 
         /** Where a site's Desktop/Mobile choice is kept: m.youtube.com, www.youtube.com and youtube.com share one. */
         fun desktopSiteKey(url: String?): String? = Urls.host(url?.let { desktopAddress(it) })?.removePrefix("www.")

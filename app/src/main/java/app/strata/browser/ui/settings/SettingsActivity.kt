@@ -752,7 +752,7 @@ private fun Advanced(app: StrataApp, s: AppSettings, set: ((AppSettings) -> AppS
         Toggle("Two-finger swipe to go back and forward", s.trackpadSwipeNavigation) { v -> set { it.copy(trackpadSwipeNavigation = v) } }
     }
     Section("Developer") {
-        Toggle("Remote debugging", s.remoteDebugging, "Inspect pages from desktop Chrome at chrome://inspect") { v ->
+        Toggle("Remote debugging", s.remoteDebugging, "Inspect pages from desktop Chrome at chrome://inspect. On this tablet: Page Actions > Developer Tools, right click > Inspect, or F12") { v ->
             set { it.copy(remoteDebugging = v) }
             WebView.setWebContentsDebuggingEnabled(v || BuildConfig.DEBUG)
         }
@@ -784,7 +784,7 @@ private fun About(app: StrataApp) {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.webview"))) }
         }
     }
-    Note("Design and features follow Crest (MPL-2.0). Ad blocking uses Brave's adblock-rust (MPL-2.0) with EasyList, EasyPrivacy and uBlock Origin lists and resources (GPL-3.0). Reader uses Mozilla Readability (Apache-2.0).")
+    Note("Design and features follow Crest (MPL-2.0). Ad blocking uses Brave's adblock-rust (MPL-2.0) with EasyList, EasyPrivacy and uBlock Origin lists and resources (GPL-3.0). Reader uses Mozilla Readability (Apache-2.0). Developer tools use Eruda (MIT).")
 }
 
 /** The autofill service the user picked (e.g. Bitwarden), or null when autofill is off. */

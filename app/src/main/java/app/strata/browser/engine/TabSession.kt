@@ -72,6 +72,10 @@ class TabSession(val tabId: String) {
     var hoverUrl by mutableStateOf<String?>(null)
     /** The page tried to open a pop-up without a tap and it was blocked (Site Controls offers Allow). */
     var popupBlocked by mutableStateOf(false)
+    /** The in-page developer tools (Eruda) are on for this tab: they come back after each page load. */
+    var devTools by mutableStateOf(false)
+    /** An address given while the tab had no page: goes ahead of the restored history when the page is created. */
+    var pendingUrl: String? = null
     var error by mutableStateOf<PageError?>(null)
     private var pendingPrompt by mutableStateOf<PagePrompt?>(null)
     /**

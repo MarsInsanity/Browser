@@ -439,7 +439,8 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         when (intent.action) {
             ACTION_SHOW_TAB -> intent.getStringExtra(EXTRA_TAB)?.let { id ->
                 // Shown in another open window (the media notification of a tab playing there): go there.
-                val shownIn = app.engine.peekSession(id)?.hostWindowId?.takeIf { it != windowId && app.engine.host(it) != null }
+                // Not to a Custom Tab handing its page over with "Open in Strata": it is closing.
+                val shownIn = app.engine.openWindowShowing(id, except = windowId)
                 if (shownIn != null) switchToWindow(shownIn)
                 else app.store.current.tab(id)?.let { t -> controller.switchSpace(t.spaceId); controller.select(id) }
             }
@@ -735,7 +736,10 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         // The device's Material You colors may have changed (new wallpaper) while away.
         SystemPalette.refresh(this)
         updateWindowShape()
-        if (::controller.isInitialized) app.engine.registerHost(this)
+        if (::controller.isInitialized) {
+            app.engine.registerHost(this)
+            app.engine.syncWindowPages(windowId)
+        }
     }
 
     override fun onStop() {

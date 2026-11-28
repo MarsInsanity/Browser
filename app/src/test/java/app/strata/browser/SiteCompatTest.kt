@@ -921,4 +921,121 @@ class SiteCompatTest {
         first.pause().stop().destroy()
         second.pause().stop().destroy()
     }
+
+    private fun idleForBlocker() = shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5))
+
+    @Test
+    fun theAddressFieldFollowsThePageWhenItIsShownAgain() {
+        val host = TestHost("address-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://one.example/", TabKind.TEMP)
+        val frame = android.widget.FrameLayout(app)
+        app.engine.attach(tab.id, frame, host)
+        idleForBlocker()
+        val s = app.engine.session(tab.id)
+        val wv = s.webView!!
+        // The page went on and the tab never heard: the address field still names the old page.
+        shadowOf(wv).pushEntryToHistory("https://one.example/")
+        shadowOf(wv).pushEntryToHistory("https://github.example/releases")
+        assertEquals("https://one.example/", s.url)
+        app.engine.detach(tab.id, frame)
+        app.engine.attach(tab.id, frame, host)
+        assertEquals("shown again: the address of the page on screen", "https://github.example/releases", s.url)
+        org.junit.Assert.assertTrue("Back follows the page", s.canGoBack)
+        assertEquals("https://github.example/releases", app.store.current.tab(tab.id)!!.url)
+        // And when its window comes back to the front.
+        shadowOf(wv).pushEntryToHistory("https://three.example/")
+        app.engine.syncWindowPages("address-window")
+        assertEquals("https://three.example/", s.url)
+        // A page still loading or showing an error keeps the address it was given.
+        s.loading = true
+        shadowOf(wv).pushEntryToHistory("https://four.example/")
+        app.engine.syncWindowPages("address-window")
+        assertEquals("https://three.example/", s.url)
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun aRestoredPageNeverSitsUnderANewerAddress() {
+        val host = TestHost("restore-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://github.example/releases", TabKind.TEMP)
+        val frame = android.widget.FrameLayout(app)
+        app.engine.attach(tab.id, frame, host)
+        idleForBlocker()
+        val s = app.engine.session(tab.id)
+        shadowOf(s.webView!!).pushEntryToHistory("https://github.example/")
+        shadowOf(s.webView!!).pushEntryToHistory("https://github.example/releases")
+        // Unloaded and shown again: the restored history is the page, no reload, Back as before.
+        app.engine.detach(tab.id, frame)
+        app.engine.unload(tab.id)
+        app.engine.attach(tab.id, frame, host)
+        idleForBlocker()
+        // (Robolectric's restore also records the restored address as "loaded"; a real load sends headers.)
+        assertNull("restored, not reloaded", shadowOf(s.webView!!).lastAdditionalHttpHeaders)
+        assertEquals("https://github.example/releases", s.url)
+        org.junit.Assert.assertTrue(s.canGoBack)
+        // The page went on and the tab never heard: restored, the page on screen wins and the
+        // address field follows it (no jump back to the address it had).
+        shadowOf(s.webView!!).pushEntryToHistory("https://github.example/issues")
+        app.engine.detach(tab.id, frame)
+        app.engine.unload(tab.id)
+        app.engine.attach(tab.id, frame, host)
+        idleForBlocker()
+        assertNull(shadowOf(s.webView!!).lastAdditionalHttpHeaders)
+        assertEquals("https://github.example/issues", s.url)
+        assertEquals("https://github.example/issues", app.store.current.tab(tab.id)!!.url)
+        // Given another address while unloaded: shown again, it goes on to that address instead of
+        // showing the restored page under it.
+        app.engine.detach(tab.id, frame)
+        app.engine.unload(tab.id)
+        app.engine.load(s, "https://m.youtube.example/")
+        app.engine.attach(tab.id, frame, host)
+        idleForBlocker()
+        assertEquals("https://m.youtube.example/", shadowOf(s.webView!!).lastLoadedUrl)
+        assertEquals("https://m.youtube.example/", s.url)
+        org.junit.Assert.assertTrue("the restored pages are behind it", s.canGoBack)
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun closingATabNotLoadedSinceTheLastStartForgetsItsHistory() {
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://old.example/", TabKind.TEMP)
+        val saved = java.io.File(java.io.File(app.filesDir, "tabstate").apply { mkdirs() }, "${tab.id}.bin")
+        saved.writeBytes(byteArrayOf(1, 2, 3))
+        app.engine.close(tab.id)
+        org.junit.Assert.assertFalse("a reused id could never show this page", saved.exists())
+    }
+
+    @Test
+    fun openInStrataNeverRoutesToTheClosingCustomTab() {
+        val first = Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup()
+        val customTab = object : TestHost("handing-over") { override val activityContext: android.content.Context = first.get() }
+        val other = TestHost("other-window")
+        app.engine.registerHost(customTab)
+        app.engine.registerHost(other)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://github.example/releases", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(first.get()), customTab)
+        assertEquals("an open window showing the tab", "handing-over", app.engine.openWindowShowing(tab.id, except = "main"))
+        assertNull("not the window asking", app.engine.openWindowShowing(tab.id, except = "handing-over"))
+        first.get().finish()
+        assertNull("a closing window shows nothing any more", app.engine.openWindowShowing(tab.id, except = "main"))
+        val sheet = object : TestHost("a-custom-tab") { override val isCustomTab = true }
+        app.engine.registerHost(sheet)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), sheet)
+        assertNull("nor does a Custom Tab", app.engine.openWindowShowing(tab.id, except = "main"))
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), other)
+        assertEquals("other-window", app.engine.openWindowShowing(tab.id, except = "main"))
+        app.engine.unregisterHost(sheet)
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(customTab)
+        app.engine.unregisterHost(other)
+        first.pause().stop().destroy()
+    }
 }

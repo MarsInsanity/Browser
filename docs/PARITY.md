@@ -59,6 +59,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Reader [4.13] | ✅ | Mozilla Readability in a script-free view, font size/serif. |
 | Find in page, zoom 50–300%, copy link/Markdown, share, print/PDF, web archive | ✅ | |
 | Translation [4.13] | 🟡 | Interim: Translate Page via Google Translate's web proxy (Site Controls / palette). On-device engine (ML Kit or Bergamot) ⏳. |
+| Developer tools [4.11, 5.3] | ✅ | On the tablet: Elements, Console, Network, Resources, Sources (Eruda, MIT, bundled) from Site Controls, the palette, right click > Inspect, F12, Ctrl+Shift+I / Ctrl+Alt+I, Ctrl+Alt+J (Console), Ctrl+Alt+C (Elements). Stays open across navigations in that tab. Full Chrome DevTools: Remote debugging (Settings > Advanced) from a computer's chrome://inspect. |
 | Downloads list, uploads (camera/files) [4.14] | ✅ | System DownloadManager (resumable), blob/data URLs. |
 | History list per Space [4.14] | ✅ | |
 | Passwords / autofill [Settings 10] | ⏳ | Plan: Android Keystore-encrypted store + Firefox Sync logins engine. |

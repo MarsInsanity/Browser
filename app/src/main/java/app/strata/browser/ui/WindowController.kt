@@ -538,6 +538,19 @@ class WindowController(val app: StrataApp, val windowId: String) {
         close(tabId, archive = tab.openerId?.let { store.current.tab(it) } == null)
     }
 
+    /** F12 / Ctrl+Shift+I / Page Actions: the in-page developer tools on or off. [panel]: open that one (on). */
+    fun toggleDevTools(panel: String? = null) {
+        val id = focusedTabId() ?: return
+        val on = engine.session(id).devTools
+        engine.setDevTools(id, open = !on || panel != null, panel = panel)
+    }
+
+    /** Right click > Inspect: the developer tools on Elements, with the element under the click selected. */
+    fun inspectElement(tabId: String? = focusedTabId()) {
+        val id = tabId ?: return
+        engine.setDevTools(id, open = true, panel = "elements", inspect = true)
+    }
+
     /** Ctrl+W. On a pinned tab: reset it to its pinned address and stay on it (as Zen does). */
     fun closeFocused() {
         peek?.let { closePeek(); return }

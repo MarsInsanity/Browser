@@ -149,6 +149,14 @@ Version = `0.1.<run number>`.
   GREASE algorithm with "Google Chrome", the current stable version (versionhistory API, cached),
   `window.chrome` from `content.js`, no `X-Requested-With`. Embedded-looking identities get captchas
   and "This browser or app may not be secure". Google sign-in falls back to a Firefox identity once.
+- The address field shows `TabSession.url`, which the page callbacks keep current. `TabEngine.syncFromPage`
+  re-reads the committed back/forward entry (not `getUrl()`, which names a typed address still loading) when a
+  page is shown, finishes loading or its window resumes. A restored page shows what was on screen and the
+  field follows it; only an address given while the tab was unloaded (`navigateTo`, `pendingUrl`) goes ahead.
+- Developer tools: Eruda (`assets/js/eruda.js`, MIT, bundled) injected with `evaluateJavascript` by
+  `TabEngine.setDevTools`; `TabSession.devTools` re-injects it (closed) after each navigation. Eruda's
+  `show(name)` only switches panels: call `show()` first. Its UMD wrapper gets no define/module/exports, so a
+  page's AMD loader can't capture it; a pass-through Trusted Types default policy is added only when opened.
 - Don't add analytics or network calls beyond the page, filter list updates, search suggestions (opt-in)
   and sync.
 - A tab's blocking context (page URL, level, blocked count) switches on its main-frame request in

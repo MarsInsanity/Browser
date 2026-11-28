@@ -182,6 +182,7 @@ fun paletteActions(c: WindowController): List<PaletteItem.Action> = buildList {
     add(PaletteItem.Action("Show Downloads", Icons.Rounded.Download, "Ctrl Shift J") { c.utility = Utility.DOWNLOADS })
     add(PaletteItem.Action("Show or Hide Sidebar", Icons.AutoMirrored.Rounded.ViewSidebar, "Ctrl S") { c.toggleSidebar() })
     add(PaletteItem.Action("New Space", Icons.Rounded.AddCircle, null) { c.newSpaceDialog = true })
+    add(PaletteItem.Action("Developer Tools", Icons.Rounded.DeveloperMode, "F12") { c.toggleDevTools() })
     add(PaletteItem.Action("Edit Space", Icons.Rounded.Palette, null) { c.studioSpaceId = c.currentSpace().id })
     add(PaletteItem.Action("Settings", Icons.Rounded.Settings, "Ctrl ,") { c.activity?.openSettings() })
     add(PaletteItem.Action("Clear Other Tabs", Icons.Rounded.ClearAll, "Ctrl Shift K") { c.clearOtherTabs() })

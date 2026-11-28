@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.engine.ContextInfo
@@ -131,5 +132,19 @@ class SiteCompatUiTest {
         }
         compose.waitForIdle()
         org.junit.Assert.assertEquals(listOf("again admin secret"), answers)
+    }
+
+    @Test
+    fun pageActionsAndTheRightClickMenuOpenTheDeveloperTools() {
+        val (c, id) = window("https://example.com/app")
+        c.siteControls = true
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithText("Developer Tools").assertExists().performScrollTo().performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertTrue(c.engine.session(id).devTools)
+        org.junit.Assert.assertFalse("the sheet closes for the tools", c.siteControls)
+        compose.runOnUiThread { c.contextMenu = c.engine.session(id) to ContextInfo(null, null, null, 640f, 300f, fromMouse = true) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Inspect").assertExists()
     }
 }

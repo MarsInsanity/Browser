@@ -265,6 +265,9 @@ private fun ContextMenuItems(c: WindowController, session: TabSession, info: Con
         MenuEntry("Block Element…", Icons.Rounded.HideSource, onClick = done { c.blockElement() })
         MenuEntry("Page Actions…", Icons.Rounded.MoreHoriz, onClick = done { c.siteControls = true })
     }
+    // As in desktop browsers: on everything, the developer tools with the clicked element selected.
+    HorizontalDivider()
+    MenuEntry("Inspect", Icons.Rounded.DeveloperMode, onClick = done { c.inspectElement(session.tabId) })
 }
 
 /** Reader: the article from Readability, rendered in a script-free WebView. */
