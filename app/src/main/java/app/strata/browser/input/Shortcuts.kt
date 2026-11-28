@@ -65,6 +65,8 @@ object Shortcuts {
 
     fun handle(c: WindowController, e: KeyEvent): Boolean {
         if (e.action != KeyEvent.ACTION_DOWN) return false
+        // The Mozilla sign-in sheet is modal: keys go to its page (Escape closes it), not to the tabs behind it.
+        if (c.syncDialog) return e.keyCode == KeyEvent.KEYCODE_ESCAPE && c.handleBack()
         val ctrl = e.isCtrlPressed || e.isMetaPressed
         val shift = e.isShiftPressed
         val alt = e.isAltPressed

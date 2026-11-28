@@ -170,6 +170,11 @@ data class LocalData(
     val clientInfo: ClientInfo = ClientInfo(),
     /** Re-download bookmarks/passwords/spaces even if the server says they did not change. */
     val forceFullDownload: Boolean = false,
+    /**
+     * Collections ("bookmarks", "passwords", "spaces") to download in full this pass even if unchanged, e.g. when the app
+     * lost its copy. "history" downloads it again from [historySince] (e.g. into a newly chosen history Space).
+     */
+    val forceDownload: Set<String> = emptySet(),
     /** Experimental, only used when [SyncOptions.enableZenSpacesWrites] is true. Cleartexts from [ZenSpaces.buildUploadRecords]. */
     val zenSpacesToUpload: List<kotlinx.serialization.json.JsonObject> = emptyList(),
 )
@@ -251,6 +256,11 @@ data class SyncResult(
     val passwords: List<RemoteLogin>? = null,
     /** History records deleted on other devices. */
     val deletedHistoryIds: List<String> = emptyList(),
+    /**
+     * When each of [deletedHistoryIds] was deleted (server time, ms). Visits up to then are gone; a page visited here
+     * since stays, with only those visits (they were uploaded again).
+     */
+    val deletedHistoryAtMs: Map<String, Long> = emptyMap(),
     /** Clients-engine commands addressed to us that the app should act on ("wipeEngine", "logout"). */
     val clientCommands: List<ClientCommand> = emptyList(),
 )
@@ -327,6 +337,7 @@ data class ClientCommand(val command: String, val args: List<String?>, val flowI
 
 enum class BookmarkType { FOLDER, BOOKMARK, QUERY, SEPARATOR }
 
+@Serializable
 data class BookmarkNode(
     /** Server record id ("places", "menu", "toolbar", "unfiled", "mobile", or a 12-char guid). */
     val guid: String,

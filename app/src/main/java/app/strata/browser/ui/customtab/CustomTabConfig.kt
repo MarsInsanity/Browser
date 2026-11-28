@@ -9,6 +9,7 @@ import android.os.Bundle
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.IntentCompat
 import androidx.core.os.BundleCompat
+import app.strata.browser.BrowserActivity
 
 /** How a Custom Tab is laid out: the whole window, or a sheet over the app that opened it. */
 enum class SheetMode { FULL, BOTTOM, SIDE }
@@ -38,9 +39,13 @@ data class CustomTabConfig(
     companion object {
         private const val DEFAULT_SIDE_BREAKPOINT_DP = 840
 
-        /** Custom Tabs are VIEW intents carrying a session extra (null for session-less ones). */
+        /**
+         * Custom Tabs are VIEW intents carrying a session extra (null for session-less ones). Not a pairing link from
+         * Zen's "Connect another device" code (scanners open those as Custom Tabs too): that opens the sign-in.
+         */
         fun isCustomTab(intent: Intent?): Boolean =
-            intent?.action == Intent.ACTION_VIEW && intent.hasExtra(CustomTabsIntent.EXTRA_SESSION)
+            intent?.action == Intent.ACTION_VIEW && intent.hasExtra(CustomTabsIntent.EXTRA_SESSION) &&
+                !BrowserActivity.isPairingLink(intent.dataString.orEmpty())
 
         fun from(intent: Intent, resources: Resources): CustomTabConfig = runCatching {
             val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES

@@ -62,6 +62,11 @@ class SyncClient(
         }
         auth.signOut(account)
     }
+
+    companion object {
+        /** The history record GUID used for [url] when no other device's record for it is known (§5.5). */
+        fun historyGuidForUrl(url: String): String = Records.guidForUrl(url)
+    }
 }
 
 private class SyncPass(
@@ -88,7 +93,8 @@ private class SyncPass(
     private var tabRecords: Map<String, DecryptedRecord> = emptyMap()
     private var bookmarks: BookmarkNode? = null
     private val remoteHistory = mutableListOf<RemoteVisit>()
-    private val deletedHistory = mutableListOf<String>()
+    /** History records deleted on other devices → when (server time, ms). */
+    private val deletedHistory = linkedMapOf<String, Long>()
     private val uploadedHistory = mutableListOf<Long>()
     private var passwords: List<RemoteLogin>? = null
     private var zenSpaces: ZenSpaces? = null
@@ -135,6 +141,7 @@ private class SyncPass(
         if ("history" in requested) engine("history") { syncHistory() }
         if ("passwords" in requested) engine("passwords") { syncPasswords() }
         if ("spaces" in requested) engine("spaces") { syncSpaces() }
+        if ("tabs" !in requested) removeOwnTabs()
 
         cleanUpOldOwnRecords()
         s.updateState { it.copy(lastSyncedAtMs = now) }
@@ -150,7 +157,8 @@ private class SyncPass(
             errors = errors.toList(),
             engineStatus = status.toMap(),
             passwords = passwords,
-            deletedHistoryIds = deletedHistory.toList(),
+            deletedHistoryIds = deletedHistory.keys.toList(),
+            deletedHistoryAtMs = deletedHistory.toMap(),
             clientCommands = clientCommands.toList(),
         )
     }
@@ -293,6 +301,10 @@ private class SyncPass(
             throw e
         } catch (e: SyncException.UpgradeRequired) {
             throw e
+        } catch (e: java.io.IOException) {
+            // The connection dropped: end the pass (as a Network error, keeping what it got) rather than have every
+            // engine after this one wait out its own timeouts and the pass then report itself as synced.
+            throw e
         } catch (e: Exception) {
             status[name] = EngineStatus.FAILED
             errors += "$name: ${e.message ?: e.javaClass.simpleName}"
@@ -415,7 +427,7 @@ private class SyncPass(
 
     /** True if [collection] must be downloaded in full this pass. */
     private fun changed(collection: String): Boolean {
-        if (local.forceFullDownload) return true
+        if (local.forceFullDownload || collection in local.forceDownload) return true
         val last = s.account.sync.engines[collection]?.lastSync ?: return true
         return ServerTs.isNewer(info[collection], last)
     }
@@ -439,12 +451,13 @@ private class SyncPass(
         val serverTs = info["history"]
         if (serverTs != null) {
             val since = local.historySince?.let { ServerTs.fromMs(it) }
-            val newer = ServerTs.max(if (local.forceFullDownload) null else s.account.sync.engines["history"]?.lastSync, since)
+            val again = local.forceFullDownload || "history" in local.forceDownload
+            val newer = ServerTs.max(if (again) null else s.account.sync.engines["history"]?.lastSync, since)
             historyDownloadedTo = serverTs
             if (newer == null || ServerTs.isNewer(serverTs, newer)) {
                 val fetch = s.getCollection("history", newer = newer, sort = "newest", limit = options.maxHistoryDownload)
                 for (r in decryptAll("history", fetch.records, key)) {
-                    if (r.deleted) deletedHistory += r.id else Records.parseHistory(r.id, r.cleartext)?.let { remoteHistory += it }
+                    if (r.deleted) deletedHistory[r.id] = ServerTs.toMs(r.modified) ?: now else Records.parseHistory(r.id, r.cleartext)?.let { remoteHistory += it }
                 }
                 historyDownloadedTo = fetch.lastModified ?: serverTs
             }
@@ -454,7 +467,9 @@ private class SyncPass(
     }
 
     private suspend fun uploadHistory(key: KeyBundle) {
-        val guidByUrl = remoteHistory.associate { it.url to it.id }
+        // The GUID other devices use for a URL; one derived from the URL is only a record we wrote ourselves.
+        val guidByUrl = HashMap<String, String>()
+        for (r in remoteHistory) if (guidByUrl[r.url].let { it == null || it == Records.guidForUrl(r.url) }) guidByUrl[r.url] = r.id
         // Group local entries by GUID (several local rows for one URL become one record).
         val byGuid = LinkedHashMap<String, MutableList<LocalVisit>>()
         for (v in local.historyToUpload) {
@@ -469,15 +484,27 @@ private class SyncPass(
         for (attempt in 0 until 3) {
             // Read-modify-write: merge with what the server holds so other devices' visits are not dropped.
             val existing = HashMap<String, JsonObject>()
+            // Pages deleted on another device (tombstones) → when: only visits made here since bring them back.
+            val deletedAt = HashMap<String, Long>()
             var xius: String? = null
             for (chunk in byGuid.keys.chunked(100)) {
                 val fetch = s.getCollection("history", ids = chunk)
                 if (xius == null) xius = fetch.lastModified
-                decryptAll("history", fetch.records, key).filter { !it.deleted }.forEach { existing[it.id] = it.cleartext }
+                for (r in decryptAll("history", fetch.records, key)) {
+                    if (r.deleted) deletedAt[r.id] = ServerTs.toMs(r.modified) ?: now else existing[r.id] = r.cleartext
+                }
             }
+            // The app drops the visits from before the deletion too, so a later upload can't merge them back in.
+            deletedAt.forEach { (guid, at) -> deletedHistory.putIfAbsent(guid, at) }
+            val stayDeleted = mutableListOf<Long>()
             val bsos = byGuid.mapNotNull { (guid, rows) ->
                 val first = rows.first()
-                val visitsUs = rows.flatMap { r -> r.visits.map { (ms, type) -> ms * 1000 to type } }.filter { it.second in 1..9 }
+                val after = deletedAt[guid] ?: Long.MIN_VALUE
+                val visitsUs = rows.flatMap { r -> r.visits.filter { it.first > after }.map { (ms, type) -> ms * 1000 to type } }.filter { it.second in 1..9 }
+                if (guid in deletedAt && visitsUs.isEmpty()) {
+                    stayDeleted += rows.map { it.localId } // not visited here since it was deleted: nothing to upload
+                    return@mapNotNull null
+                }
                 val remote = existing[guid]
                 if (remote != null && remote.str("histUri") != first.url) {
                     errors += "history: $guid already belongs to another URL; not overwriting it"
@@ -487,12 +514,16 @@ private class SyncPass(
                 val visitCount = (record["visits"] as? JsonArray)?.size ?: 0
                 OutgoingBso(guid, key.encryptToJson(record.toString()), sortindex = visitCount * 100, ttl = Records.HISTORY_TTL)
             }
-            if (bsos.isEmpty()) return
+            if (bsos.isEmpty()) {
+                uploadedHistory += stayDeleted
+                return
+            }
             val out = try {
                 s.upload("history", bsos, xius ?: info["history"] ?: "0", limits())
             } catch (e: PreconditionFailed) {
                 continue
             }
+            uploadedHistory += stayDeleted
             byGuid.forEach { (guid, rows) -> if (guid in out.success) uploadedHistory += rows.map { it.localId } }
             if (out.failed.isNotEmpty()) errors += "history: ${out.failed.size} record(s) rejected by the server"
             // Only skip past our own upload if nobody else could have written since our download (§7.2 step 13).
@@ -568,6 +599,18 @@ private class SyncPass(
         // Desktop shows one client per FxA device: keep the most recently modified record.
         val deduped = clients.groupBy { it.fxaDeviceId ?: "id:${it.id}" }.values.map { g -> g.maxBy { it.lastModified } }
         return deduped.sortedByDescending { it.lastModified }
+    }
+
+    /** Open tabs turned off: take our tabs record down, or Zen keeps listing the tabs open back then for months. */
+    private suspend fun removeOwnTabs() {
+        val id = myId ?: return
+        if (s.account.sync.lastTabsUploadMs == 0L) return // none up (or already taken down)
+        try {
+            s.deleteRecord("tabs", id)
+            s.updateState { it.copy(lastTabsDigest = null, lastTabsUploadMs = 0) }
+        } catch (e: SyncException.Http) {
+            errors += "tabs: could not remove our open tabs: ${e.message}"
+        }
     }
 
     /** If our device id changed (e.g. re-registration), delete the records we wrote under the old id. */

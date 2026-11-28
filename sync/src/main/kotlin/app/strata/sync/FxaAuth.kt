@@ -10,6 +10,7 @@ import app.strata.sync.crypto.P256
 import app.strata.sync.crypto.Pkce
 import java.net.URLEncoder
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -122,48 +123,62 @@ class FxaAuth(
         val resp = fxa("POST", config.auth("v1/oauth/token"), body, login?.sessionToken?.let { FxaKeys.sessionTokenBearer(it) })
             .jsonObject
         val refreshToken = resp.str("refresh_token") ?: throw SyncException.SignInFailed("No refresh token in response")
-        val jwe = resp.str("keys_jwe")
-            ?: throw SyncException.SignInFailed("Sync keys were not released (keys_jwe missing); the account needs a password")
-        val syncKey = try {
-            val priv = P256.privateKeyFromPkcs8(B64.urlDecode(flow.ephemeralPrivateKeyPkcs8))
-            val keys = SyncJson.parseToJsonElement(Jwe.decrypt(jwe, priv)).jsonObject
-            val o = keys[OLDSYNC_SCOPE]?.jsonObject ?: throw SyncException.SignInFailed("keys_jwe has no oldsync key")
-            ScopedKey(
-                k = o.str("k") ?: throw SyncException.SignInFailed("oldsync key has no k"),
-                kid = o.str("kid") ?: throw SyncException.SignInFailed("oldsync key has no kid"),
-                scope = o.str("scope") ?: OLDSYNC_SCOPE,
-                kty = o.str("kty") ?: "oct",
-            ).also { require(it.keyBytes.size == 64) { "kSync must be 64 bytes" } }
-        } catch (e: SyncException) {
-            throw e
-        } catch (e: Exception) {
-            throw SyncException.SignInFailed("Could not decrypt keys_jwe: ${e.message}", e)
-        }
-        val scopes = resp.str("scope")?.split(' ')?.filter { it.isNotEmpty() } ?: flow.scopes
-        var uid = login?.uid
-        var email = login?.email
-        val access = resp.str("access_token")
-        if (access != null) {
-            if (PROFILE_SCOPE in scopes) {
-                bestEffort {
-                    val p = getProfile(access)
-                    uid = p.uid
-                    email = p.email ?: email
-                }
+        // From here on the account has a new connected client: if the sign-in still fails, remove it again.
+        try {
+            val jwe = resp.str("keys_jwe")
+                ?: throw SyncException.SignInFailed("Sync keys were not released (keys_jwe missing); the account needs a password")
+            val syncKey = try {
+                val priv = P256.privateKeyFromPkcs8(B64.urlDecode(flow.ephemeralPrivateKeyPkcs8))
+                val keys = SyncJson.parseToJsonElement(Jwe.decrypt(jwe, priv)).jsonObject
+                val o = keys[OLDSYNC_SCOPE]?.jsonObject ?: throw SyncException.SignInFailed("keys_jwe has no oldsync key")
+                ScopedKey(
+                    k = o.str("k") ?: throw SyncException.SignInFailed("oldsync key has no k"),
+                    kid = o.str("kid") ?: throw SyncException.SignInFailed("oldsync key has no kid"),
+                    scope = o.str("scope") ?: OLDSYNC_SCOPE,
+                    kty = o.str("kty") ?: "oct",
+                ).also { require(it.keyBytes.size == 64) { "kSync must be 64 bytes" } }
+            } catch (e: SyncException) {
+                throw e
+            } catch (e: Exception) {
+                throw SyncException.SignInFailed("Could not decrypt keys_jwe: ${e.message}", e)
             }
-            // AS destroys this over-scoped access token; it is optional.
-            bestEffort { fxa("POST", config.oauth("v1/destroy"), buildJsonObject { put("token", access) }, null) }
+            val scopes = resp.str("scope")?.split(' ')?.filter { it.isNotEmpty() } ?: flow.scopes
+            var uid = login?.uid
+            var email = login?.email
+            val access = resp.str("access_token")
+            if (access != null) {
+                if (PROFILE_SCOPE in scopes) {
+                    // A pairing sign-in gets its uid only from the profile: one failed fetch mustn't end it.
+                    val tries = if (uid == null) 3 else 1
+                    for (attempt in 1..tries) {
+                        bestEffort {
+                            val p = getProfile(access)
+                            uid = p.uid
+                            email = p.email ?: email
+                        }
+                        if (uid != null || attempt == tries) break
+                        delay(500L * attempt)
+                    }
+                }
+                // AS destroys this over-scoped access token; it is optional.
+                bestEffort { fxa("POST", config.oauth("v1/destroy"), buildJsonObject { put("token", access) }, null) }
+            }
+            val accountUid = uid ?: throw SyncException.SignInFailed("Could not determine the account uid")
+            return FxaAccount(
+                uid = accountUid,
+                email = email,
+                refreshToken = refreshToken,
+                syncKey = syncKey,
+                sessionToken = resp.str("session_token") ?: login?.sessionToken,
+                refreshTokenScopes = scopes,
+                declinedEngines = declinedEngines,
+            )
+        } catch (e: Exception) {
+            if (e !is CancellationException) {
+                bestEffort { fxa("POST", config.oauth("v1/destroy"), buildJsonObject { put("refresh_token", refreshToken) }, null) }
+            }
+            throw e
         }
-        val accountUid = uid ?: throw SyncException.SignInFailed("Could not determine the account uid")
-        return FxaAccount(
-            uid = accountUid,
-            email = email,
-            refreshToken = refreshToken,
-            syncKey = syncKey,
-            sessionToken = resp.str("session_token") ?: login?.sessionToken,
-            refreshTokenScopes = scopes,
-            declinedEngines = declinedEngines,
-        )
     }
 
     /** Convenience for [WebChannelBridge.Outcome.OAuthCode]. */

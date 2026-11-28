@@ -242,6 +242,39 @@ class SyncClientTest {
         assertEquals("https://new.strata/", tabs[0].jsonObject["urlHistory"]!!.jsonArray[0].jsonPrimitive.content)
     }
 
+    @Test fun forceDownloadFetchesUnchangedCollectionsAgain() = runBlocking {
+        populateZenAccount()
+        val first = client.sync(fake.account(), localData())
+        now += 60_000
+        // The app lost its copies (process restart): the server data has not changed, but it is needed again.
+        val again = client.sync(first.account, localData().copy(forceDownload = setOf("bookmarks", "spaces")))
+        assertEquals(EngineStatus.SYNCED, again.engineStatus["bookmarks"])
+        assertNotNull(first.bookmarks)
+        assertEquals(first.bookmarks, again.bookmarks)
+        assertEquals(EngineStatus.SYNCED, again.engineStatus["spaces"])
+        assertEquals(first.zenSpaces, again.zenSpaces)
+        // Only what was asked for: history is not downloaded again.
+        assertEquals(emptyList<RemoteVisit>(), again.remoteHistory)
+
+        // History goes to another Space now: its recent history comes down again.
+        now += 60_000
+        val moved = client.sync(again.account, localData().copy(forceDownload = setOf("history"), historySince = now - 30L * 86_400_000))
+        assertEquals(listOf("https://zen-browser.app/"), moved.remoteHistory.map { it.url })
+    }
+
+    @Test fun aNetworkDropMidPassEndsItAsANetworkError() = runBlocking {
+        populateZenAccount()
+        fake.dropConnection = { it.contains("/storage/history") }
+        try {
+            client.sync(fake.account(), localData())
+            fail("a pass that lost its connection must not report itself as synced")
+        } catch (e: SyncException.Network) {
+            // What the engines before it got is kept.
+            assertNotNull(e.account?.sync?.engines?.get("clients")?.lastSync)
+        }
+        assertTrue("no engine after it waits for its own timeout", fake.requests.none { it.path.contains("/storage/passwords") || it.path.contains("/storage/spaces") })
+    }
+
     @Test fun missingCryptoKeysRefusesWithoutWriting() = runBlocking {
         fake.setupMetaAndKeys(withKeys = false)
         fake.putRecord("clients", """{"id":"zenClient001","name":"Zen","type":"desktop","fxaDeviceId":"z","commands":[]}""")
@@ -346,6 +379,53 @@ class SyncClientTest {
         }
     }
 
+    @Test fun visitsGoIntoTheRecordAnotherDeviceHasForTheUrl() = runBlocking {
+        fake.setupMetaAndKeys()
+        val url = "https://twice.example/"
+        // One record an older Strata wrote under the GUID derived from the URL, then Zen's own record for the page.
+        fake.putRecord("history", """{"id":"${Records.guidForUrl(url)}","histUri":"$url","title":"Twice","visits":[{"date":1764285000000000,"type":1}]}""")
+        fake.putRecord("history", """{"id":"zenTwice0001","histUri":"$url","title":"Twice","visits":[{"date":1764286000000000,"type":1}]}""")
+        val visit = LocalVisit(1, url, "Twice", listOf(1764287900000L to 1))
+        val result = client.sync(fake.account(), localData(history = listOf(visit), engines = setOf("history")))
+        assertEquals(listOf(1L), result.uploadedHistoryIds)
+        val dates = fake.decrypt("history", "zenTwice0001")["visits"]!!.jsonArray.map { it.jsonObject["date"]!!.jsonPrimitive.long }
+        assertEquals(listOf(1764287900000000L, 1764286000000000L), dates)
+
+        // Later passes don't download Zen's record again: the GUID the app kept (LocalVisit.guid) still finds it.
+        now += 60_000
+        val later = LocalVisit(2, url, "Twice", listOf(1764288500000L to 1), guid = "zenTwice0001")
+        client.sync(result.account, localData(history = listOf(later), engines = setOf("history")))
+        assertEquals(3, fake.decrypt("history", "zenTwice0001")["visits"]!!.jsonArray.size)
+    }
+
+    @Test fun pagesDeletedOnAnotherDeviceStayDeleted() = runBlocking {
+        fake.setupMetaAndKeys()
+        val gone = "https://gone.example/"
+        val back = "https://back.example/"
+        // Strata uploaded both pages once; then they were deleted in Zen.
+        fake.putRecord("history", """{"id":"${Records.guidForUrl(gone)}","deleted":true}""")
+        fake.putRecord("history", """{"id":"${Records.guidForUrl(back)}","deleted":true}""")
+        val deletedAt = fake.clockMs
+        val first = client.sync(fake.account(), localData(history = emptyList(), engines = setOf("history")))
+        assertEquals(setOf(Records.guidForUrl(gone), Records.guidForUrl(back)), first.deletedHistoryAtMs.keys)
+
+        // The next pass doesn't download those tombstones again. Visited here before the deletion (not uploaded yet),
+        // and one page again since.
+        now += 60_000
+        val history = listOf(
+            LocalVisit(1, gone, "Gone", listOf(deletedAt - 3_600_000 to 1)),
+            LocalVisit(2, back, "Back", listOf(deletedAt + 60_000 to 1, deletedAt - 3_600_000 to 1)),
+        )
+        val second = client.sync(first.account, localData(history = history, engines = setOf("history")))
+        assertEquals(emptyList<String>(), second.errors)
+        assertEquals(setOf(1L, 2L), second.uploadedHistoryIds.toSet())
+        assertEquals("true", fake.decrypt("history", Records.guidForUrl(gone))["deleted"].toString())
+        val dates = fake.decrypt("history", Records.guidForUrl(back))["visits"]!!.jsonArray.map { it.jsonObject["date"]!!.jsonPrimitive.long }
+        assertEquals("only the visit since the deletion comes back", listOf((deletedAt + 60_000) * 1000), dates)
+        // So the app drops the older visits too.
+        assertEquals(setOf(Records.guidForUrl(gone), Records.guidForUrl(back)), second.deletedHistoryAtMs.keys)
+    }
+
     @Test fun declinedAndMissingEnginesAreSkipped() = runBlocking {
         populateZenAccount()
         fake.putRaw("meta", "global", fake.metaGlobal(declined = listOf("passwords"),
@@ -411,6 +491,28 @@ class SyncClientTest {
         assertNotNull(second.bookmarks) // full re-download
         assertEquals(fake.url(fake.apiPath), second.account.sync.apiEndpoint)
         assertTrue(fake.storageWrites().size > writesBefore) // own records re-uploaded
+    }
+
+    @Test fun turningOffOpenTabsTakesOurTabsRecordDown() = runBlocking {
+        populateZenAccount()
+        val first = client.sync(fake.account(), localData())
+        assertNotNull(fake.record("tabs", fake.deviceId))
+
+        now += 60_000
+        val off = client.sync(first.account, localData(engines = allEngines - "tabs"))
+        assertEquals(emptyList<String>(), off.errors)
+        assertNull("Zen no longer lists the tabs open when sharing was turned off", fake.record("tabs", fake.deviceId))
+        assertNotNull("still a device that can receive tabs", fake.record("clients", fake.deviceId))
+        assertNotNull(fake.record("tabs", "zenClient001"))
+
+        now += 60_000
+        val deletes = fake.requests.count { it.method == "DELETE" }
+        val stillOff = client.sync(off.account, localData(engines = allEngines - "tabs"))
+        assertEquals("only once", deletes, fake.requests.count { it.method == "DELETE" })
+
+        now += 60_000
+        client.sync(stillOff.account, localData())
+        assertNotNull("turned on again: uploaded again", fake.record("tabs", fake.deviceId))
     }
 
     @Test fun deleteOwnRecordsOnlyTouchesOurIds() = runBlocking {

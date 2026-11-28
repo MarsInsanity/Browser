@@ -2,11 +2,16 @@ package app.strata.browser.ui.sync
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.text.format.DateUtils
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -21,7 +26,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,9 +53,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,36 +74,64 @@ import androidx.webkit.WebViewFeature
 import app.strata.browser.BrowserActivity
 import app.strata.browser.StrataApp
 import app.strata.browser.engine.Profiles
+import app.strata.browser.sync.SyncStatus
 import app.strata.browser.ui.Notice
 import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.theme.LocalSpaceColors
+import app.strata.browser.ui.theme.windowChromeInsets
 import app.strata.browser.util.Urls
 import app.strata.sync.RemoteClient
 import app.strata.sync.WebChannelBridge
-import kotlinx.coroutines.launch
 
 private const val SIGNIN_PROFILE = "fxa-signin"
 
+/** Deletes the sign-in sheet's profile (Mozilla's cookies and stored session) once no WebView uses it. */
+internal fun deleteSignInProfile(attempt: Int = 0) {
+    // Not WebView.postDelayed: a released WebView is detached for good, so its own queue never runs.
+    Handler(Looper.getMainLooper()).postDelayed({
+        if (!Profiles.supported) return@postDelayed
+        val inUse = runCatching { ProfileStore.getInstance().deleteProfile(SIGNIN_PROFILE) }.exceptionOrNull() is IllegalStateException
+        if (inUse && attempt < 4) deleteSignInProfile(attempt + 1)
+    }, 1000)
+}
+
 /** Mozilla account sign-in, hosted in a throwaway WebView that talks to accounts.firefox.com. */
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun SyncDialog(c: WindowController) {
     if (!c.syncDialog) return
+    // A pairing link that arrives while the sheet is open (Zen's code scanned after tapping Sign In) starts the sheet
+    // over with it: the page, its message listener and the busy/error state all belong to one sign-in flow.
+    key(c.syncPairingUrl) { SignInSheet(c) }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun SignInSheet(c: WindowController) {
     val sync = c.app.sync
     val pairing = c.syncPairingUrl
     val flow = remember(pairing) { runCatching { sync.beginSignIn(pairing) }.getOrNull() }
     val bridge = remember(flow) { flow?.let { sync.bridgeFor(it) } }
-    val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val supported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
         WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
     fun close() { c.syncDialog = false; c.syncPairingUrl = null }
+    // Back steps through the sign-in page's own history (e.g. back from "Forgot password"), then closes the sheet.
+    var page by remember { mutableStateOf<WebView?>(null) }
+    var pageCanGoBack by remember { mutableStateOf(false) }
+    BackHandler(enabled = pageCanGoBack) { page?.goBack() }
+    // Edge to edge, nothing resizes the window: keep the sheet off the system bars, cutout and window handle, and above
+    // the keyboard (counted here only), so the sign-in page shrinks and keeps the focused field in view.
+    val (top, bottom, keyboard) = windowChromeInsets(c.floatingWindow)
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).browserClickable({ close() }), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).browserClickable({ close() })
+            .padding(top = top, bottom = bottom + keyboard).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+        contentAlignment = Alignment.Center,
+    ) {
         Surface(
             Modifier.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 760.dp).browserClickable({}),
             shape = RoundedCornerShape(if (c.compact) 0.dp else 24.dp), shadowElevation = 18.dp,
@@ -117,7 +153,13 @@ fun SyncDialog(c: WindowController) {
                         flow == null || bridge == null -> Message("This pairing link isn't from accounts.firefox.com.")
                         error != null -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Message(error!!)
-                            Button(onClick = { error = null; busy = false }) { Text("Try Again") }
+                            if (flow.isPairing) {
+                                // A pairing code works once: loading it again only shows a dead page.
+                                Message("To try again, open Connect another device in Zen and scan its new code.")
+                                OutlinedButton(onClick = { c.syncPairingUrl = null }) { Text("Sign In with Email Instead") }
+                            } else {
+                                Button(onClick = { error = null; busy = false }) { Text("Try Again") }
+                            }
                         }
                         busy -> Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                             CircularProgressIndicator()
@@ -134,6 +176,10 @@ fun SyncDialog(c: WindowController) {
                                     settings.javaScriptEnabled = true
                                     settings.domStorageEnabled = true
                                     webViewClient = object : WebViewClient() {
+                                        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                                            pageCanGoBack = view.canGoBack()
+                                        }
+
                                         override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                                             error = "The sign-in page stopped. Try again."
                                             return true
@@ -149,10 +195,14 @@ fun SyncDialog(c: WindowController) {
                                         when (val outcome = result.outcome) {
                                             is WebChannelBridge.Outcome.OAuthCode -> {
                                                 busy = true
-                                                scope.launch {
-                                                    sync.completeSignIn(flow, outcome)
-                                                        .onSuccess { close(); c.notice = Notice("Syncing with Zen Browser") }
-                                                        .onFailure { error = "Sign-in couldn't finish: ${it.message}" }
+                                                // Not in this sheet's scope: closing it mustn't cancel the exchange (the code is single-use).
+                                                sync.finishSignIn(flow, outcome) { signIn ->
+                                                    signIn.onSuccess { close(); c.notice = Notice("Syncing with Zen Browser") }
+                                                        .onFailure {
+                                                            val text = sync.signInFailureText(it)
+                                                            error = text
+                                                            if (!c.syncDialog) c.notice = Notice(text) // the sheet was closed meanwhile
+                                                        }
                                                 }
                                             }
                                             WebChannelBridge.Outcome.Cancelled -> close()
@@ -161,11 +211,13 @@ fun SyncDialog(c: WindowController) {
                                         }
                                     }
                                     loadUrl(flow.authorizeUrl)
+                                    page = this
                                 }
                             },
                             onRelease = { wv ->
+                                if (page === wv) { page = null; pageCanGoBack = false }
                                 wv.destroy()
-                                if (Profiles.supported) wv.postDelayed({ runCatching { ProfileStore.getInstance().deleteProfile(SIGNIN_PROFILE) } }, 1000)
+                                deleteSignInProfile()
                             },
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -211,7 +263,8 @@ fun SyncSettings(app: StrataApp) {
             }) { Text("Sign In") }
             Spacer(Modifier.height(10.dp))
             Text(
-                "Or in Zen, open Settings → Sync → Connect another device and scan the QR code with your camera: the link opens in Strata and connects automatically.",
+                "Or in Zen, open Settings → Sync → Connect another device and scan the QR code with your camera: with Strata as your default browser, " +
+                    "the link opens here and connects automatically. You can also paste the link into the address bar.",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -229,6 +282,9 @@ fun SyncSettings(app: StrataApp) {
             },
             fontSize = 13.sp, color = if (status.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        status.warning?.takeIf { !status.running && status.error == null }?.let {
+            Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { app.sync.syncNow(manual = true) }, enabled = !status.running) { Text("Sync Now") }
@@ -243,11 +299,13 @@ fun SyncSettings(app: StrataApp) {
             for ((engine, label) in listOf("tabs" to "Open tabs", "history" to "History", "bookmarks" to "Bookmarks", "spaces" to "Zen spaces")) {
                 FilterChip(engine in prefs.engines, {
                     app.sync.updatePrefs { p -> p.copy(engines = if (engine in p.engines) p.engines - engine else p.engines + engine) }
+                    if (engine == "tabs") app.sync.syncNow() // stop (or start) sharing open tabs now, not at the next sync
                 }, label = { Text(label) })
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text("History comes from and goes to", fontSize = 13.sp)
+        val historyGone = prefs.historySpaceId != null && session.space(prefs.historySpaceId) == null
+        Text(if (historyGone) "Pick a Space for history (its Space was deleted)" else "History comes from and goes to", fontSize = 13.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val spaces = session.orderedSpaces().filter { !it.isPrivate }
             for (sp in spaces) {
@@ -293,6 +351,7 @@ fun SyncSettings(app: StrataApp) {
 fun DevicesList(c: WindowController) {
     val clients by c.app.sync.remoteClients.collectAsState()
     val account by c.app.sync.account.collectAsState()
+    val status by c.app.sync.status.collectAsState()
     val colors = LocalSpaceColors.current
     if (account == null) {
         Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -305,13 +364,20 @@ fun DevicesList(c: WindowController) {
         return
     }
     if (clients.isEmpty()) {
-        Text("No other devices yet. Open Zen with Sync turned on.", Modifier.padding(24.dp), fontSize = 13.sp, color = colors.contentSecondary, textAlign = TextAlign.Center)
+        when {
+            status.needsSignIn || (status.error != null && !status.running) -> SyncProblem(c, status)
+            status.running -> Text("Syncing…", Modifier.fillMaxWidth().padding(24.dp), fontSize = 13.sp, color = colors.contentSecondary, textAlign = TextAlign.Center)
+            else -> Text("No other devices yet. Open Zen with Sync turned on.", Modifier.padding(24.dp), fontSize = 13.sp, color = colors.contentSecondary, textAlign = TextAlign.Center)
+        }
         return
     }
     LazyColumn(Modifier.fillMaxSize()) {
+        // The tabs below are from the last sync that worked.
+        if (status.needsSignIn) item(key = "sign-in") { SyncProblem(c, status) }
         for (cl in clients) {
             item(key = "c:${cl.id}") { DeviceHeader(cl) }
-            for (tab in cl.tabs.sortedByDescending { it.lastUsed }.take(50)) {
+            // One row per page: a device with two tabs on one URL would otherwise reuse a key and crash the list.
+            for (tab in cl.tabs.sortedByDescending { it.lastUsed }.distinctBy { it.url }.take(50)) {
                 item(key = "t:${cl.id}:${tab.url}") {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(46.dp).clip(RoundedCornerShape(12.dp))
@@ -328,6 +394,18 @@ fun DevicesList(c: WindowController) {
                 }
             }
         }
+    }
+}
+
+/** Why the device list may be empty or old: the error, and Sign In Again (sign-in revoked) or Try Again. */
+@Composable
+private fun SyncProblem(c: WindowController, status: SyncStatus) {
+    val colors = LocalSpaceColors.current
+    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(status.error ?: "Sign in again to keep syncing.", fontSize = 13.sp, color = colors.contentSecondary, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(10.dp))
+        if (status.needsSignIn) Button(onClick = { c.syncDialog = true }) { Text("Sign In Again") }
+        else OutlinedButton(onClick = { c.app.sync.syncNow(manual = true) }) { Text("Try Again") }
     }
 }
 
