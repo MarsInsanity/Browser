@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.engine.ContextInfo
 import app.strata.browser.engine.JsBridge
 import app.strata.browser.engine.MediaService
+import app.strata.browser.engine.MediaState
 import app.strata.browser.engine.TabSession
 import app.strata.browser.engine.WindowHost
 import app.strata.browser.model.TabKind
@@ -246,5 +247,17 @@ class MediaTest {
         app.engine.refreshDesktopModes(host)
         assertFalse("the mobile site once it has stopped", s.desktop)
         app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun idleTabCleanupLeavesATabThatPlaysInTheBackground() {
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val radio = app.store.openTab(space.id, "https://radio.example.com/", TabKind.TEMP)
+        val idle = app.store.openTab(space.id, "https://idle.example.com/", TabKind.TEMP)
+        for (t in listOf(radio, idle)) app.store.updateTab(t.id) { it.copy(lastActiveAt = 0) }
+        app.engine.session(radio.id).media = MediaState(has = true, playing = true, muted = false)
+        app.runMaintenance()
+        assertNotNull("still playing: not archived", app.store.current.tab(radio.id))
+        assertNull(app.store.current.tab(idle.id))
     }
 }
