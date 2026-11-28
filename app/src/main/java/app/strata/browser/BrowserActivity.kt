@@ -292,7 +292,8 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     private fun spaceForExternalLink(url: String): Space {
         val s = app.store.current
         val host = Urls.host(url)
-        val routed = host?.let { h -> s.spaces.firstOrNull { sp -> !sp.isPrivate && sp.settings.routedHosts.any { h == it || h.endsWith(".$it") } } }
+        // The first matching Space in the sidebar's order wins (as Settings > Links says), not the oldest.
+        val routed = host?.let { h -> s.orderedSpaces().firstOrNull { sp -> !sp.isPrivate && sp.settings.routedHosts.any { h == it || h.endsWith(".$it") } } }
         val mainSpace = mainWindowIdOrNull()?.let { s.window(it) }?.spaceId?.let { s.space(it) }
         val current = if (::controller.isInitialized && controller.customTab == null) controller.currentSpace() else mainSpace
         // Not a Space locked with biometrics either, unless the user routes links there: another app's

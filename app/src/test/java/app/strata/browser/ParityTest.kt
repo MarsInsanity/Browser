@@ -804,4 +804,18 @@ class ParityTest {
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Second page").assertExists()
     }
+
+    @Test
+    fun linkRoutesFollowTheSpaceOrder() {
+        val store = app.store
+        val older = store.createSpace("Older", "1️⃣", store.current.spaces.first().theme)
+        val newer = store.createSpace("Newer", "2️⃣", store.current.spaces.first().theme)
+        store.updateSpaceSettings(older.id) { it.copy(routedHosts = listOf("news.test")) }
+        store.updateSpaceSettings(newer.id) { it.copy(routedHosts = listOf("news.test")) }
+        // Moved above the other in the sidebar: it is the first match now.
+        store.moveSpace(newer.id, 0)
+        org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://news.test/story"))).create()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(newer.id, store.current.tabs.single { it.url == "https://news.test/story" }.spaceId)
+    }
 }
