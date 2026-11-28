@@ -125,6 +125,7 @@ jobs:
 
       - name: Collect APK
         run: |
+          set -euo pipefail
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/strata-${VERSION_NAME}.apk"
           # The blocker and its bundled lists must be packaged (BundledFiltersTest checks the lists themselves).
@@ -136,6 +137,7 @@ jobs:
           sha256sum dist/*.apk > dist/SHA256SUMS
           # Record which key signed the APK so updates can be checked against it.
           CERT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "dist/strata-${VERSION_NAME}.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)
+          if [ -z "$CERT" ]; then echo "::error::could not read the APK's signing certificate"; exit 1; fi
           echo "SIGNING_CERT=${CERT}" >> "$GITHUB_ENV"
           echo "Signing certificate SHA-256: ${CERT}"
           ls -la dist
@@ -147,12 +149,25 @@ jobs:
 
       - name: Decide whether to release
         id: gate
+        env:
+          # Repository variable: the SHA-256 digest of the key installed copies were signed with. A
+          # release signed with another key (secrets added, lost or renamed) can't update them.
+          EXPECTED_CERT: ${{ vars.STRATA_SIGNING_CERT_SHA256 }}
         run: |
           release=false
           if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "schedule" ]; then
             for b in $RELEASE_BRANCHES; do
               if [ "${GITHUB_REF_NAME}" = "$b" ]; then release=true; fi
             done
+          fi
+          if [ "$release" = true ]; then
+            norm() { echo "$1" | tr -d ': ' | tr 'A-F' 'a-f'; }
+            if [ -z "$EXPECTED_CERT" ]; then
+              echo "::warning::Set the repository variable STRATA_SIGNING_CERT_SHA256 to ${SIGNING_CERT} so a change of signing key stops the release."
+            elif [ "$(norm "$SIGNING_CERT")" != "$(norm "$EXPECTED_CERT")" ]; then
+              echo "::error::APK signed with ${SIGNING_CERT}, expected ${EXPECTED_CERT}: installed copies would refuse this update. Check the STRATA_KEYSTORE_* secrets, or change STRATA_SIGNING_CERT_SHA256 on purpose (with a migration note)."
+              exit 1
+            fi
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
 
