@@ -27,6 +27,7 @@ import app.strata.browser.BuildConfig
 import app.strata.browser.R
 import app.strata.browser.StrataApp
 import app.strata.browser.data.HistoryItem
+import app.strata.browser.model.SplitLayout
 import app.strata.browser.model.Space
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.sync.deleteSignInProfile
@@ -668,7 +669,12 @@ class SyncController(private val app: StrataApp) {
                     }
                     is ZenItem.Split -> {
                         val ids = item.split.tabs.mapNotNull { zen.tab(it) }.mapNotNull { add(it, TabKind.SAVED, savedUrls, folderId) }
-                        if (ids.size >= 2) store.createSplit(ids)
+                        val layout = when (item.split.gridType) {
+                            "vsep" -> SplitLayout.COLUMNS
+                            "hsep" -> SplitLayout.ROWS
+                            else -> if (ids.size >= 3) SplitLayout.GRID else SplitLayout.COLUMNS
+                        }
+                        if (ids.size >= 2) store.createSplit(ids, layout)
                     }
                 }
             }

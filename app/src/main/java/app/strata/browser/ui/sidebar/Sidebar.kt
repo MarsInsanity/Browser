@@ -772,6 +772,36 @@ private fun SplitRowItem(c: WindowController, item: SidebarItem.SplitRow, select
             Icon(Icons.Rounded.VerticalSplit, null, Modifier.size(14.dp), tint = colors.contentSecondary)
             Spacer(Modifier.width(6.dp))
             Text("Split View", fontSize = 12.sp, color = colors.contentSecondary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            // Layout: side by side, top to bottom, or a grid (three or four tabs).
+            val group = c.store.current.split(item.groupId)
+            val layout = group?.layout?.takeIf { it != app.strata.browser.model.SplitLayout.GRID || item.tabs.size >= 3 } ?: app.strata.browser.model.SplitLayout.COLUMNS
+            var layoutMenu by remember { mutableStateOf(false) }
+            fun icon(l: app.strata.browser.model.SplitLayout) = when (l) {
+                app.strata.browser.model.SplitLayout.COLUMNS -> Icons.Rounded.ViewColumn
+                app.strata.browser.model.SplitLayout.ROWS -> Icons.Rounded.TableRows
+                app.strata.browser.model.SplitLayout.GRID -> Icons.Rounded.GridView
+            }
+            Box {
+                Box(
+                    Modifier.size(24.dp).clip(RoundedCornerShape(8.dp)).browserClickable({ layoutMenu = true }, label = "Split layout"),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(icon(layout), null, Modifier.size(15.dp), tint = colors.contentSecondary) }
+                DropdownMenu(layoutMenu, { layoutMenu = false }) {
+                    val options = listOf(
+                        app.strata.browser.model.SplitLayout.COLUMNS to "Side by Side",
+                        app.strata.browser.model.SplitLayout.ROWS to "Top to Bottom",
+                    ) + if (item.tabs.size >= 3) listOf(app.strata.browser.model.SplitLayout.GRID to "Grid") else emptyList()
+                    for ((l, name) in options) {
+                        DropdownMenuItem(
+                            text = { Text(name) },
+                            leadingIcon = { Icon(icon(l), null) },
+                            trailingIcon = { if (l == layout) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) },
+                            onClick = { layoutMenu = false; c.store.setSplitLayout(item.groupId, l) },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.width(4.dp))
             Text("Separate", fontSize = 12.sp, color = colors.contentSecondary,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).browserClickable({ c.store.dissolveSplit(item.groupId) }).padding(horizontal = 6.dp, vertical = 2.dp))
         }

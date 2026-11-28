@@ -137,7 +137,12 @@ Version = `0.1.<run number>`.
 - `browserClickable` drag deltas are window coordinates from where the finger went down, so an element
   that moves with its own drag (dragged rows, Spaces, split tabs) tracks the finger 1:1.
 - Split View rearranges like Zen: drag a pane's grip strip (top of each pane) or its tab inside the
-  sidebar's split group; `BrowserStore.setSplitOrder` keeps each pane's width with its tab.
+  sidebar's split group; `BrowserStore.setSplitOrder` keeps each pane's width with its tab. Layouts
+  (`SplitGroup.layout`: COLUMNS, ROWS, GRID = two on top and one or two below) come from the split
+  header's layout button, Zen's `gridType` on import, and default to GRID for 3-4 tabs; `splitRects`
+  places the panes and every divider resizes (`weights`, or `rowSplit`/`colSplits` in a grid).
+- Never `return@key` (or other labeled returns) out of a composable inline lambda: the Compose
+  compiler emits an invalid `<anonymous>` method and the class fails to load.
 - `browserClickable` ignores events a child consumed. Sheets close on a backdrop tap, so this is what
   keeps taps inside a sheet (or inside an embedded WebView) from closing it — don't loosen it.
 - Identity (`engine/UserAgents`) must look exactly like Google Chrome: brand list from Chromium's

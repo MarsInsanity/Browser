@@ -10,6 +10,7 @@ import app.strata.browser.model.Space
 import app.strata.browser.model.SpaceSettings
 import app.strata.browser.model.SpaceTheme
 import app.strata.browser.model.SplitGroup
+import app.strata.browser.model.SplitLayout
 import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
 import app.strata.browser.model.WindowState
@@ -424,12 +425,13 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
 
     // ---- Split View -----------------------------------------------------------------------
 
-    fun createSplit(tabIds: List<String>): SplitGroup? {
+    /** [layout]: by default side by side for two tabs and a grid for three or four (as Zen does). */
+    fun createSplit(tabIds: List<String>, layout: SplitLayout? = null): SplitGroup? {
         val ids = tabIds.distinct().take(4)
         if (ids.size < 2) return null
         val spaceId = current.tab(ids.first())?.spaceId ?: return null
         // A tab can only be in one group.
-        val group = SplitGroup(spaceId = spaceId, tabIds = ids)
+        val group = SplitGroup(spaceId = spaceId, tabIds = ids, layout = layout ?: if (ids.size >= 3) SplitLayout.GRID else SplitLayout.COLUMNS)
         update { s ->
             val cleaned = s.splits.mapNotNull { g ->
                 val left = g.tabIds.filter { it !in ids }
@@ -485,6 +487,15 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
                 g.copy(tabIds = ids, weights = ids.map { widths[it] ?: 1f })
             }
         })
+    }
+
+    fun setSplitLayout(groupId: String, layout: SplitLayout) = update { s ->
+        s.copy(splits = s.splits.map { if (it.id == groupId) it.copy(layout = layout) else it })
+    }
+
+    /** Grid sizes: the top row's share of the height and each row's left pane share of the width. */
+    fun setSplitGrid(groupId: String, rowSplit: Float, colSplits: List<Float>) = update { s ->
+        s.copy(splits = s.splits.map { if (it.id == groupId) it.copy(rowSplit = rowSplit.coerceIn(0.15f, 0.85f), colSplits = colSplits.map { f -> f.coerceIn(0.15f, 0.85f) }) else it })
     }
 
     fun setSplitWeights(groupId: String, weights: List<Float>) = update { s ->

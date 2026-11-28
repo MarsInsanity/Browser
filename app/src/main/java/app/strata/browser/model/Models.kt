@@ -111,12 +111,21 @@ data class Folder(
 data class SplitGroup(
     val id: String = newId(),
     val spaceId: String,
-    /** Two to four tabs, left to right. */
+    /** Two to four tabs, in reading order (left to right, then top to bottom). */
     val tabIds: List<String>,
-    /** Relative column widths, same length as [tabIds]. */
+    /** Relative pane sizes along the split (widths side by side, heights top to bottom), same length as [tabIds]. */
     val weights: List<Float> = List(tabIds.size) { 1f },
     val focusedTabId: String? = tabIds.firstOrNull(),
+    val layout: SplitLayout = SplitLayout.COLUMNS,
+    /** Grid: the top row's share of the height. */
+    val rowSplit: Float = 0.5f,
+    /** Grid: the left pane's share of each row's width (top row, bottom row). */
+    val colSplits: List<Float> = listOf(0.5f, 0.5f),
 )
+
+/** How a Split View arranges its panes (Zen's "vsep", "hsep" and "grid"). */
+@Serializable
+enum class SplitLayout { COLUMNS, ROWS, GRID }
 
 @Serializable
 data class WindowState(

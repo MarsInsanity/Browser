@@ -1233,6 +1233,55 @@ class ScreenshotTest {
     }
 
     @Test
+    fun splitViewLayoutsGridAndTopToBottom() {
+        val c = seeded()
+        val split = c.store.current.splits.first()
+        val extra = c.store.current.tabs.first { it.title == "The Verge" }
+        val more = c.store.current.tabs.first { it.title.startsWith("Coroutines") }
+        // Three tabs open as a grid (two on top, one below), as in Zen.
+        compose.runOnUiThread {
+            val g = c.store.createSplit(split.tabIds + extra.id)!!
+            c.select(g.tabIds.first())
+        }
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val group = c.store.current.split(c.store.current.tab(extra.id)!!.splitGroupId)!!
+        org.junit.Assert.assertEquals(app.strata.browser.model.SplitLayout.GRID, group.layout)
+        fun grips() = compose.onAllNodesWithContentDescription("Move pane").fetchSemanticsNodes().map { it.boundsInRoot }
+        var g = grips()
+        org.junit.Assert.assertEquals(3, g.size)
+        org.junit.Assert.assertEquals("two on top", g[0].top, g[1].top, 1f)
+        org.junit.Assert.assertTrue("one below", g[2].top > g[0].top + 100f)
+        compose.onRoot().captureRoboImage("screenshots/wide-split-grid.png")
+        // Dragging the bottom pane onto the top-left one swaps them.
+        compose.onRoot().performMouseInput {
+            moveTo(g[2].center); press()
+            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset((g[0].center.x - g[2].center.x) / 10f, (g[0].center.y - g[2].center.y + 20f) / 10f)) }
+            release()
+        }
+        compose.waitForIdle()
+        val swapped = c.store.current.split(group.id)!!.tabIds
+        org.junit.Assert.assertEquals(listOf(group.tabIds[2], group.tabIds[1], group.tabIds[0]), swapped)
+        // Top to bottom from the split's layout menu.
+        compose.onNodeWithContentDescription("Split layout").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Top to Bottom").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(app.strata.browser.model.SplitLayout.ROWS, c.store.current.split(group.id)!!.layout)
+        g = grips()
+        org.junit.Assert.assertEquals(g[0].left, g[1].left, 1f)
+        org.junit.Assert.assertTrue(g[1].top > g[0].top && g[2].top > g[1].top)
+        compose.onRoot().captureRoboImage("screenshots/wide-split-rows.png")
+        // Four tabs make a 2x2 grid.
+        compose.runOnUiThread { c.store.addToSplit(group.id, more.id); c.store.setSplitLayout(group.id, app.strata.browser.model.SplitLayout.GRID) }
+        compose.waitForIdle()
+        g = grips()
+        org.junit.Assert.assertEquals(4, g.size)
+        org.junit.Assert.assertEquals(g[2].top, g[3].top, 1f)
+        org.junit.Assert.assertEquals(g[0].left, g[2].left, 1f)
+    }
+
+    @Test
     fun compactPage() {
         RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
         val c = seeded()
