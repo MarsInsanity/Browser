@@ -54,8 +54,9 @@ import app.strata.browser.util.Urls
 
 @Composable
 fun SiteControls(c: WindowController) {
-    if (c.siteControls && c.focusedSession() == null) c.siteControls = false
-    val session = rememberLast(if (c.siteControls) c.focusedSession() else null) ?: return
+    val focused = app.strata.browser.ui.focusedSessionState(c)
+    if (c.siteControls && focused == null) c.siteControls = false
+    val session = rememberLast(if (c.siteControls) focused else null) ?: return
     // Slides up from the bottom (compact) or springs out of the "…" button in the sidebar (wide).
     OverlayTransition(c.siteControls, c.compact, origin = androidx.compose.ui.graphics.TransformOrigin(0.08f, 0f)) { scrim, sheet ->
     Box(

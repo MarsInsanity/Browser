@@ -3,6 +3,7 @@ package app.strata.browser
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
@@ -154,7 +155,8 @@ class ScreenshotTest {
         val selected = c.store.current.tabs.first { it.title.startsWith("Jetpack") }
         compose.runOnUiThread { c.select(selected.id) }
         compose.waitForIdle()
-        compose.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction())[0]
+        // The tab list (the vertical one; the Space pager scrolls sideways).
+        compose.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction() and androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange))[0]
             .performScrollToNode(androidx.compose.ui.test.hasContentDescription(verge.displayTitle))
         compose.waitForIdle()
         val node = compose.onNodeWithContentDescription(verge.displayTitle)
@@ -1334,19 +1336,20 @@ class ScreenshotTest {
         org.junit.Assert.assertEquals("two on top", g[0].top, g[1].top, 1f)
         org.junit.Assert.assertTrue("one below", g[2].top > g[0].top + 100f)
         compose.onRoot().captureRoboImage("screenshots/wide-split-grid.png")
-        // Dragging the bottom pane onto the top-left one swaps them.
+        // Dragging the bottom pane onto the middle of the top-left one swaps them.
+        val middle = androidx.compose.ui.geometry.Offset(g[0].center.x, g[0].center.y + 200f)
         compose.onRoot().performMouseInput {
             moveTo(g[2].center); press()
-            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset((g[0].center.x - g[2].center.x) / 10f, (g[0].center.y - g[2].center.y + 20f) / 10f)) }
+            repeat(10) { moveBy((middle - g[2].center) / 10f) }
             release()
         }
         compose.waitForIdle()
         val swapped = c.store.current.split(group.id)!!.tabIds
         org.junit.Assert.assertEquals(listOf(group.tabIds[2], group.tabIds[1], group.tabIds[0]), swapped)
-        // Top to bottom from the split's layout menu.
-        compose.onNodeWithContentDescription("Split layout").performClick()
+        // Stacked from the split's layout menu (on the focused pane, and in the sidebar).
+        compose.onAllNodesWithContentDescription("Split layout").onFirst().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Top to Bottom").performClick()
+        compose.onNodeWithText("Stacked").performClick()
         compose.waitForIdle()
         org.junit.Assert.assertEquals(app.strata.browser.model.SplitLayout.ROWS, c.store.current.split(group.id)!!.layout)
         g = grips()
@@ -1360,6 +1363,63 @@ class ScreenshotTest {
         org.junit.Assert.assertEquals(4, g.size)
         org.junit.Assert.assertEquals(g[2].top, g[3].top, 1f)
         org.junit.Assert.assertEquals(g[0].left, g[2].left, 1f)
+    }
+
+    @Test
+    fun splitPanesDockBesideAboveOrBelowEachOther() {
+        val c = seeded()
+        val a = c.store.current.tabs.first { it.title.startsWith("Jetpack Compose") }
+        val group = c.store.current.split(a.splitGroupId)!!
+        compose.runOnUiThread { c.select(a.id) }
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        fun grips() = compose.onAllNodesWithContentDescription("Move pane").fetchSemanticsNodes().map { it.boundsInRoot }
+        var g = grips()
+        org.junit.Assert.assertEquals("side by side", g[0].top, g[1].top, 1f)
+        // Drag the right pane's grip onto the bottom edge of the left one, and hold: the lower half lights up.
+        val pageBottom = androidx.compose.ui.geometry.Offset(g[0].center.x, 760f)
+        compose.onRoot().performMouseInput {
+            moveTo(g[1].center); press()
+            repeat(12) { moveBy((pageBottom - g[1].center) / 12f); advanceEventTime(16) }
+        }
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/wide-split-dock.png")
+        compose.onRoot().performMouseInput { release() }
+        compose.waitForIdle()
+        g = grips()
+        org.junit.Assert.assertEquals("stacked", g[0].left, g[1].left, 1f)
+        org.junit.Assert.assertTrue(g[1].top > g[0].top + 100f)
+        org.junit.Assert.assertEquals(app.strata.browser.model.SplitLayout.ROWS, c.store.current.split(group.id)!!.layout)
+        // And back side by side from the focused pane's layout button.
+        compose.onAllNodesWithContentDescription("Split layout").onFirst().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Side by Side").performClick()
+        compose.waitForIdle()
+        g = grips()
+        org.junit.Assert.assertEquals(g[0].top, g[1].top, 1f)
+        // With a third tab: one beside two stacked (drag onto an edge of a pane in the grid).
+        val third = c.store.current.tabs.first { it.title == "The Verge" }
+        compose.runOnUiThread { c.store.addToSplit(group.id, third.id); c.store.setSplitLayout(group.id, app.strata.browser.model.SplitLayout.COLUMNS) }
+        compose.waitForIdle()
+        g = grips()
+        org.junit.Assert.assertEquals(3, g.size)
+        val belowMiddle = androidx.compose.ui.geometry.Offset(g[1].center.x, 760f)
+        compose.onRoot().performMouseInput {
+            moveTo(g[2].center); press()
+            repeat(12) { moveBy((belowMiddle - g[2].center) / 12f); advanceEventTime(16) }
+            release()
+        }
+        compose.waitForIdle()
+        val tree = c.store.current.split(group.id)!!.tree!!
+        org.junit.Assert.assertEquals(app.strata.browser.model.SplitLayout.GRID, app.strata.browser.model.SplitTree.kind(tree))
+        g = grips()
+        org.junit.Assert.assertEquals("the moved pane sits under the middle one", g[1].left, g[2].left, 1f)
+        org.junit.Assert.assertTrue(g[2].top > g[1].top + 100f)
+        org.junit.Assert.assertTrue("the first keeps the full height", g[0].top < g[2].top)
+        compose.onRoot().captureRoboImage("screenshots/wide-split-one-beside-two.png")
+        // Every divider resizes: there are two here (columns, and rows on the right).
+        org.junit.Assert.assertEquals(1, compose.onAllNodesWithContentDescription("Resize columns").fetchSemanticsNodes().size)
+        org.junit.Assert.assertEquals(1, compose.onAllNodesWithContentDescription("Resize rows").fetchSemanticsNodes().size)
     }
 
     @Test
@@ -1410,5 +1470,41 @@ class ScreenshotTest {
         compose.waitForIdle()
         org.junit.Assert.assertEquals(next.id, c.selectedTabId())
         org.junit.Assert.assertTrue("${frames.last()}", shownLefts(nextHost).any { kotlin.math.abs(it - centre) < 30 })
+    }
+
+    @Test
+    fun closingATabShowsThePinItGoesBackTo() {
+        val c = seeded()
+        val github = c.store.current.tabs.first { it.title == "GitHub" }
+        val child = c.store.openTab(c.currentSpace().id, "https://github.com/MarsInsanity/Browser", TabKind.TEMP, title = "Browser repo", openerId = github.id)
+        compose.runOnUiThread { c.select(child.id) }
+        c.engine.session(child.id).apply { url = child.url; canGoBack = true }
+        c.engine.session(github.id).url = github.url
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onNodeWithText("/MarsInsanity/Browser").assertExists()
+        // Closed with its X: the pin that opened it is selected and highlighted, and the address field
+        // follows it (it used to keep showing the closed tab).
+        val row = compose.onAllNodesWithContentDescription("Browser repo").onFirst().fetchSemanticsNode().boundsInRoot
+        compose.onRoot().performMouseInput { moveTo(row.center); advanceEventTime(50) }
+        compose.onAllNodesWithContentDescription("Close tab").onFirst().performMouseInput { moveTo(center); advanceEventTime(50); click(center) }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(github.id, c.selectedTabId())
+        compose.onAllNodesWithText("/MarsInsanity/Browser").assertCountEquals(0)
+        val b = compose.onNodeWithContentDescription("GitHub").fetchSemanticsNode().boundsInRoot
+        var inside = 0
+        var outside = 0
+        compose.runOnUiThread {
+            val root = compose.activity.window.decorView
+            val img = android.graphics.Bitmap.createBitmap(root.width, root.height, android.graphics.Bitmap.Config.ARGB_8888)
+            root.draw(android.graphics.Canvas(img))
+            inside = img.getPixel((b.left + 6).toInt(), b.center.y.toInt())
+            outside = img.getPixel((b.left - 4).toInt(), b.center.y.toInt())
+        }
+        val paper = 0xFFFFFDF7.toInt()
+        fun ch(c: Int, sh: Int) = (c shr sh) and 255
+        val expected = listOf(16, 8, 0).map { sh -> (ch(paper, sh) * 0.8f + ch(outside, sh) * 0.2f).toInt() }
+        val actual = listOf(16, 8, 0).map { sh -> ch(inside, sh) }
+        org.junit.Assert.assertTrue("pin $actual vs selected $expected", expected.zip(actual).all { (e, a) -> kotlin.math.abs(e - a) <= 10 })
     }
 }

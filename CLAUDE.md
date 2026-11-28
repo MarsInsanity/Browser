@@ -145,11 +145,15 @@ Version = `0.1.<run number>`.
   down); moving on calls `onMenuDismiss` and drags. Without `onMenuDismiss` the menu opens on lifting.
 - `browserClickable` drag deltas are window coordinates from where the finger went down, so an element
   that moves with its own drag (dragged rows, Spaces, split tabs) tracks the finger 1:1.
-- Split View rearranges like Zen: drag a pane's grip strip (top of each pane) or its tab inside the
-  sidebar's split group; `BrowserStore.setSplitOrder` keeps each pane's width with its tab. Layouts
-  (`SplitGroup.layout`: COLUMNS, ROWS, GRID = two on top and one or two below) come from the split
-  header's layout button, Zen's `gridType` on import, and default to GRID for 3-4 tabs; `splitRects`
-  places the panes and every divider resizes (`weights`, or `rowSplit`/`colSplits` in a grid).
+- Split View arrangements are a tree (`model/SplitTree.kt`: `SplitNode.Pane` / `SplitNode.Box(stacked,
+  children, sizes)`, as Zen's split nodes), stored in `SplitGroup.tree`; `SplitGroup.arrangement` builds it
+  from the older `layout`/`weights`/`rowSplit`/`colSplits` when null and always holds exactly `tabIds`
+  (kept in reading order by `arranged`). Dragging a pane's grip onto another pane's edge docks it there
+  (`SplitTree.dock`), onto its middle or grip swaps them; the dragged pane stays put, dimmed, while a
+  title card follows the pointer (a pane that moves under its own grip makes pointer coordinates
+  unreliable). Presets (`setSplitLayout`: side by side, stacked, grid for 3–4) come from the focused
+  pane's strip, the sidebar's split header and the palette. Every box has dividers (`SplitTree.resize`).
+  Sidebar reordering (`setSplitOrder`) keeps the shape (a single row/column keeps sizes with their tabs).
 - Never `return@key` (or other labeled returns) out of a composable inline lambda: the Compose
   compiler emits an invalid `<anonymous>` method and the class fails to load.
 - `browserClickable` ignores events a child consumed. Sheets close on a backdrop tap, so this is what

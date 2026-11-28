@@ -202,6 +202,12 @@ fun paletteActions(c: WindowController): List<PaletteItem.Action> = buildList {
         add(PaletteItem.Action(if (tab.keepLoaded) "Stop Keeping Loaded" else "Keep Loaded", Icons.Rounded.Memory, null) { c.store.setKeepLoaded(tab.id, !tab.keepLoaded) })
         add(PaletteItem.Action("Split With Next Tab", Icons.Rounded.VerticalSplit, null) { c.splitWithNext(tab.id) })
         if (tab.splitGroupId != null) add(PaletteItem.Action("Separate All Tabs", Icons.Rounded.ViewAgenda, "Ctrl Alt U") { c.separateSplit() })
+        c.store.current.split(tab.splitGroupId)?.let { g ->
+            // The arrangement presets (any other arrangement: drag a pane's grip onto another's edge).
+            add(PaletteItem.Action("Split Side by Side", app.strata.browser.ui.page.splitLayoutIcon(app.strata.browser.model.SplitLayout.COLUMNS), null) { c.store.setSplitLayout(g.id, app.strata.browser.model.SplitLayout.COLUMNS) })
+            add(PaletteItem.Action("Split Stacked", app.strata.browser.ui.page.splitLayoutIcon(app.strata.browser.model.SplitLayout.ROWS), null) { c.store.setSplitLayout(g.id, app.strata.browser.model.SplitLayout.ROWS) })
+            if (g.tabIds.size >= 3) add(PaletteItem.Action("Split as Grid", app.strata.browser.ui.page.splitLayoutIcon(app.strata.browser.model.SplitLayout.GRID), null) { c.store.setSplitLayout(g.id, app.strata.browser.model.SplitLayout.GRID) })
+        }
         add(PaletteItem.Action("Find in Page", Icons.Rounded.Search, "Ctrl F") { c.openFind() })
         add(PaletteItem.Action("Show or Hide Reader", Icons.Rounded.ChromeReaderMode, "Ctrl Shift R") { c.toggleReader() })
         add(PaletteItem.Action("Toggle Desktop Site", Icons.Rounded.DesktopWindows, null) { c.toggleDesktop() })

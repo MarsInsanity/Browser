@@ -1,5 +1,6 @@
 package app.strata.browser.ui.sidebar
 
+import app.strata.browser.model.arrangement
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.contentDescription
@@ -149,7 +150,7 @@ fun Sidebar(c: WindowController, modifier: Modifier = Modifier, showNav: Boolean
 
 @Composable
 private fun NavStrip(c: WindowController) {
-    val s = c.focusedSession()
+    val s = app.strata.browser.ui.focusedSessionState(c)
     var historyMenu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
@@ -179,7 +180,7 @@ private fun NavStrip(c: WindowController) {
 
 @Composable
 fun HistoryMenu(c: WindowController, expanded: Boolean, onDismiss: () -> Unit) {
-    val id = c.focusedTabId()
+    val id = app.strata.browser.ui.focusedSessionState(c)?.tabId
     DropdownMenu(expanded = expanded && id != null, onDismissRequest = onDismiss) {
         val entries = remember(expanded) { id?.let { c.engine.history(it) } ?: emptyList() }
         entries.withIndex().reversed().take(15).forEach { (i, e) ->
@@ -195,7 +196,7 @@ fun AddressField(c: WindowController, modifier: Modifier = Modifier) {
     val colors = LocalSpaceColors.current
     val settings = LocalAppSettings.current
     val m = LocalMetrics.current
-    val s = c.focusedSession()
+    val s = app.strata.browser.ui.focusedSessionState(c)
     val url = s?.url.orEmpty()
     val progress by animateFloatAsState(if (s?.loading == true) (s.progress / 100f).coerceAtLeast(0.04f) else 0f, tween(180), label = "progress")
     val (hover, hovered) = rememberHover()
@@ -797,34 +798,16 @@ private fun SplitRowItem(c: WindowController, item: SidebarItem.SplitRow, select
             Icon(Icons.Rounded.VerticalSplit, null, Modifier.size(14.dp), tint = colors.contentSecondary)
             Spacer(Modifier.width(6.dp))
             Text("Split View", fontSize = 12.sp, color = colors.contentSecondary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            // Layout: side by side, top to bottom, or a grid (three or four tabs).
+            // Presets: side by side, stacked, or a grid (three or four tabs). Any other arrangement
+            // comes from dragging a pane's grip onto another pane's edge.
             val group = c.store.current.split(item.groupId)
-            val layout = group?.layout?.takeIf { it != app.strata.browser.model.SplitLayout.GRID || item.tabs.size >= 3 } ?: app.strata.browser.model.SplitLayout.COLUMNS
             var layoutMenu by remember { mutableStateOf(false) }
-            fun icon(l: app.strata.browser.model.SplitLayout) = when (l) {
-                app.strata.browser.model.SplitLayout.COLUMNS -> Icons.Rounded.ViewColumn
-                app.strata.browser.model.SplitLayout.ROWS -> Icons.Rounded.TableRows
-                app.strata.browser.model.SplitLayout.GRID -> Icons.Rounded.GridView
-            }
-            Box {
+            if (group != null) Box {
                 Box(
                     Modifier.size(24.dp).clip(RoundedCornerShape(8.dp)).browserClickable({ layoutMenu = true }, label = "Split layout"),
                     contentAlignment = Alignment.Center,
-                ) { Icon(icon(layout), null, Modifier.size(15.dp), tint = colors.contentSecondary) }
-                DropdownMenu(layoutMenu, { layoutMenu = false }) {
-                    val options = listOf(
-                        app.strata.browser.model.SplitLayout.COLUMNS to "Side by Side",
-                        app.strata.browser.model.SplitLayout.ROWS to "Top to Bottom",
-                    ) + if (item.tabs.size >= 3) listOf(app.strata.browser.model.SplitLayout.GRID to "Grid") else emptyList()
-                    for ((l, name) in options) {
-                        DropdownMenuItem(
-                            text = { Text(name) },
-                            leadingIcon = { Icon(icon(l), null) },
-                            trailingIcon = { if (l == layout) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) },
-                            onClick = { layoutMenu = false; c.store.setSplitLayout(item.groupId, l) },
-                        )
-                    }
-                }
+                ) { Icon(app.strata.browser.ui.page.splitLayoutIcon(app.strata.browser.model.SplitTree.kind(group.arrangement)), null, Modifier.size(15.dp), tint = colors.contentSecondary) }
+                app.strata.browser.ui.page.SplitLayoutMenu(c, group, layoutMenu) { layoutMenu = false }
             }
             Spacer(Modifier.width(4.dp))
             Text("Separate", fontSize = 12.sp, color = colors.contentSecondary,

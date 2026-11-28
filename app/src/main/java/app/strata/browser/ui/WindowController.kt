@@ -1,5 +1,6 @@
 package app.strata.browser.ui
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
@@ -1026,4 +1027,15 @@ class WindowController(val app: StrataApp, val windowId: String) {
     companion object {
         val ZOOM_STEPS = listOf(50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300)
     }
+}
+
+/**
+ * The focused tab's session for a composable. [WindowController.focusedSession] reads the newest
+ * store value without subscribing, so a composable using it keeps showing the old tab when the
+ * selection changes some other way (a tab closing, a swipe) until something else redraws it.
+ */
+@androidx.compose.runtime.Composable
+fun focusedSessionState(c: WindowController): app.strata.browser.engine.TabSession? {
+    val state = c.store.state.collectAsState().value
+    return c.focusedTabId(state)?.let { c.engine.session(it) }
 }

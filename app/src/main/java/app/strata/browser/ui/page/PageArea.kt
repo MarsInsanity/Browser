@@ -1,5 +1,13 @@
 package app.strata.browser.ui.page
 
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.TableRows
+import androidx.compose.material.icons.rounded.ViewColumn
+import app.strata.browser.model.arrangement
+import app.strata.browser.model.DockSide
+import app.strata.browser.model.PaneRect
+import app.strata.browser.model.SplitTree
 import android.widget.FrameLayout
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import kotlin.math.roundToInt
@@ -205,9 +213,10 @@ private fun ElsewherePlaceholder(onShowHere: () -> Unit) {
 }
 
 /**
- * Split View: two to four pages side by side, top to bottom, or in a grid (two on top and one or
- * two below). Every divider drags to resize; a pane's grip (the strip on top) drags it onto
- * another pane's place, as in Zen.
+ * Split View: two to four pages, side by side or stacked, nested in any arrangement
+ * ([SplitGroup.arrangement]). Every divider drags to resize. A pane's grip (the strip on top) drags
+ * it: onto another pane's edge to sit beside, above or below it, onto its middle or grip to swap.
+ * The focused pane's strip has the layout presets (side by side, stacked, grid).
  */
 @Composable
 fun SplitView(c: WindowController, group: SplitGroup, modifier: Modifier = Modifier) {
@@ -218,78 +227,81 @@ fun SplitView(c: WindowController, group: SplitGroup, modifier: Modifier = Modif
         val width = constraints.maxWidth.toFloat()
         val height = constraints.maxHeight.toFloat()
         val gap = with(density) { 8.dp.toPx() }
-        val grip = with(density) { 14.dp.toPx() }
-        val n = group.tabIds.size
-        val layout = if (group.layout == SplitLayout.GRID && n < 3) SplitLayout.COLUMNS else group.layout
+        val strip = with(density) { SPLIT_GRIP.toPx() }
+        val saved = group.arrangement
         // Sizes follow the finger while a divider is dragged, and are saved when it lets go.
-        val weightsState = remember(group.id, group.tabIds, layout) { mutableStateOf(group.weights.takeIf { it.size == n } ?: List(n) { 1f }) }
-        val rowSplitState = remember(group.id, group.tabIds, layout) { androidx.compose.runtime.mutableFloatStateOf(group.rowSplit) }
-        val colSplitsState = remember(group.id, group.tabIds, layout) { mutableStateOf(group.colSplits.takeIf { it.size == 2 } ?: listOf(0.5f, 0.5f)) }
-        val rects = splitRects(layout, n, width, height, gap, weightsState.value, rowSplitState.floatValue, colSplitsState.value)
+        val treeState = remember(group.id, saved) { mutableStateOf(saved) }
+        val arranged = SplitTree.arrange(treeState.value, PaneRect(0f, 0f, width, height), gap)
         val latestGroup by androidx.compose.runtime.rememberUpdatedState(group)
-        val latestRects by androidx.compose.runtime.rememberUpdatedState(rects)
-        // Dragging a pane by its grip: where it is and which pane's place it would take.
-        val dragFromState = remember(group.id) { androidx.compose.runtime.mutableIntStateOf(-1) }
-        val dragOffsetState = remember(group.id) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-        fun dropTarget(from: Int, offset: androidx.compose.ui.geometry.Offset, all: List<androidx.compose.ui.geometry.Rect>): Int {
-            val r = all.getOrNull(from) ?: return from
-            val point = androidx.compose.ui.geometry.Offset(r.center.x, r.top + grip / 2) + offset
-            return all.indexOfFirst { it.contains(point) }.takeIf { it >= 0 } ?: from
-        }
-        val dragFrom = dragFromState.intValue
-        val target = if (dragFrom < 0) -1 else dropTarget(dragFrom, dragOffsetState.value, rects)
-        group.tabIds.forEachIndexed { i, id ->
-            // (No early return out of key {}: the Compose compiler turns it into an invalid method.)
-            val r = rects.getOrNull(i)
-            if (r != null) key(id) {
+        val latestArranged by androidx.compose.runtime.rememberUpdatedState(arranged)
+        // Dragging a pane by its grip: which one, and where the pointer is (split coordinates). The pane
+        // stays put, dimmed; a card with its title follows the pointer, so the drop zone stays in view.
+        val draggedState = remember(group.id) { mutableStateOf<String?>(null) }
+        val pointerState = remember(group.id) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+        val dragged = draggedState.value
+        val drop = dragged?.let { splitDrop(it, pointerState.value, arranged, strip) }
+        var layoutMenu by remember(group.id) { mutableStateOf(false) }
+        for ((id, r) in arranged.panes) {
+            key(id) {
                 val isFocused = id == focused
-                val dragged = i == dragFrom
+                val isDragged = id == dragged
                 Column(
                     Modifier
                         .offset { androidx.compose.ui.unit.IntOffset(r.left.roundToInt(), r.top.roundToInt()) }
                         .size(with(density) { r.width.toDp() }, with(density) { r.height.toDp() })
-                        .zIndex(if (dragged) 1f else 0f)
-                        .graphicsLayer {
-                            if (dragged) {
-                                translationX = dragOffsetState.value.x
-                                translationY = dragOffsetState.value.y
-                                scaleX = 0.96f; scaleY = 0.96f; alpha = 0.92f
-                            }
-                        },
+                        .graphicsLayer { alpha = if (isDragged) 0.45f else 1f },
                 ) {
                     // The pane's grip: a slim strip above the page, so it covers none of it.
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(14.dp)
-                            .pointerHoverIcon(PointerIcon(android.view.PointerIcon.TYPE_GRAB))
-                            .semantics { contentDescription = "Move pane" }
-                            .pointerInput(group.id, i, dragFromState, dragOffsetState) {
-                                detectDragGestures(
-                                    onDragStart = { dragFromState.intValue = i; dragOffsetState.value = androidx.compose.ui.geometry.Offset.Zero },
-                                    onDragEnd = {
-                                        val g = latestGroup
-                                        val from = dragFromState.intValue
-                                        val to = dropTarget(from, dragOffsetState.value, latestRects)
-                                        if (from >= 0 && to != from && to < g.tabIds.size) {
-                                            val ids = g.tabIds.toMutableList()
-                                            // In a grid the two panes swap places; in a row or column the pane moves there.
-                                            if (g.layout == SplitLayout.GRID && g.tabIds.size >= 3) ids[from] = ids[to].also { ids[to] = ids[from] }
-                                            else ids.add(to, ids.removeAt(from))
-                                            c.store.setSplitOrder(g.id, ids)
-                                        }
-                                        dragFromState.intValue = -1
-                                        dragOffsetState.value = androidx.compose.ui.geometry.Offset.Zero
-                                    },
-                                    onDragCancel = { dragFromState.intValue = -1; dragOffsetState.value = androidx.compose.ui.geometry.Offset.Zero },
-                                ) { change, amount ->
-                                    change.consume()
-                                    dragOffsetState.value += amount
+                    Box(Modifier.fillMaxWidth().height(SPLIT_GRIP)) {
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .pointerHoverIcon(PointerIcon(android.view.PointerIcon.TYPE_GRAB))
+                                .semantics { contentDescription = "Move pane" }
+                                .pointerInput(group.id, id, draggedState, pointerState) {
+                                    // The grip sits at the pane's top left and doesn't move while dragged.
+                                    fun inSplit(local: androidx.compose.ui.geometry.Offset): androidx.compose.ui.geometry.Offset {
+                                        val pane = latestArranged.panes[id] ?: return local
+                                        return androidx.compose.ui.geometry.Offset(pane.left + local.x, pane.top + local.y)
+                                    }
+                                    detectDragGestures(
+                                        onDragStart = { at ->
+                                            pointerState.value = inSplit(at)
+                                            draggedState.value = id
+                                        },
+                                        onDragEnd = {
+                                            val d = splitDrop(id, pointerState.value, latestArranged, strip)
+                                            if (d != null) {
+                                                val tree = if (d.side == null) SplitTree.swap(treeState.value, id, d.target)
+                                                else SplitTree.dock(treeState.value, id, d.target, d.side)
+                                                treeState.value = tree
+                                                c.store.setSplitTree(latestGroup.id, tree)
+                                            }
+                                            draggedState.value = null
+                                        },
+                                        onDragCancel = { draggedState.value = null },
+                                    ) { change, _ ->
+                                        change.consume()
+                                        pointerState.value = inSplit(change.position)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(Modifier.width(32.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(colors.content.copy(alpha = if (isDragged || isFocused) 0.55f else 0.3f)))
+                        }
+                        if (isFocused && !isDragged) {
+                            // The arrangement presets, right where the panes are.
+                            Box(Modifier.align(Alignment.CenterEnd).padding(end = 4.dp)) {
+                                Box(
+                                    Modifier.size(SPLIT_GRIP).clip(RoundedCornerShape(5.dp))
+                                        .browserClickable({ layoutMenu = true }, label = "Split layout"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(splitLayoutIcon(SplitTree.kind(treeState.value)), null, Modifier.size(14.dp), tint = colors.content.copy(alpha = 0.7f))
                                 }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(Modifier.width(32.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(colors.content.copy(alpha = if (dragged || isFocused) 0.55f else 0.3f)))
+                                SplitLayoutMenu(c, group, layoutMenu) { layoutMenu = false }
+                            }
+                        }
                     }
                     Box(
                         Modifier
@@ -303,46 +315,109 @@ fun SplitView(c: WindowController, group: SplitGroup, modifier: Modifier = Modif
                             // A tap anywhere on an unfocused card focuses it.
                             Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.04f)).browserClickable({ c.store.focusInSplit(group.id, id) }))
                         }
-                        if (i == target && !dragged) {
-                            // Where the dragged pane will land.
-                            Box(Modifier.matchParentSize().background(colors.accent.copy(alpha = 0.22f)).border(2.dp, colors.accent, RoundedCornerShape(10.dp)))
-                        }
                     }
                 }
             }
         }
-        // Dividers.
-        fun resizeWeights(i: Int, delta: Float, total: Float) {
-            val w = weightsState.value
-            val sum = w.sum()
-            val d = delta / total * sum
-            val min = 0.15f * sum / w.size
-            val a = (w[i] + d).coerceAtLeast(min)
-            val b = (w[i + 1] - d).coerceAtLeast(min)
-            if (a + b <= w[i] + w[i + 1] + 0.001f) weightsState.value = w.toMutableList().also { it[i] = a; it[i + 1] = b }
-        }
-        when (layout) {
-            SplitLayout.COLUMNS, SplitLayout.ROWS -> for (i in 0 until n - 1) {
-                val a = rects[i]
-                val b = rects.getOrNull(i + 1) ?: break
-                val columns = layout == SplitLayout.COLUMNS
-                val area = if (columns) androidx.compose.ui.geometry.Rect(a.right, 0f, b.left, height) else androidx.compose.ui.geometry.Rect(0f, a.bottom, width, b.top)
-                SplitDivider(area, vertical = columns, label = "Resize panes",
-                    onDrag = { d -> resizeWeights(i, d, if (columns) width else height) },
-                    onEnd = { c.store.setSplitWeights(group.id, weightsState.value) })
-            }
-            SplitLayout.GRID -> {
-                val save = { c.store.setSplitGrid(group.id, rowSplitState.floatValue, colSplitsState.value) }
-                val topH = rects[0].bottom
-                SplitDivider(androidx.compose.ui.geometry.Rect(0f, topH, width, rects[2].top), vertical = false, label = "Resize rows",
-                    onDrag = { d -> rowSplitState.floatValue = (rowSplitState.floatValue + d / (height - gap)).coerceIn(0.15f, 0.85f) }, onEnd = save)
-                for (row in 0..1) {
-                    val left = if (row == 0) rects[0] else rects.getOrNull(2) ?: continue
-                    val right = if (row == 0) rects[1] else rects.getOrNull(3) ?: continue
-                    SplitDivider(androidx.compose.ui.geometry.Rect(left.right, left.top, right.left, left.bottom), vertical = true, label = "Resize columns",
-                        onDrag = { d -> colSplitsState.value = colSplitsState.value.toMutableList().also { it[row] = (it[row] + d / (width - gap)).coerceIn(0.15f, 0.85f) } }, onEnd = save)
+        // Where the dragged pane will go: the target's whole page (swap) or the half it docks into.
+        // Drawn above the dragged pane, which would otherwise hide it.
+        drop?.let { d ->
+            arranged.panes[d.target]?.let { r ->
+                val top = r.top + strip
+                val zone = when (d.side) {
+                    null -> PaneRect(r.left, top, r.right, r.bottom)
+                    DockSide.LEFT -> PaneRect(r.left, top, r.left + r.width / 2f, r.bottom)
+                    DockSide.RIGHT -> PaneRect(r.right - r.width / 2f, top, r.right, r.bottom)
+                    DockSide.TOP -> PaneRect(r.left, top, r.right, top + (r.bottom - top) / 2f)
+                    DockSide.BOTTOM -> PaneRect(r.left, r.bottom - (r.bottom - top) / 2f, r.right, r.bottom)
                 }
+                Box(
+                    Modifier
+                        .offset { androidx.compose.ui.unit.IntOffset(zone.left.roundToInt(), zone.top.roundToInt()) }
+                        .size(with(density) { zone.width.toDp() }, with(density) { zone.height.toDp() })
+                        .zIndex(2f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.accent.copy(alpha = 0.24f))
+                        .border(2.dp, colors.accent, RoundedCornerShape(10.dp))
+                        .semantics { contentDescription = if (d.side == null) "Swap panes here" else "Dock pane ${d.side.name.lowercase()}" },
+                )
             }
+        }
+        dragged?.let { id ->
+            val tab = c.store.current.tab(id)
+            val p = pointerState.value
+            Row(
+                Modifier
+                    .offset { androidx.compose.ui.unit.IntOffset(p.x.roundToInt() - with(density) { 90.dp.roundToPx() }, p.y.roundToInt() - with(density) { 22.dp.roundToPx() }) }
+                    .zIndex(3f)
+                    .width(180.dp)
+                    .height(44.dp)
+                    .shadow(10.dp, RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Favicon(tab?.url.orEmpty(), c.engine.peekSession(id)?.favicon, 18.dp, colors.accent)
+                androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                Text(tab?.displayTitle.orEmpty(), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+        for (d in arranged.dividers) {
+            key(d.path, d.index) {
+                SplitDivider(
+                    androidx.compose.ui.geometry.Rect(d.area.left, d.area.top, d.area.right, d.area.bottom),
+                    vertical = !d.stacked,
+                    label = if (d.stacked) "Resize rows" else "Resize columns",
+                    onDrag = { px -> treeState.value = SplitTree.resize(treeState.value, d.path, d.index, px / d.length.coerceAtLeast(1f)) },
+                    onEnd = { c.store.setSplitTree(latestGroup.id, treeState.value) },
+                )
+            }
+        }
+    }
+}
+
+/** Height of a split pane's grip strip. */
+private val SPLIT_GRIP = 18.dp
+
+
+/** Within this share of a pane's page from an edge, a dropped pane docks on that edge. */
+private const val DOCK_EDGE = 0.3f
+
+/** A pane dropped on [target]: beside it on [side], or (null) in its place, the two swapping. */
+internal data class SplitDrop(val target: String, val side: DockSide?)
+
+/** What dropping [dragged] at [point] (split coordinates) would do. */
+internal fun splitDrop(dragged: String, point: androidx.compose.ui.geometry.Offset, arranged: SplitTree.Arranged, strip: Float): SplitDrop? {
+    val (id, r) = arranged.panes.entries.firstOrNull { (id, r) -> id != dragged && r.contains(point.x, point.y) } ?: return null
+    // Its grip strip and middle swap the two; its edges dock the dragged pane there.
+    val top = r.top + strip
+    if (point.y < top) return SplitDrop(id, null)
+    val fx = (point.x - r.left) / r.width.coerceAtLeast(1f)
+    val fy = (point.y - top) / (r.bottom - top).coerceAtLeast(1f)
+    val (side, distance) = listOf(DockSide.LEFT to fx, DockSide.RIGHT to 1f - fx, DockSide.TOP to fy, DockSide.BOTTOM to 1f - fy).minBy { it.second }
+    return SplitDrop(id, side.takeIf { distance < DOCK_EDGE })
+}
+
+internal fun splitLayoutIcon(kind: SplitLayout) = when (kind) {
+    SplitLayout.COLUMNS -> Icons.Rounded.ViewColumn
+    SplitLayout.ROWS -> Icons.Rounded.TableRows
+    SplitLayout.GRID -> Icons.Rounded.GridView
+}
+
+/** The presets for a group: side by side, stacked, and (three or four tabs) a grid. */
+@Composable
+internal fun SplitLayoutMenu(c: WindowController, group: SplitGroup, expanded: Boolean, onDismiss: () -> Unit) {
+    val current = SplitTree.kind(group.arrangement)
+    androidx.compose.material3.DropdownMenu(expanded, onDismiss) {
+        val options = listOf(SplitLayout.COLUMNS to "Side by Side", SplitLayout.ROWS to "Stacked") +
+            if (group.tabIds.size >= 3) listOf(SplitLayout.GRID to "Grid") else emptyList()
+        for ((l, label) in options) {
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text(label) },
+                leadingIcon = { Icon(splitLayoutIcon(l), null) },
+                trailingIcon = { if (l == current) Icon(Icons.Rounded.Check, null) },
+                onClick = { onDismiss(); c.store.setSplitLayout(group.id, l) },
+            )
         }
     }
 }
@@ -371,32 +446,6 @@ private fun SplitDivider(area: androidx.compose.ui.geometry.Rect, vertical: Bool
         val pill = colors.content.copy(alpha = if (hovered) 0.5f else 0.28f)
         if (vertical) Box(Modifier.width(2.dp).height(46.dp).clip(RoundedCornerShape(1.dp)).background(pill))
         else Box(Modifier.width(46.dp).height(2.dp).clip(RoundedCornerShape(1.dp)).background(pill))
-    }
-}
-
-/** Where each pane goes, in reading order, for [layout] in a [width]×[height] area with [gap] between panes. */
-internal fun splitRects(
-    layout: SplitLayout, n: Int, width: Float, height: Float, gap: Float,
-    weights: List<Float>, rowSplit: Float, colSplits: List<Float>,
-): List<androidx.compose.ui.geometry.Rect> {
-    fun along(total: Float, shares: List<Float>): List<Pair<Float, Float>> {
-        val usable = (total - gap * (shares.size - 1)).coerceAtLeast(0f)
-        val sum = shares.sum().takeIf { it > 0f } ?: 1f
-        var start = 0f
-        return shares.map { share -> val size = usable * share / sum; (start to size).also { start += size + gap } }
-    }
-    val w = weights.takeIf { it.size == n } ?: List(n) { 1f }
-    return when {
-        layout == SplitLayout.ROWS -> along(height, w).map { (y, h) -> androidx.compose.ui.geometry.Rect(0f, y, width, y + h) }
-        layout == SplitLayout.GRID && n >= 3 -> {
-            val topH = (height - gap) * rowSplit.coerceIn(0.15f, 0.85f)
-            val bottomY = topH + gap
-            val top = along(width, listOf(colSplits[0], 1f - colSplits[0])).map { (x, cw) -> androidx.compose.ui.geometry.Rect(x, 0f, x + cw, topH) }
-            val bottom = if (n == 3) listOf(androidx.compose.ui.geometry.Rect(0f, bottomY, width, height))
-            else along(width, listOf(colSplits[1], 1f - colSplits[1])).map { (x, cw) -> androidx.compose.ui.geometry.Rect(x, bottomY, x + cw, height) }
-            top + bottom
-        }
-        else -> along(width, w).map { (x, cw) -> androidx.compose.ui.geometry.Rect(x, 0f, x + cw, height) }
     }
 }
 

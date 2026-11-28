@@ -121,6 +121,11 @@ data class SplitGroup(
     val rowSplit: Float = 0.5f,
     /** Grid: the left pane's share of each row's width (top row, bottom row). */
     val colSplits: List<Float> = listOf(0.5f, 0.5f),
+    /**
+     * The arrangement (panes side by side or stacked, nested). Null in groups saved before it existed:
+     * [arrangement] builds one from [layout], [weights], [rowSplit] and [colSplits].
+     */
+    val tree: SplitNode? = null,
 )
 
 /** How a Split View arranges its panes (Zen's "vsep", "hsep" and "grid"). */

@@ -1,5 +1,10 @@
 package app.strata.browser.data
 
+import app.strata.browser.model.retaining
+import app.strata.browser.model.arrangement
+import app.strata.browser.model.arranged
+import app.strata.browser.model.SplitNode
+import app.strata.browser.model.SplitTree
 import android.content.Context
 import android.util.AtomicFile
 import android.util.Log
@@ -73,10 +78,7 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         val tabIds = tabs.map { it.id }.toSet()
         val folders = s.folders.filter { it.spaceId in spaceIds }
         val folderIds = folders.map { it.id }.toSet()
-        val splits = s.splits.mapNotNull { g ->
-            val ids = g.tabIds.filter { it in tabIds }
-            if (ids.size < 2) null else g.copy(tabIds = ids, weights = List(ids.size) { i -> g.weights.getOrElse(i) { 1f } })
-        }
+        val splits = s.splits.mapNotNull { g -> g.retaining(tabIds) }
         val splitIds = splits.map { it.id }.toSet()
         return s.copy(
             tabs = tabs.map {
@@ -272,10 +274,7 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
     }
 
     fun removeTabs(ids: Set<String>) = update { s ->
-        val splits = s.splits.mapNotNull { g ->
-            val left = g.tabIds.filter { it !in ids }
-            if (left.size < 2) null else g.copy(tabIds = left, weights = g.weights.filterIndexed { i, _ -> g.tabIds[i] !in ids })
-        }
+        val splits = s.splits.mapNotNull { g -> g.retaining(g.tabIds.toSet() - ids) }
         val splitIds = splits.map { it.id }.toSet()
         s.copy(
             tabs = s.tabs.filter { it.id !in ids }.map { if (it.splitGroupId != null && it.splitGroupId !in splitIds) it.copy(splitGroupId = null) else it },
@@ -431,12 +430,10 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         if (ids.size < 2) return null
         val spaceId = current.tab(ids.first())?.spaceId ?: return null
         // A tab can only be in one group.
-        val group = SplitGroup(spaceId = spaceId, tabIds = ids, layout = layout ?: if (ids.size >= 3) SplitLayout.GRID else SplitLayout.COLUMNS)
+        val group = SplitGroup(spaceId = spaceId, tabIds = ids)
+            .arranged(SplitTree.preset(layout ?: if (ids.size >= 3) SplitLayout.GRID else SplitLayout.COLUMNS, ids))
         update { s ->
-            val cleaned = s.splits.mapNotNull { g ->
-                val left = g.tabIds.filter { it !in ids }
-                if (left.size < 2) null else g.copy(tabIds = left, weights = List(left.size) { 1f })
-            }
+            val cleaned = s.splits.mapNotNull { g -> g.retaining(g.tabIds.toSet() - ids.toSet()) }
             val keep = cleaned.map { it.id }.toSet()
             s.copy(
                 splits = cleaned + group,
@@ -452,12 +449,31 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         return group
     }
 
+    /**
+     * A tab joins a group (at most four), keeping its arrangement: it goes after the others. Two
+     * side by side become a grid with the third, as when a split of three is made.
+     */
     fun addToSplit(groupId: String, tabId: String) {
         val g = current.split(groupId) ?: return
         if (g.tabIds.size >= 4 || tabId in g.tabIds) return
-        createSplit(g.tabIds + tabId)
-        // createSplit made a new group id; drop the old one if it survived.
-        update { s -> s.copy(splits = s.splits.filter { it.id != groupId || it.tabIds.size >= 2 }) }
+        update { s ->
+            val group = s.split(groupId) ?: return@update s
+            val tree = group.arrangement
+            val grown = if (group.tabIds.size == 2 && SplitTree.kind(tree) == SplitLayout.COLUMNS) SplitTree.preset(SplitLayout.GRID, group.tabIds + tabId)
+            else SplitTree.add(tree, tabId)
+            val others = s.splits.mapNotNull { o -> if (o.id == groupId) null else o.retaining(o.tabIds.toSet() - tabId) }
+            val keep = others.map { it.id }.toSet() + groupId
+            s.copy(
+                splits = others + group.arranged(grown),
+                tabs = s.tabs.map {
+                    when {
+                        it.id == tabId -> it.copy(splitGroupId = groupId, spaceId = group.spaceId)
+                        it.splitGroupId != null && it.splitGroupId !in keep -> it.copy(splitGroupId = null)
+                        else -> it
+                    }
+                },
+            )
+        }
     }
 
     fun removeFromSplit(tabId: String) = update { s ->
@@ -467,9 +483,9 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         if (left.size < 2) {
             s.copy(splits = s.splits.filter { it.id != g.id }, tabs = s.tabs.map { if (it.splitGroupId == g.id) it.copy(splitGroupId = null) else it })
         } else {
-            val weights = g.weights.filterIndexed { i, _ -> g.tabIds[i] != tabId }
+            val rest = g.retaining(left.toSet())!!
             s.copy(
-                splits = s.splits.map { if (it.id == g.id) it.copy(tabIds = left, weights = weights, focusedTabId = left.first()) else it },
+                splits = s.splits.map { if (it.id == g.id) rest.copy(focusedTabId = rest.focusedTabId?.takeIf { f -> f != tabId } ?: left.first()) else it },
                 tabs = s.tabs.map { if (it.id == tabId) it.copy(splitGroupId = null) else it },
             )
         }
@@ -479,27 +495,27 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         s.copy(splits = s.splits.filter { it.id != groupId }, tabs = s.tabs.map { if (it.splitGroupId == groupId) it.copy(splitGroupId = null) else it })
     }
 
-    /** Puts a Split View group's tabs (its panes, left to right) in [ids] order; each keeps its width. */
+    /**
+     * Puts a Split View group's tabs in [ids] reading order, keeping the arrangement (in a single row
+     * or column each pane keeps its size with its tab).
+     */
     fun setSplitOrder(groupId: String, ids: List<String>) = update { s ->
         s.copy(splits = s.splits.map { g ->
-            if (g.id != groupId || g.tabIds.toSet() != ids.toSet() || g.tabIds == ids) g else {
-                val widths = g.tabIds.zip(g.weights.ifEmpty { List(g.tabIds.size) { 1f } }).toMap()
-                g.copy(tabIds = ids, weights = ids.map { widths[it] ?: 1f })
-            }
+            if (g.id != groupId || g.tabIds.toSet() != ids.toSet() || g.tabIds == ids) g else g.arranged(SplitTree.withOrder(g.arrangement, ids))
         })
     }
 
+    /** One of the presets (side by side, stacked, grid), with equal sizes. */
     fun setSplitLayout(groupId: String, layout: SplitLayout) = update { s ->
-        s.copy(splits = s.splits.map { if (it.id == groupId) it.copy(layout = layout) else it })
+        s.copy(splits = s.splits.map { if (it.id == groupId) it.arranged(SplitTree.preset(layout, it.tabIds)) else it })
     }
 
-    /** Grid sizes: the top row's share of the height and each row's left pane share of the width. */
-    fun setSplitGrid(groupId: String, rowSplit: Float, colSplits: List<Float>) = update { s ->
-        s.copy(splits = s.splits.map { if (it.id == groupId) it.copy(rowSplit = rowSplit.coerceIn(0.15f, 0.85f), colSplits = colSplits.map { f -> f.coerceIn(0.15f, 0.85f) }) else it })
-    }
-
-    fun setSplitWeights(groupId: String, weights: List<Float>) = update { s ->
-        s.copy(splits = s.splits.map { if (it.id == groupId && it.tabIds.size == weights.size) it.copy(weights = weights) else it })
+    /** Any arrangement of the group's tabs (a pane docked beside another, a divider moved). */
+    fun setSplitTree(groupId: String, tree: SplitNode) = update { s ->
+        s.copy(splits = s.splits.map { g ->
+            val tidy = SplitTree.normalize(tree)
+            if (g.id != groupId || tidy == null || SplitTree.panes(tidy).sorted() != g.tabIds.sorted()) g else g.arranged(tidy)
+        })
     }
 
     fun focusInSplit(groupId: String, tabId: String) = update { s ->
