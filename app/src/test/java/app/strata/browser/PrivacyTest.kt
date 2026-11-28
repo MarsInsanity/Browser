@@ -474,4 +474,46 @@ class PrivacyTest {
         app.store.removeTabs(app.store.current.tabs.filter { it.url == "https://doc.example/" }.map { it.id }.toSet())
         main.destroy()
     }
+
+    @Test
+    fun newWindowFromTheLauncherKeepsToTheWindowLimit() {
+        fun idle() = org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val main = org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java).create()
+        idle()
+        // Every window slot has an open window, each in its own task.
+        val windows = BrowserActivity.WINDOW_SLOTS.mapIndexed { i, cls ->
+            org.robolectric.Robolectric.buildActivity(cls, BrowserActivity.windowIntent(app, app, null, windowId = "slot-$i").setClass(app, cls)).create()
+        }
+        val tasks = BrowserActivity.WINDOW_SLOTS.map { cls ->
+            org.robolectric.shadows.ShadowAppTask.newInstance().also { t ->
+                org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowAppTask>(t)
+                    .setTaskInfo(android.app.ActivityManager.RecentTaskInfo().apply { baseIntent = android.content.Intent(app, cls) })
+            }
+        }
+        org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.ActivityManager::class.java)).setAppTasks(tasks)
+        assertNull(BrowserActivity.windowSlot(app, app))
+        val limit = { n: android.content.Intent? ->
+            assertEquals(BrowserActivity::class.java.name, n!!.component!!.className)
+            assertEquals(BrowserActivity.ACTION_NEW_WINDOW, n.action)
+        }
+        // The launcher's New Window shortcut: to the main window, not into a slot that's in use...
+        val shortcut = org.robolectric.Robolectric.buildActivity(ShortcutActivity::class.java, android.content.Intent(BrowserActivity.ACTION_NEW_WINDOW)).create().get()
+        val fromShortcut = org.robolectric.Shadows.shadowOf(shortcut).nextStartedActivity
+        limit(fromShortcut)
+        // ...which says why.
+        main.newIntent(fromShortcut)
+        idle()
+        assertTrue(main.get().controller.notice!!.text.contains("up to ${BrowserActivity.WINDOW_SLOTS.size + 1} windows"))
+        // The system's New Window (the launcher entry again, as another task) too.
+        val again = org.robolectric.Robolectric.buildActivity(
+            BrowserActivity::class.java,
+            android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK),
+        ).create().get()
+        limit(org.robolectric.Shadows.shadowOf(again).nextStartedActivity)
+        assertTrue(again.isFinishing)
+        windows.forEach { it.destroy() }
+        BrowserActivity.WINDOW_SLOTS.indices.forEach { app.store.removeWindow("slot-$it") }
+        main.destroy()
+    }
 }

@@ -119,7 +119,10 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
             // A link or share that only came with those flags (apps still add CLEAR_WHEN_TASK_RESET,
             // the same bit as NEW_DOCUMENT) is for the main window, not an empty new one.
             if (intent.data == null && (intent.action == null || intent.action == Intent.ACTION_MAIN)) {
-                runCatching { startActivity(windowIntent(this, app, app.store.current.window(mainWindowId())?.spaceId).putExtra(EXTRA_NEW, true)) }
+                // With every window open, the main window says so instead (as for New Window in the app).
+                val next = if (windowSlot(this, app) == null) toMainWindow(Intent(ACTION_NEW_WINDOW))
+                else windowIntent(this, app, app.store.current.window(mainWindowId())?.spaceId).putExtra(EXTRA_NEW, true)
+                runCatching { startActivity(next) }
             } else {
                 runCatching { startActivity(toMainWindow(intent)) }
             }

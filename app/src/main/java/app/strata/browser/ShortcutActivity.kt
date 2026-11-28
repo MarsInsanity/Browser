@@ -25,7 +25,11 @@ class ShortcutActivity : Activity() {
                 // Only Strata's own: other apps can start this activity too.
                 val existing = intent.getStringExtra(BrowserActivity.EXTRA_WINDOW)
                     ?.takeIf { intent.getStringExtra(BrowserActivity.EXTRA_TOKEN) == BrowserActivity.TOKEN }
-                if (existing != null) BrowserActivity.windowIntent(this, app, space, windowId = existing).putExtras(intent)
+                // Every window open: the main window says so. Reusing a slot in use would start a second
+                // task of that window's affinity, and some systems (HyperOS) then drop one of them.
+                if (BrowserActivity.windowSlot(this, app) == null) Intent(this, BrowserActivity::class.java).setAction(action)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                else if (existing != null) BrowserActivity.windowIntent(this, app, space, windowId = existing).putExtras(intent)
                 else BrowserActivity.windowIntent(this, app, space).putExtra(BrowserActivity.EXTRA_NEW, true)
             }
             BrowserActivity.ACTION_NEW_TAB, BrowserActivity.ACTION_PRIVATE -> Intent(this, BrowserActivity::class.java)
