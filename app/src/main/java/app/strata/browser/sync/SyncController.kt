@@ -42,6 +42,7 @@ import app.strata.sync.WebChannelBridge
 import app.strata.sync.ZenItem
 import app.strata.sync.ZenSpaces
 import app.strata.sync.ZenTab
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -328,6 +329,8 @@ class SyncController(private val app: StrataApp) {
                     else -> e.message ?: "Sync failed"
                 },
             )
+        } catch (e: CancellationException) {
+            throw e // stopped (Android ended the background job): not a failure to show
         } catch (t: Throwable) {
             Log.e(TAG, "Sync failed", t)
             _status.value = _status.value.copy(running = false, error = t.message ?: "Sync failed")

@@ -23,7 +23,10 @@ import app.strata.sync.SyncClient
 import app.strata.sync.SyncResult
 import app.strata.sync.WebChannelBridge
 import app.strata.sync.ZenSpaces
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -161,6 +164,24 @@ class SyncTest {
         sync.onBackground()
         assertTrue(second.isCancelled)
         assertEquals(null, polls())
+    }
+
+    @Test
+    fun aSyncStoppedByAndroidIsNotShownAsAFailure() {
+        val sync = SyncController(app)
+        sync.state<FxaAccount?>("_account").value = signedInAccount()
+        // The pass waits for the main thread (the tab list) and WorkManager stops the job meanwhile.
+        val job = CoroutineScope(Dispatchers.IO).launch { sync.syncOnce(manual = false) }
+        waitFor("the pass started") { sync.status.value.running }
+        job.cancel()
+        val end = System.currentTimeMillis() + 5_000
+        while (!job.isCompleted && System.currentTimeMillis() < end) {
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue(job.isCompleted)
+        assertEquals(null, sync.status.value.error)
+        assertFalse(sync.status.value.running)
     }
 
     @Test
