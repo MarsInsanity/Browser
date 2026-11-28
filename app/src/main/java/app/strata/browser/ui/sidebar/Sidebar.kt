@@ -753,6 +753,8 @@ fun TabMenu(c: WindowController, tab: Tab, expanded: Boolean, onDismiss: () -> U
                 MenuEntry("Replace with Current URL", Icons.Rounded.Update, onClick = act { c.store.setHomeUrl(tab.id, session.url) })
             }
         }
+        if (session.audioMuted) MenuEntry("Unmute Tab", Icons.Rounded.VolumeUp, onClick = act { c.engine.setMuted(tab.id, false) })
+        else MenuEntry("Mute Tab", Icons.Rounded.VolumeOff, onClick = act { c.engine.setMuted(tab.id, true) })
         MenuEntry("Copy Link", Icons.Rounded.Link, onClick = act { c.copy(session.url.ifEmpty { tab.url }, "Link copied") })
         MenuEntry("Rename Tab…", Icons.Rounded.Edit, onClick = act { c.renameTarget = MenuTarget.TabItem(tab.id) })
         if (tab.kind == TabKind.PIN) {

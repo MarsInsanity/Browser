@@ -59,6 +59,8 @@ data class AppSettings(
     val defaultZoom: Int = 100,
     val forceDarkPages: Boolean = false,
     val autoplay: Boolean = true,
+    /** Media keeps playing when its page is hidden (other tab or Space, app in the background). */
+    val backgroundPlayback: Boolean = true,
     val linkStatus: Boolean = true,
     val remoteDebugging: Boolean = false,
     /** Report the current Chrome stable version even when the installed WebView lags behind. */

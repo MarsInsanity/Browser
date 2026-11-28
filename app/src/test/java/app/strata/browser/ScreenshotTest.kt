@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
@@ -210,6 +211,23 @@ class ScreenshotTest {
         org.junit.Assert.assertTrue(c.floatingSidebar)
         compose.runOnUiThread { c.toggleSidebar() }
         org.junit.Assert.assertTrue(c.window().sidebarVisible)
+    }
+
+    @Test
+    fun tabMenuMutesAndUnmutesTab() {
+        val c = seeded()
+        val tab = c.store.current.tabs.first { it.title == "Android — Wikipedia" }
+        compose.setContent { BrowserScreen(c) }
+        compose.onAllNodesWithText("Android — Wikipedia").onFirst().performTouchInput { longClick() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Mute Tab").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertTrue(c.engine.session(tab.id).audioMuted)
+        compose.onAllNodesWithText("Android — Wikipedia").onFirst().performMouseInput { rightClick() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Unmute Tab").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertFalse(c.engine.session(tab.id).audioMuted)
     }
 
     @Test

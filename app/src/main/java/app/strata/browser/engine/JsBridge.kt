@@ -21,6 +21,7 @@ class JsBridge(
     private val levelFor: (String) -> BlockingLevel,
     private val zoomFor: (String) -> Int,
     private val events: Events,
+    private val backgroundPlayback: () -> Boolean = { true },
 ) {
     interface Events {
         fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int)
@@ -76,6 +77,10 @@ class JsBridge(
 
     @JavascriptInterface
     fun zoom(url: String?): Int = zoomFor(url ?: session.pageUrlForBlocking)
+
+    /** Whether media may keep playing while the page is hidden (see content.js). */
+    @JavascriptInterface
+    fun bgPlay(): Boolean = backgroundPlayback()
 
     @JavascriptInterface
     fun pageInfo(json: String?) {

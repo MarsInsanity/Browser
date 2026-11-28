@@ -648,6 +648,11 @@ private fun Advanced(app: StrataApp, s: AppSettings, set: ((AppSettings) -> AppS
         Divider()
         Toggle("Autoplay media", s.autoplay) { v -> set { it.copy(autoplay = v) } }
         Divider()
+        Toggle(
+            "Play media in the background", s.backgroundPlayback,
+            "Video and audio keep playing when you switch tabs or Spaces or leave the app (applies to pages loaded afterwards)",
+        ) { v -> set { it.copy(backgroundPlayback = v) } }
+        Divider()
         Toggle("Show link addresses on hover", s.linkStatus) { v -> set { it.copy(linkStatus = v) } }
         Divider()
         Toggle("JavaScript", s.javascript) { v -> set { it.copy(javascript = v) } }

@@ -234,6 +234,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = BrowserWebView(ctx, s.tabId)
         if (space != null) Profiles.apply(wv, space)
         configure(wv, s, space, host)
+        if (s.audioMuted && WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(wv, true)
         s.webView = wv
         s.lastLoadedAt = SystemClock.uptimeMillis()
         markUsed(s.tabId)
@@ -308,7 +309,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.setBackgroundColor(android.graphics.Color.WHITE)
         wv.swipeEnabled = prefs.trackpadSwipeNavigation
 
-        val bridge = JsBridge(s, app.blocker, levelFor = { url -> levelFor(s.tabId, url) }, zoomFor = { s.zoom }, events = bridgeEvents)
+        val bridge = JsBridge(s, app.blocker, levelFor = { url -> levelFor(s.tabId, url) }, zoomFor = { s.zoom }, events = bridgeEvents,
+            backgroundPlayback = { app.settings.current.backgroundPlayback })
         wv.addJavascriptInterface(bridge, JsBridge.NAME)
         wv.setTag(BRIDGE_TAG, bridge)
         if (docStartSupported) {
@@ -617,15 +619,13 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         evaluate(tabId, "window['${JsBridge.NAME}media'] && window['${JsBridge.NAME}media']('$cmd')")
     }
 
+    /** Mutes a tab's audio. Remembered for the session, so a tab muted while unloaded stays muted when it loads. */
     fun setMuted(tabId: String, muted: Boolean) {
-        val s = sessions[tabId] ?: return
+        val s = session(tabId)
+        s.audioMuted = muted
         val wv = s.webView ?: return
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) {
-            WebViewCompat.setAudioMuted(wv, muted)
-            s.audioMuted = muted
-        } else {
-            mediaCommand(tabId, "mute")
-        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(wv, muted)
+        else mediaCommand(tabId, if (muted) "mute" else "unmute")
     }
 
     fun setZoom(tabId: String, percent: Int) {

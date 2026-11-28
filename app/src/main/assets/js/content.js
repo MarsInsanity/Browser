@@ -320,6 +320,59 @@
     });
   }
 
+  // ---- Background playback ----------------------------------------------------------------
+  // Sites (YouTube's mobile site among them) pause media as soon as the page is hidden: another
+  // tab or Space is shown, or the app goes to the background. While something plays, the page
+  // keeps seeing itself as visible, as it would in a desktop browser window.
+  let bgPlay = false;
+  try { bgPlay = !!B.bgPlay(); } catch (e) {}
+  if (bgPlay) {
+    try {
+      let playing = false;
+      const isMedia = (t) => t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO');
+      const recompute = () => {
+        playing = false;
+        for (const m of document.querySelectorAll('video, audio')) if (!m.paused && !m.ended) { playing = true; break; }
+      };
+      document.addEventListener('playing', (e) => { if (isMedia(e.target)) playing = true; }, true);
+      document.addEventListener('play', (e) => { if (isMedia(e.target)) playing = true; }, true);
+      ['pause', 'ended', 'emptied'].forEach((ev) => document.addEventListener(ev, (e) => { if (isMedia(e.target)) recompute(); }, true));
+
+      const D = Document.prototype;
+      const real = {};
+      const spoof = (prop, value) => {
+        const d = Object.getOwnPropertyDescriptor(D, prop);
+        if (!d || !d.get) return;
+        real[prop] = d.get;
+        // A Proxy keeps the getter looking native (toString, name, length).
+        const get = new Proxy(d.get, { apply: (target, self, args) => (playing ? value : Reflect.apply(target, self, args)) });
+        Object.defineProperty(D, prop, { get, set: d.set, enumerable: d.enumerable, configurable: true });
+      };
+      spoof('hidden', false);
+      spoof('visibilityState', 'visible');
+      spoof('webkitHidden', false);
+      spoof('webkitVisibilityState', 'visible');
+
+      // visibilitychange is fired at the document and passes through window first: a capture
+      // listener here runs before any of the page's. Swallow "hidden" while playing, and the
+      // matching "visible" afterwards so the page never sees a change.
+      let swallowed = false;
+      const onVisibility = (e) => {
+        if (!e.isTrusted || !real.hidden) return;
+        const hidden = Reflect.apply(real.hidden, document, []);
+        if (hidden && playing) { swallowed = true; e.stopImmediatePropagation(); }
+        else if (!hidden && swallowed) { swallowed = false; e.stopImmediatePropagation(); }
+      };
+      window.addEventListener('visibilitychange', onVisibility, true);
+      window.addEventListener('webkitvisibilitychange', onVisibility, true);
+
+      // YouTube pauses with "Video paused. Continue watching?" when it sees no input for a while.
+      if (/(^|\.)youtube\.com$/.test(location.hostname)) {
+        setInterval(() => { if (playing) { try { window._lact = Date.now(); } catch (e) {} } }, 60000);
+      }
+    } catch (e) {}
+  }
+
   // ---- Media (sidebar controls, Keep Loaded heuristics) -----------------------------------
   let mediaTimer = 0;
   const reportMedia = () => {
@@ -351,7 +404,8 @@
     if (!active) return;
     if (cmd === 'toggle') { if (active.paused) active.play(); else active.pause(); }
     else if (cmd === 'pause') els.forEach((m) => m.pause());
-    else if (cmd === 'mute') els.forEach((m) => { m.muted = !m.muted; });
+    else if (cmd === 'mute') els.forEach((m) => { m.muted = true; });
+    else if (cmd === 'unmute') els.forEach((m) => { m.muted = false; });
     else if (cmd === 'pip' && document.pictureInPictureEnabled && active.tagName === 'VIDEO') active.requestPictureInPicture();
     setTimeout(reportMedia, 50);
   };

@@ -32,7 +32,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Space switcher capsule, icons/dots, swipe pager [2.3] | ✅ | |
 | Address field: two lines host/path, loading fill [2.3] | ✅ | |
 | Now Playing widget [4.15] | ✅ | Play/pause, mute, jump to tab. |
-| Tab status badges (playing/muted) | ✅ | Audio visualizer ⏳. |
+| Tab status badges (playing/muted) | ✅ | Mute/Unmute Tab in the tab menu (hold or right-click), also for unloaded tabs. Audio visualizer ⏳. |
 | Hover previews (tab/folder cards) | 🟡 | Tab hover cards with title, address and state (pointer only). Folder cards ⏳. |
 | Getting Started interactive guide [4.17] | 🟡 | First run seeds starter pins and the Start Page shows a dismissible tips card. Interactive practice workspace ⏳. |
 
@@ -82,6 +82,6 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Trackpad: two-finger scroll, swipe back/forward, right click, hover, pinch | ✅ | Android 14+ classified swipes, Android 13 legacy touchpad, wheel tilt. |
 | Keyboard shortcuts (Crest map, Meta+/ helper) | ✅ | |
 | Fullscreen video, Picture in Picture | ✅ | |
-| Background audio with media notification | ✅ | Foreground media service, lock screen and headset play/pause. |
+| Background audio with media notification | ✅ | Foreground media service, lock screen and headset play/pause. While media plays the page keeps seeing itself as visible (Settings → Advanced → Play media in the background), so sites like YouTube's mobile site keep playing across tab/Space switches and with the app in the background. |
 | Sync with Zen Browser (Firefox Sync) | ✅ | Mozilla account sign-in (WebChannel, QR pairing), this device in Zen's synced tabs, Zen's tabs in Other Devices/palette, send-tab receive (polled), history two-way for one Space, Zen spaces/essentials/pinned/folders/splits and bookmarks import. Passwords read-only in module; no autofill yet. |
 | GitHub Actions → signed releases for Obtainium | ✅ | |
