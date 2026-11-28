@@ -20,7 +20,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Archive with reasons, restore, retention [1.9] | ✅ | Close/clear/cleanup → Archive; restore; per-Space cleanup 12h/24h/7d/30d/Never; retention. Reason filters pending. |
 | Keep Loaded [4.8] | ✅ | Exempt from memory unloading. |
 | Clear / Clear All with undo [4.8] | ✅ | |
-| Drag and drop reordering [4.10] | 🟡 | Long-press-drag (touch) or press-drag (mouse): reorder tabs and folders, move across the divider, file into folders, drop on a tab to make a folder, drop on the pins to pin. Drag onto the page for Split View, onto the Space picker, and pin reordering ⏳. |
+| Drag and drop reordering [4.10] | 🟡 | Long-press-drag (touch) or press-drag (mouse): reorder tabs and folders, move across the divider, file into folders, drop on a tab to make a folder, drop on the pins to pin. Drag a tab onto the page opens Split View. Pins reorder via Move Left/Right. Dragging onto the Space picker ⏳. |
 | Multi-select batch actions | ⏳ | |
 
 ## Chrome and layout
@@ -58,7 +58,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Per-site permissions (camera, mic, location, pop-ups) | ✅ | Remembered per Space storage. |
 | Reader [4.13] | ✅ | Mozilla Readability in a script-free view, font size/serif. |
 | Find in page, zoom 50–300%, copy link/Markdown, share, print/PDF, web archive | ✅ | |
-| Translation [4.13] | ⏳ | Needs an on-device engine (ML Kit or Bergamot); not started. |
+| Translation [4.13] | 🟡 | Interim: Translate Page via Google Translate's web proxy (Site Controls / palette). On-device engine (ML Kit or Bergamot) ⏳. |
 | Downloads list, uploads (camera/files) [4.14] | ✅ | System DownloadManager (resumable), blob/data URLs. |
 | History list per Space [4.14] | ✅ | |
 | Passwords / autofill [Settings 10] | ⏳ | Plan: Android Keystore-encrypted store + Firefox Sync logins engine. |
@@ -82,5 +82,6 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Trackpad: two-finger scroll, swipe back/forward, right click, hover, pinch | ✅ | Android 14+ classified swipes, Android 13 legacy touchpad, wheel tilt. |
 | Keyboard shortcuts (Crest map, Meta+/ helper) | ✅ | |
 | Fullscreen video, Picture in Picture | ✅ | |
+| Background audio with media notification | ✅ | Foreground media service, lock screen and headset play/pause. |
 | Sync with Zen Browser (Firefox Sync) | ✅ | Mozilla account sign-in (WebChannel, QR pairing), this device in Zen's synced tabs, Zen's tabs in Other Devices/palette, send-tab receive (polled), history two-way for one Space, Zen spaces/essentials/pinned/folders/splits and bookmarks import. Passwords read-only in module; no autofill yet. |
 | GitHub Actions → signed releases for Obtainium | ✅ | |

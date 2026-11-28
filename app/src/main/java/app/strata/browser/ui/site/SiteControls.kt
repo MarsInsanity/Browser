@@ -137,6 +137,7 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
     }
     Spacer(Modifier.height(10.dp))
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        ActionRow(Icons.Rounded.Translate, "Translate Page (Google Translate)") { c.siteControls = false; c.translatePage() }
         ActionRow(Icons.Rounded.Code, "Copy Link as Markdown") { c.copyLink(markdown = true); c.siteControls = false }
         ActionRow(Icons.Rounded.Print, "Print or Save as PDF…") { c.siteControls = false; c.print() }
         ActionRow(Icons.Rounded.SaveAlt, "Save Web Archive") { c.siteControls = false; c.saveWebArchive() }

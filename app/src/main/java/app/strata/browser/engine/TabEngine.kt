@@ -345,6 +345,12 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             hostFor(session)?.onElementPicked(session, selector, host)
         }
 
+        override fun onMediaChanged(session: TabSession) {
+            val foreground = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+            if (spaceOf(session.tabId)?.isPrivate == true && !session.media.playing) return
+            MediaService.update(app, session, foreground)
+        }
+
         override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {
             runCatching { app.downloads.saveBytes(Base64.decode(base64, Base64.DEFAULT), fileName, mime) }
         }
@@ -639,7 +645,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         s.hostWindowId = null
         s.loading = false
         s.progress = 0
-        s.media = MediaState()
+        if (s.media.has) {
+            s.media = MediaState()
+            MediaService.update(app, s, appInForeground = false)
+        }
         s.scriptletHandler = null
         s.scriptletKey = null
         s.fullscreenView = null

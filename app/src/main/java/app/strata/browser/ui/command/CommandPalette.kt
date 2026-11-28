@@ -154,6 +154,7 @@ fun paletteActions(c: WindowController): List<PaletteItem.Action> = buildList {
         add(PaletteItem.Action("Find in Page", Icons.Rounded.Search, "Ctrl F") { c.openFind() })
         add(PaletteItem.Action("Show or Hide Reader", Icons.Rounded.ChromeReaderMode, "Ctrl Shift R") { c.toggleReader() })
         add(PaletteItem.Action("Toggle Desktop Site", Icons.Rounded.DesktopWindows, null) { c.toggleDesktop() })
+        add(PaletteItem.Action("Translate Page", Icons.Rounded.Translate, null) { c.translatePage() })
         add(PaletteItem.Action("Toggle Content Blocking", Icons.Rounded.Shield, null) { c.toggleSiteBlocking() })
         add(PaletteItem.Action("Block Element", Icons.Rounded.HideSource, null) { c.blockElement() })
         add(PaletteItem.Action("Copy Page Link", Icons.Rounded.Link, "Ctrl Shift C") { c.copyLink() })

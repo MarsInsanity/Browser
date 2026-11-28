@@ -88,6 +88,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
     var newSpaceDialog by mutableStateOf(false)
     var syncDialog by mutableStateOf(false)
     var syncPairingUrl by mutableStateOf<String?>(null)
+    var splitDropHint by mutableStateOf(false)
     val savedCollapsed = mutableStateMapOf<String, Boolean>()
 
     init {
@@ -617,6 +618,15 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     fun toggleDesktop() { focusedTabId()?.let { engine.toggleDesktop(it) } }
+
+    /** Interim translation: the page through Google Translate's web proxy, into the system language. */
+    fun translatePage() {
+        val s = focusedSession() ?: return
+        if (!Urls.isHttp(s.url)) return
+        val lang = java.util.Locale.getDefault().language.ifBlank { "en" }
+        val url = "https://translate.google.com/translate?sl=auto&tl=$lang&u=" + android.net.Uri.encode(s.url)
+        engine.load(s.tabId, url)
+    }
 
     fun blockElement() {
         siteControls = false

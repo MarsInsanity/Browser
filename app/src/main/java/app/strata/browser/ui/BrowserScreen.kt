@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -126,6 +127,7 @@ private fun WideLayout(c: WindowController, width: Dp) {
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .imePadding()
                     .padding(
                         top = b, bottom = b,
                         start = if (docked && left) 0.dp else b,

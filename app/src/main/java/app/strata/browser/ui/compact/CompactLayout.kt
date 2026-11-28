@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -85,7 +86,7 @@ private fun TabViewer(c: WindowController) {
 @Composable
 private fun PageView(c: WindowController) {
     val colors = LocalSpaceColors.current
-    Column(Modifier.fillMaxSize().background(colors.base)) {
+    Column(Modifier.fillMaxSize().background(colors.base).imePadding()) {
         PageArea(c, Modifier.weight(1f).fillMaxWidth().statusBarsPadding())
         Box(Modifier.background(colors.backgroundBrush()).navigationBarsPadding()) {
             CompactToolbar(c)
