@@ -148,6 +148,31 @@ class PrivacyTest {
     }
 
     @Test
+    fun eachWebViewHasItsOwnBridgeName() {
+        // Every frame can read the bridge's name: one shared by all tabs would tell trackers it's
+        // the same browser on every site, in every Space and in Private browsing.
+        val normal = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tabs = listOf(normal, normal, app.privateSpace()).map { sp ->
+            app.store.openTab(sp.id, "https://site.example/", TabKind.TEMP).also { app.engine.load(it.id, "https://site.example/") }
+        }
+        val views = tabs.map { app.engine.session(it.id).webView!! }
+        val bridges = views.map { it.getTag(R.id.strata_bridge) as JsBridge }
+        assertEquals(3, bridges.map { it.name }.toSet().size)
+        views.zip(bridges).forEach { (wv, b) -> org.junit.Assert.assertSame(b, org.robolectric.Shadows.shadowOf(wv).getJavascriptInterface(b.name)) }
+        // What the browser runs in a page names that page's own bridge.
+        app.engine.setZoom(tabs[1].id, 150)
+        assertTrue(org.robolectric.Shadows.shadowOf(views[1]).lastEvaluatedJavascript.contains("'${bridges[1].name}setZoom'"))
+        app.engine.mediaCommand(tabs[2].id, "pause")
+        assertTrue(org.robolectric.Shadows.shadowOf(views[2]).lastEvaluatedJavascript.contains("'${bridges[2].name}media'"))
+        // content.js keeps its globals out of Object.keys() and the name out of the DOM.
+        val js = app.assets.open("js/content.js").bufferedReader().use { it.readText() }
+        assertTrue(js.contains("hideGlobal('__BRIDGE__', B)"))
+        org.junit.Assert.assertFalse(js.contains("window['__BRIDGE__media'] =") || js.contains("id = '__BRIDGE__"))
+        tabs.forEach { app.engine.close(it.id) }
+        app.store.removeTabs(tabs.map { it.id }.toSet())
+    }
+
+    @Test
     fun privateDownloadsAreListedOnlyInPrivateWindowsAndNeverWritten() {
         val sp = app.privateSpace()
         val normal = app.store.current.orderedSpaces().first { !it.isPrivate }

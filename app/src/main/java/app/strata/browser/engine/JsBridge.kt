@@ -10,7 +10,9 @@ import org.json.JSONObject
 import java.security.SecureRandom
 
 /**
- * The object exposed to page JavaScript under a random per-process name. Every method is safe
+ * The object exposed to page JavaScript under a random name, one per WebView ([name]): pages can
+ * read it, so a shared one would let them recognise the same browser across Spaces, Private
+ * browsing and tabs. Every method is safe
  * to call from hostile pages: it only answers cosmetic-filter lookups or reports display state.
  * Anything with side effects (Block Element, blob downloads) requires a one-time nonce that
  * only our own injected scripts know.
@@ -22,6 +24,8 @@ class JsBridge(
     private val zoomFor: (String) -> Int,
     private val events: Events,
     private val backgroundPlayback: () -> Boolean = { true },
+    /** The bridge's global in this WebView's pages (and the prefix of content.js's helpers). */
+    val name: String = token("_s"),
 ) {
     interface Events {
         fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int)
@@ -205,7 +209,5 @@ class JsBridge(
             val chars = "abcdefghijklmnopqrstuvwxyz"
             return prefix + (1..12).map { chars[random.nextInt(chars.length)] }.joinToString("")
         }
-
-        val NAME: String = token("_s")
     }
 }
