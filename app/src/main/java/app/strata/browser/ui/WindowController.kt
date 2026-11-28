@@ -508,12 +508,21 @@ class WindowController(val app: StrataApp, val windowId: String) {
         val wasSelected = selectedTabId(tab.spaceId) == tabId || focusedTabId() == tabId
         val order = orderedTabs(tab.spaceId).map { it.id }
         val idx = order.indexOf(tabId)
+        // Closing a card of a Split View keeps the rest of the split on screen: the card that
+        // takes its place, else the one before it.
+        val cards = s.split(tab.splitGroupId)?.tabIds.orEmpty()
+        fun partner(): String? {
+            val left = cards.filter { it != tabId && store.current.tab(it) != null }
+            return left.getOrNull(cards.indexOf(tabId).coerceAtMost(left.lastIndex))
+        }
         if (tab.kind == TabKind.TEMP) {
             if (archive) app.closeTab(tabId) else {
                 engine.close(tabId)
                 store.closeTab(tabId, archiveIt = false)
             }
-            if (wasSelected) {
+            val sibling = if (wasSelected) partner() else null
+            if (sibling != null) select(sibling)
+            else if (wasSelected) {
                 val opener = tab.openerId?.let { store.current.tab(it) }
                 val candidates = orderedTabs(tab.spaceId).filter { it.kind == TabKind.TEMP }
                 val next = opener?.takeIf { it.spaceId == tab.spaceId }
@@ -522,9 +531,11 @@ class WindowController(val app: StrataApp, val windowId: String) {
             }
             if (archive) notice = Notice("Tab archived", "Undo") { reopenClosed() }
         } else {
-            // Pins and saved tabs unload and return to their home URL.
+            // Pins and saved tabs unload and return to their home URL (and leave a split they were in).
             app.closeTab(tabId)
-            if (wasSelected) store.clearSelection(windowId, tab.spaceId)
+            val sibling = if (wasSelected) partner() else null
+            if (sibling != null) { store.removeFromSplit(tabId); select(sibling) }
+            else if (wasSelected) store.clearSelection(windowId, tab.spaceId)
         }
     }
 

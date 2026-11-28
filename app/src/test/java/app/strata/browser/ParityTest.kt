@@ -294,4 +294,28 @@ class ParityTest {
         assertTrue(items.none { it is SidebarItem.SplitRow })
         assertTrue(items.any { it is SidebarItem.TabRow && it.tab.id == a.id })
     }
+
+    @Test
+    fun closingTheFocusedSplitCardKeepsTheRestOfTheSplitOnScreen() {
+        val store = app.store
+        val space = store.createSpace("Close split", "🪟", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-split-close")
+        c.switchSpace(space.id)
+        val other = store.openTab(space.id, "https://unrelated.test/", TabKind.TEMP, title = "Unrelated")
+        val a = store.openTab(space.id, "https://a.test/", TabKind.TEMP, title = "A")
+        val b = store.openTab(space.id, "https://b.test/", TabKind.TEMP, title = "B")
+        val d = store.openTab(space.id, "https://d.test/", TabKind.TEMP, title = "D")
+        val group = store.createSplit(listOf(a.id, b.id, d.id))!!
+        c.select(b.id)
+        c.close(b.id)
+        assertEquals("the card that took its place", d.id, c.focusedTabId())
+        assertEquals(listOf(a.id, d.id), store.current.split(group.id)!!.tabIds)
+        // A saved card unloads and leaves the split; the other card stays.
+        c.save(d.id)
+        c.select(d.id)
+        c.close(d.id)
+        assertEquals(a.id, c.focusedTabId())
+        assertNull(store.current.tab(d.id)!!.splitGroupId)
+        assertTrue(store.current.tab(other.id) != null)
+    }
 }
