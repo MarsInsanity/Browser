@@ -142,6 +142,10 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         // A closed window reopened from Recents relaunches with its original intent: restore the
         // window as it was instead of repeating what that intent asked for.
         val fresh = savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+        // Start on new tab: a window's first showing since the app started is the Start Page (its tabs stay).
+        if (app.windowsShownThisRun.add(windowId) && !app.settings.current.restoreSession) {
+            app.store.clearSelection(windowId, controller.currentSpace().id)
+        }
         if (fresh && intent.getBooleanExtra(EXTRA_NEW, false) && !isInMultiWindowMode) {
             // Full screen: the new window replaces the old one on screen, so say what happened.
             controller.notice = Notice("New window", "All Windows") { controller.windowsDialog = true }

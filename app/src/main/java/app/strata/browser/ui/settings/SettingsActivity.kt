@@ -323,7 +323,8 @@ private fun General(app: StrataApp, s: AppSettings, session: SessionState, set: 
     }
     Note("Password managers fill sign-in forms through Android: tap a username or password field and pick a login. For passkeys, Bitwarden may ask you to trust Strata as a browser the first time.")
     Section("Startup") {
-        Toggle("Restore tabs and windows", s.restoreSession) { v -> set { it.copy(restoreSession = v) } }
+        // Tabs always stay in the sidebar; this only decides what a window shows when the app starts.
+        Toggle("Start on new tab", !s.restoreSession, "When the app starts, windows open on the Start Page instead of the last tab") { v -> set { it.copy(restoreSession = !v) } }
     }
     Section("Theme") {
         Choice("Appearance", listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark"), s.themeMode) { v -> set { it.copy(themeMode = v) } }

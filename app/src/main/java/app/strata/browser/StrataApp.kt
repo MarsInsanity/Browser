@@ -55,6 +55,9 @@ open class StrataApp : Application() {
      */
     val unlockedSpaces = androidx.compose.runtime.mutableStateListOf<String>()
 
+    /** Windows shown since the app started (Settings > Startup > Start on new tab applies to each once). */
+    internal val windowsShownThisRun = mutableSetOf<String>()
+
     /** A lock covers the whole Sub-Space group: set on any member, it locks every member. */
     fun lockRequired(space: Space, s: app.strata.browser.model.SessionState = store.current): Boolean =
         !space.isPrivate && s.spaces.any { it.storageId == space.storageId && it.settings.lockWithBiometrics }

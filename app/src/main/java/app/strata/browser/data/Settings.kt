@@ -110,6 +110,7 @@ data class AppSettings(
     val peekCrossSiteFromPinned: Boolean = true,
     val switchToNewLinkTabs: Boolean = false,
     // Startup
+    /** False: Startup > Start on new tab (each window opens on the Start Page once per app start). */
     val restoreSession: Boolean = true,
     val gettingStartedShown: Boolean = false,
 ) {

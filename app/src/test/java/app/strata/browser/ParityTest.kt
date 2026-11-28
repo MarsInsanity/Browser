@@ -602,4 +602,28 @@ class ParityTest {
         val third = c.openNew("https://third.test/")
         assertEquals(listOf(third.id, first.id, second.id), current())
     }
+
+    @Test
+    fun startOnNewTabOpensEachWindowOnTheStartPageOncePerAppStart() {
+        val store = app.store
+        val first = org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java).create()
+        val c = first.get().controller
+        val tab = store.openTab(c.currentSpace().id, "https://last.test/", TabKind.TEMP, title = "Last")
+        c.select(tab.id)
+        first.destroy()
+        compose.setContent { SettingsRoot(app, Page.GENERAL) {} }
+        compose.onNodeWithText("Start on new tab").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(false, app.settings.current.restoreSession)
+        // Recreated in the same run (rotation, a resize): it stays on its tab.
+        val again = org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java).create()
+        assertEquals(tab.id, again.get().controller.selectedTabId())
+        again.destroy()
+        // The next time the app starts it opens on the Start Page; the tab is still there.
+        app.windowsShownThisRun.clear()
+        val next = org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java).create()
+        assertNull(next.get().controller.selectedTabId())
+        assertTrue(store.current.tab(tab.id) != null)
+        next.destroy()
+    }
 }
