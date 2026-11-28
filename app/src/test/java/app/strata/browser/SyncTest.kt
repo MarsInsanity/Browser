@@ -533,6 +533,22 @@ class SyncTest {
     }
 
     @Test
+    fun aTabReceivedInTheBackgroundIsAnnouncedInANotification() {
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        // Strata isn't in front (the background job): a toast would go unseen.
+        app.sync.openReceived(listOf(ReceivedTab("https://sent.example.com/", "Sent page", "zen1", "Zen on Desktop")))
+        val sent = app.store.current.tabs.single { it.url == "https://sent.example.com/" }
+        val n = shadowOf(app.getSystemService(android.app.NotificationManager::class.java)).allNotifications.single()
+        assertEquals("Tab received from Zen on Desktop", n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
+        assertEquals("Sent page", n.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString())
+        // Tapping it shows the tab.
+        val open = shadowOf(n.contentIntent).savedIntent
+        assertEquals(BrowserActivity.ACTION_SHOW_TAB, open.action)
+        assertEquals(sent.id, open.getStringExtra(BrowserActivity.EXTRA_TAB))
+        assertEquals(null, org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
     fun aVisitDuringASyncPassIsUploadedByTheNextOne() {
         val db = app.history
         val sid = app.store.current.orderedSpaces().first { !it.isPrivate }.storageId
