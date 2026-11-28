@@ -1058,30 +1058,36 @@ class ScreenshotTest {
     }
 
     @Test
-    fun mediaBarStaysUntilItsTabClosesAndCanBeDismissed() {
+    fun mediaBarsStackAndStayUntilTheirTabsClose() {
         val c = seeded()
-        val tab = c.store.current.tabs.first { it.title == "The Verge" }
-        // The tab played with sound and has since been paused.
-        c.engine.session(tab.id).media = app.strata.browser.engine.MediaState(has = true, playing = false, muted = false, title = "Podcast episode")
-        c.engine.nowPlayingTabId = tab.id
+        val titles = listOf("The Verge", "Coroutines | Kotlin Documentation", "Android — Wikipedia")
+        val tabs = titles.map { t -> c.store.current.tabs.first { it.title == t } }
+        // Three tabs played with sound (newest first); the first is paused now.
+        tabs.forEachIndexed { i, tab ->
+            c.engine.session(tab.id).media = app.strata.browser.engine.MediaState(has = true, playing = i > 0, muted = false, title = "Video ${i + 1}")
+        }
+        c.engine.nowPlaying = tabs.map { it.id }
         compose.setContent { BrowserScreen(c) }
         compose.waitForIdle()
-        compose.onNodeWithText("Podcast episode").assertExists()
-        compose.onAllNodesWithContentDescription("Play").onFirst().assertExists()
-        compose.onRoot().captureRoboImage("screenshots/wide-media-bar.png")
-        // Close button: the bar goes.
+        // Two show, the third folds behind "Show 1 more".
+        compose.onNodeWithText("Video 1").assertExists()
+        compose.onNodeWithText("Video 2").assertExists()
+        compose.onAllNodesWithText("Video 3").assertCountEquals(0)
+        compose.onNodeWithText("Show 1 more").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Video 3").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/wide-media-bars.png")
+        // Each bar closes on its own.
         compose.onAllNodesWithContentDescription("Close media bar").onFirst().performClick()
         compose.waitForIdle()
-        compose.onAllNodesWithText("Podcast episode").assertCountEquals(0)
-        org.junit.Assert.assertNull(c.engine.nowPlayingTabId)
-        // Closing the tab also removes it.
-        compose.runOnUiThread { c.engine.nowPlayingTabId = tab.id }
+        compose.onAllNodesWithText("Video 1").assertCountEquals(0)
+        org.junit.Assert.assertEquals(tabs.drop(1).map { it.id }, c.engine.nowPlaying)
+        // Closing a tab removes its bar.
+        compose.runOnUiThread { c.close(tabs[1].id) }
         compose.waitForIdle()
-        compose.onNodeWithText("Podcast episode").assertExists()
-        compose.runOnUiThread { c.close(tab.id) }
-        compose.waitForIdle()
-        compose.onAllNodesWithText("Podcast episode").assertCountEquals(0)
-        org.junit.Assert.assertNull(c.engine.nowPlayingTabId)
+        compose.onAllNodesWithText("Video 2").assertCountEquals(0)
+        compose.onNodeWithText("Video 3").assertExists()
+        org.junit.Assert.assertEquals(listOf(tabs[2].id), c.engine.nowPlaying)
     }
 
     @Test

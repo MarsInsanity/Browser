@@ -98,6 +98,8 @@ import app.strata.browser.util.Urls
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import androidx.compose.ui.zIndex
+import androidx.compose.runtime.key
+import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.graphics.graphicsLayer
 
 /** Spaces visible in this window: private browsing shows only the private Space. */
@@ -828,18 +830,38 @@ private fun NewTabRow(c: WindowController) {
 private fun NowPlaying(c: WindowController, state: SessionState) {
     if (!LocalAppSettings.current.showNowPlaying) return
     val colors = LocalSpaceColors.current
-    // The last tab that played with sound, paused or not, until it is closed or the bar is dismissed.
-    val id = c.engine.nowPlayingTabId ?: return
-    val playing = state.tab(id)?.takeIf { !it.hidden }
-    if (playing == null) {
-        // Gone some other way (deleted with its Space, removed by sync, ...).
-        LaunchedEffect(id) { if (c.engine.nowPlayingTabId == id && c.store.current.tab(id) == null) c.engine.nowPlayingTabId = null }
-        return
+    // A bar per tab that played with sound, newest first; each stays until its tab is closed or the
+    // bar is dismissed.
+    val ids = c.engine.nowPlaying
+    val tabs = ids.mapNotNull { id -> state.tab(id)?.takeIf { !it.hidden } }
+    val gone = ids.filter { state.tab(it) == null }
+    if (gone.isNotEmpty()) {
+        // Removed some other way (deleted with its Space, removed by sync, ...).
+        LaunchedEffect(gone) { gone.forEach { id -> if (c.store.current.tab(id) == null) c.engine.forgetNowPlaying(id) } }
     }
-    val session = c.engine.session(playing.id)
+    if (tabs.isEmpty()) return
+    var expanded by remember { mutableStateOf(false) }
+    // More than two: the rest fold behind a "Show N more" row.
+    val shown = if (expanded || tabs.size <= 2) tabs else tabs.take(2)
+    Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (tab in shown) key(tab.id) { MediaBar(c, tab) }
+        if (tabs.size > 2) {
+            Text(
+                if (expanded) "Show fewer" else "Show ${tabs.size - 2} more",
+                fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.contentSecondary,
+                modifier = Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(10.dp))
+                    .browserClickable({ expanded = !expanded }).padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MediaBar(c: WindowController, tab: Tab) {
+    val colors = LocalSpaceColors.current
+    val session = c.engine.session(tab.id)
     Row(
         Modifier
-            .padding(horizontal = 8.dp, vertical = 4.dp)
             .fillMaxWidth()
             // Same fill and corners as the address field and the other sidebar controls.
             .clip(RoundedCornerShape(LocalMetrics.current.rowCorner))
@@ -847,18 +869,18 @@ private fun NowPlaying(c: WindowController, state: SessionState) {
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Favicon(playing.url, session.favicon, 22.dp, colors.accent, Modifier.browserClickable({
-            if (playing.spaceId != c.currentSpace().id) c.switchSpace(playing.spaceId)
-            c.select(playing.id)
-        }))
+        Favicon(tab.url, session.favicon, 22.dp, colors.accent, Modifier.browserClickable({
+            if (tab.spaceId != c.currentSpace().id) c.switchSpace(tab.spaceId)
+            c.select(tab.id)
+        }, label = "Show ${tab.displayTitle}"))
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
-            Text(session.media.title.ifBlank { session.title.ifBlank { playing.displayTitle } }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(Urls.displayHost(session.url.ifEmpty { playing.url }), fontSize = 11.sp, color = colors.contentSecondary, maxLines = 1)
+            Text(session.media.title.ifBlank { session.title.ifBlank { tab.displayTitle } }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(Urls.displayHost(session.url.ifEmpty { tab.url }), fontSize = 11.sp, color = colors.contentSecondary, maxLines = 1)
         }
-        ChromeButton(if (session.media.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (session.media.playing) "Pause" else "Play", { c.engine.mediaCommand(playing.id, "toggle") }, size = 34.dp)
-        ChromeButton(if (session.audioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Mute", { c.engine.setMuted(playing.id, !session.audioMuted) }, size = 34.dp)
-        ChromeButton(Icons.Rounded.Close, "Close media bar", { c.engine.dismissNowPlaying() }, size = 34.dp, iconSize = 18.dp)
+        ChromeButton(if (session.media.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (session.media.playing) "Pause" else "Play", { c.engine.mediaCommand(tab.id, "toggle") }, size = 34.dp)
+        ChromeButton(if (session.audioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Mute", { c.engine.setMuted(tab.id, !session.audioMuted) }, size = 34.dp)
+        ChromeButton(Icons.Rounded.Close, "Close media bar", { c.engine.dismissNowPlaying(tab.id) }, size = 34.dp, iconSize = 18.dp)
     }
 }
 
