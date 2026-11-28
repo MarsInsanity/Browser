@@ -66,6 +66,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import app.strata.browser.util.AppIcons
+import app.strata.browser.ui.components.DeleteSpaceDialog
+import app.strata.browser.model.Space
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -478,6 +480,8 @@ private fun Links(app: StrataApp, s: AppSettings, session: SessionState, set: ((
 @Composable
 private fun Spaces(app: StrataApp, session: SessionState) {
     val spaces = session.orderedSpaces().filter { !it.isPrivate }
+    var deleting by remember { mutableStateOf<Space?>(null) }
+    deleting?.let { sp -> DeleteSpaceDialog(app, sp, onDismiss = { deleting = null }) }
     Section(null) {
         spaces.forEachIndexed { i, sp ->
             val parent = spaces.firstOrNull { it.id != sp.id && it.storageId == sp.storageId && it.storageId == it.id }
@@ -497,6 +501,11 @@ private fun Spaces(app: StrataApp, session: SessionState) {
                 }
                 if (i > 0) TextButton(onClick = { app.store.moveSpace(sp.id, i - 1) }) { Text("↑") }
                 if (i < spaces.lastIndex) TextButton(onClick = { app.store.moveSpace(sp.id, i + 1) }) { Text("↓") }
+                if (app.canDeleteSpace(sp.id)) {
+                    androidx.compose.material3.IconButton(onClick = { deleting = sp }) {
+                        Icon(Icons.Rounded.Delete, "Delete ${sp.name}", tint = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
             if (i < spaces.lastIndex) Divider()
         }

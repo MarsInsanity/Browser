@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -278,29 +279,30 @@ private fun StudioContent(c: WindowController, space: Space) {
                         c.app.history.clearHistory(space.storageId)
                         c.notice = app.strata.browser.ui.Notice("Website data cleared for ${space.name}")
                     }) { Text("Clear Website Data and History") }
-                    if (c.store.current.spaces.count { !it.isPrivate } > 1) {
-                        TextButton(onClick = { confirmDelete = true }) { Text("Delete Space…", color = MaterialTheme.colorScheme.error) }
-                    }
                 }
+            }
+            // On every tab, so it's easy to find.
+            Spacer(Modifier.height(20.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(8.dp))
+            if (c.app.canDeleteSpace(space.id)) {
+                TextButton(onClick = { confirmDelete = true }) {
+                    Icon(Icons.Rounded.Delete, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Delete Space…", color = MaterialTheme.colorScheme.error)
+                }
+            } else {
+                Text("This is your only Space, so it can't be deleted.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp))
             }
             Spacer(Modifier.height(24.dp))
         }
     }
     if (confirmDelete) {
-        ConfirmDialog(
-            "Delete “${space.name}”?",
-            "This removes its tabs, pins, folders, Archive and, unless shared with a Sub-Space, its history, cookies and website data.",
-            confirm = "Delete", danger = true,
-            onConfirm = {
+        app.strata.browser.ui.components.DeleteSpaceDialog(
+            c.app, space,
+            onDeleted = {
                 c.studioSpaceId = null
-                val shared = c.store.current.spaces.any { it.id != space.id && it.storageId == space.storageId }
-                c.store.current.tabsIn(space.id).forEach { c.engine.close(it.id) }
-                c.store.deleteSpace(space.id)
-                if (!shared) {
-                    c.app.history.wipeStorage(space.storageId)
-                    app.strata.browser.engine.Profiles.clearData(space)
-                    app.strata.browser.engine.Profiles.delete(space)
-                }
+                c.notice = app.strata.browser.ui.Notice("Deleted “${space.name}”")
             },
             onDismiss = { confirmDelete = false },
         )

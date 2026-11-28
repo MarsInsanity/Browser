@@ -1058,6 +1058,15 @@ fun NewMenu(c: WindowController, expanded: Boolean, onDismiss: () -> Unit) {
 @Composable
 fun SpaceMenu(c: WindowController, space: Space, expanded: Boolean, onDismiss: () -> Unit) {
     var enginePicker by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete) {
+        app.strata.browser.ui.components.DeleteSpaceDialog(
+            c.app, space,
+            onDeleted = { c.notice = app.strata.browser.ui.Notice("Deleted “${space.name}”") },
+            onDismiss = { confirmDelete = false; onDismiss() },
+        )
+        return
+    }
     if (enginePicker) {
         PickerDialog(
             "Search Engine for Private Browsing",
@@ -1088,6 +1097,11 @@ fun SpaceMenu(c: WindowController, space: Space, expanded: Boolean, onDismiss: (
             val idx = spaces.indexOfFirst { it.id == space.id }
             if (idx > 0) MenuEntry("Move Left", Icons.Rounded.ChevronLeft, onClick = act { c.store.moveSpace(space.id, idx - 1) })
             if (idx < spaces.lastIndex) MenuEntry("Move Right", Icons.Rounded.ChevronRight, onClick = act { c.store.moveSpace(space.id, idx + 1) })
+        }
+        if (c.app.canDeleteSpace(space.id)) {
+            HorizontalDivider()
+            // Asks first (DeleteSpaceDialog).
+            MenuEntry("Delete Space…", Icons.Rounded.Delete, danger = true, onClick = { confirmDelete = true })
         }
     }
 }

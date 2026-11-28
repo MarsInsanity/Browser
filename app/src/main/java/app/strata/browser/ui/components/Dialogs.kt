@@ -85,6 +85,26 @@ fun ConfirmDialog(
     )
 }
 
+/** Asks before deleting a Space (from its menu, the Studio or Settings), then deletes it. */
+@Composable
+fun DeleteSpaceDialog(app: app.strata.browser.StrataApp, space: app.strata.browser.model.Space, onDeleted: () -> Unit = {}, onDismiss: () -> Unit) {
+    val tabs = app.store.current.tabs.count { it.spaceId == space.id && !it.hidden }
+    val shared = app.store.current.spaces.any { it.id != space.id && it.storageId == space.storageId }
+    val name = space.name.ifBlank { "this Space" }
+    ConfirmDialog(
+        "Delete “$name”?",
+        buildString {
+            append(when (tabs) { 0 -> "Everything in it"; 1 -> "Its tab, pins and folders"; else -> "Its $tabs tabs, pins and folders" })
+            append(" will be removed")
+            append(if (shared) ". Its history and website data stay, because a Sub-Space shares them." else ", along with its history, Archive, cookies and website data.")
+            append(" This can't be undone.")
+        },
+        confirm = "Delete Space", danger = true,
+        onConfirm = { if (app.deleteSpace(space.id)) onDeleted() },
+        onDismiss = onDismiss,
+    )
+}
+
 @Composable
 fun TextInputDialog(
     title: String,

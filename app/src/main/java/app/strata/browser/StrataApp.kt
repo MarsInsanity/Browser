@@ -153,6 +153,32 @@ class StrataApp : Application() {
         store.closeTab(tabId)
     }
 
+    /** A Space can go unless it's the private one or the last one left. */
+    fun canDeleteSpace(spaceId: String): Boolean {
+        val s = store.current
+        val space = s.space(spaceId) ?: return false
+        return !space.isPrivate && s.spaces.count { !it.isPrivate } > 1
+    }
+
+    /**
+     * Deletes a Space with its tabs, pins and folders, and, unless a Sub-Space shares them, its
+     * history, Archive and website data. Windows on it move to another Space.
+     */
+    fun deleteSpace(spaceId: String): Boolean {
+        if (!canDeleteSpace(spaceId)) return false
+        val s = store.current
+        val space = s.space(spaceId) ?: return false
+        val shared = s.spaces.any { it.id != space.id && it.storageId == space.storageId }
+        s.tabs.filter { it.spaceId == space.id }.forEach { engine.close(it.id) }
+        store.deleteSpace(space.id)
+        if (!shared) {
+            history.wipeStorage(space.storageId)
+            Profiles.clearData(space)
+            Profiles.delete(space)
+        }
+        return true
+    }
+
     fun deleteTab(tabId: String) {
         engine.close(tabId)
         store.deleteTab(tabId)

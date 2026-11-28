@@ -800,6 +800,51 @@ class ScreenshotTest {
     }
 
     @Test
+    fun spaceMenuDeletesASpaceAfterAsking() {
+        val c = seeded()
+        val work = c.store.current.orderedSpaces().first { it.name == "Work" }
+        compose.setContent { BrowserScreen(c) }
+        compose.onRoot().performMouseInput { rightClick(switcherSegment("Work").center) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete Space…").performClick()
+        compose.waitForIdle()
+        // Asks first; Cancel keeps it.
+        compose.onNodeWithText("Delete “Work”?").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/wide-delete-space.png")
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertNotNull(c.store.current.space(work.id))
+        compose.onRoot().performMouseInput { rightClick(switcherSegment("Work").center) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete Space…").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete Space").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertNull(c.store.current.space(work.id))
+        // The last Space can't be deleted: no entry.
+        val last = c.store.current.orderedSpaces().first { !it.isPrivate }
+        compose.onRoot().performMouseInput { rightClick(switcherSegment(last.name).center) }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Delete Space…").assertCountEquals(0)
+    }
+
+    @Test
+    fun studioDeletesASpaceAfterAsking() {
+        val c = seeded()
+        val work = c.store.current.orderedSpaces().first { it.name == "Work" }
+        c.studioSpaceId = work.id
+        compose.setContent { BrowserScreen(c) }
+        // On the first (Appearance) tab, not hidden under Privacy.
+        compose.onNodeWithText("Delete Space…").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete “Work”?").assertExists()
+        compose.onNodeWithText("Delete Space").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertNull(c.store.current.space(work.id))
+        org.junit.Assert.assertNull(c.studioSpaceId)
+    }
+
+    @Test
     fun compactPage() {
         RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
         val c = seeded()
