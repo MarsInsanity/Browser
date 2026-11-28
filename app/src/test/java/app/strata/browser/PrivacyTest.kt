@@ -126,6 +126,28 @@ class PrivacyTest {
     }
 
     @Test
+    fun privateAndLockedSpacesStayOutOfRecentsScreenshots() {
+        val activity = org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java).create().get()
+        val c = activity.controller
+        fun idle() = org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        idle()
+        assertTrue(!activity.hiddenFromRecents)
+        c.togglePrivate(openStartPage = false)
+        idle()
+        assertTrue("a private window", activity.hiddenFromRecents)
+        c.togglePrivate()
+        idle()
+        assertTrue(!activity.hiddenFromRecents)
+        val space = c.currentSpace()
+        app.store.updateSpaceSettings(space.id) { it.copy(lockWithBiometrics = true) }
+        idle()
+        assertTrue("a Space locked with biometrics", activity.hiddenFromRecents)
+        app.store.updateSpaceSettings(space.id) { it.copy(lockWithBiometrics = false) }
+        idle()
+        assertTrue(!activity.hiddenFromRecents)
+    }
+
+    @Test
     fun privateDownloadsAreListedOnlyInPrivateWindowsAndNeverWritten() {
         val sp = app.privateSpace()
         val normal = app.store.current.orderedSpaces().first { !it.isPrivate }

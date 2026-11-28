@@ -45,6 +45,10 @@ import app.strata.browser.ui.customtab.SheetMode
 import app.strata.browser.model.Space
 import app.strata.browser.ui.settings.SettingsActivity
 import app.strata.browser.util.Urls
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * One browser window. Additional windows are separate document tasks, so Android's multitasking
@@ -158,6 +162,23 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         findViewById<android.view.ViewGroup>(android.R.id.content)?.addView(
             holder, 0, android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT),
         )
+        // The system keeps a screenshot of each task for Recents, on disk: none of a private or locked Space.
+        lifecycleScope.launch {
+            app.store.state.map { s -> controller.currentSpace(s).let { it.isPrivate || it.settings.lockWithBiometrics } }
+                .distinctUntilChanged().collect { hideFromRecents(it) }
+        }
+    }
+
+    /** Whether this window is kept out of Recents screenshots (it shows a private or locked Space). */
+    var hiddenFromRecents = false
+        private set
+
+    private fun hideFromRecents(hide: Boolean) {
+        hiddenFromRecents = hide
+        if (Build.VERSION.SDK_INT >= 33) runCatching { setRecentsScreenshotEnabled(!hide) }
+        // Older systems leave a window out of Recents only by keeping it out of every capture.
+        else if (hide) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     // ---- Custom Tabs ----------------------------------------------------------------------
