@@ -201,4 +201,45 @@ class SiteCompatTest {
         app.engine.close(other.id)
         app.engine.unregisterHost(host)
     }
+
+    private fun request(url: String, redirect: Boolean, gesture: Boolean) = object : android.webkit.WebResourceRequest {
+        override fun getUrl(): Uri = Uri.parse(url)
+        override fun isForMainFrame() = true
+        override fun isRedirect() = redirect
+        override fun hasGesture() = gesture
+        override fun getMethod() = "GET"
+        override fun getRequestHeaders(): Map<String, String> = emptyMap()
+    }
+
+    @Test
+    fun appRedirectsOfBrowserStartedNavigationsOfferTheApp() {
+        val host = TestHost("oauth-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://example.com/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val s = app.engine.session(tab.id)
+        val wv = s.webView!!
+        val client = shadowOf(wv).webViewClient
+        val callback = "com.example.app:/oauth2redirect?code=1"
+
+        // An app opened the sign-in page; the provider redirects straight back to the app.
+        app.engine.load(s, "https://idp.example/authorize?client_id=app")
+        assertEquals(true, client.shouldOverrideUrlLoading(wv, request(callback, redirect = true, gesture = false)))
+        assertEquals(callback, (s.prompt as PagePrompt.ExternalApp).url)
+        s.prompt = null
+
+        // A page navigating by itself, without a tap, still can't open apps.
+        client.shouldOverrideUrlLoading(wv, request("https://idp.example/next", redirect = false, gesture = false))
+        assertEquals(true, client.shouldOverrideUrlLoading(wv, request(callback, redirect = true, gesture = false)))
+        assertNull(s.prompt)
+        assertEquals(true, client.shouldOverrideUrlLoading(wv, request("market://details?id=x", redirect = false, gesture = false)))
+        assertNull(s.prompt)
+        // A tapped link that redirects to an app asks.
+        client.shouldOverrideUrlLoading(wv, request("https://idp.example/go", redirect = false, gesture = true))
+        client.shouldOverrideUrlLoading(wv, request(callback, redirect = true, gesture = false))
+        assertEquals(callback, (s.prompt as PagePrompt.ExternalApp).url)
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
 }

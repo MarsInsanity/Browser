@@ -89,6 +89,11 @@ class TabSession(val tabId: String) {
     var lastHiddenAt: Long = System.currentTimeMillis()
     /** A reload the browser started on its own (not the user): it never sends a form again. Main thread. */
     internal var automaticReload = false
+    /**
+     * The current navigation was started by the browser (an address, a link from another app, a
+     * Custom Tab) or by a tap: its server redirects may hand over to an app (OAuth callbacks).
+     */
+    internal var externalAllowedChain = false
 
     fun resetForNavigation(newUrl: String) {
         url = newUrl

@@ -670,6 +670,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             wv.evaluateJavascript(Uri.decode(url.removePrefix("javascript:")), null)
             return
         }
+        s.externalAllowedChain = true
         wv.loadUrl(url, extraHeaders())
     }
 
@@ -1086,6 +1087,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val url = request.url.toString()
             val scheme = request.url.scheme?.lowercase()
             if (!request.isForMainFrame) return false
+            // A page navigating on its own (no tap) can't hand over to an app through redirects.
+            if (!request.isRedirect) s.externalAllowedChain = request.hasGesture()
             when (scheme) {
                 "http", "https" -> {
                     val prefs = app.settings.current
@@ -1122,7 +1125,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 }
                 "about", "data", "blob", "javascript", "file", "content" -> return false
                 else -> {
-                    openExternal(s, url, request.hasGesture())
+                    // Redirects of a navigation the browser started have no gesture: an app's OAuth
+                    // callback (com.example.app:/oauth2redirect) or a market:// link from an ad.
+                    openExternal(s, url, request.hasGesture() || (request.isRedirect && s.externalAllowedChain))
                     return true
                 }
             }
