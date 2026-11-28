@@ -304,6 +304,25 @@ class PrivacyTest {
     }
 
     @Test
+    fun linksFromOtherAppsDontOpenInALockedSpace() {
+        val spaces = app.store.current.orderedSpaces().filter { !it.isPrivate }
+        val other = if (spaces.size > 1) null else app.store.createSpace("Other", "globe", spaces.first().theme)
+        val locked = spaces.first()
+        app.store.updateSpaceSettings(locked.id) { it.copy(lockWithBiometrics = true) }
+        try {
+            org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://app-link.example/"))).create()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            val tab = app.store.current.tabs.last { it.url == "https://app-link.example/" }
+            org.junit.Assert.assertNotEquals(locked.id, tab.spaceId)
+            org.junit.Assert.assertFalse(app.store.current.space(tab.spaceId)!!.isPrivate)
+            app.store.removeTabs(setOf(tab.id))
+        } finally {
+            app.store.updateSpaceSettings(locked.id) { it.copy(lockWithBiometrics = false) }
+            other?.let { app.store.deleteSpace(it.id) }
+        }
+    }
+
+    @Test
     fun privateDownloadsAreListedOnlyInPrivateWindowsAndNeverWritten() {
         val sp = app.privateSpace()
         val normal = app.store.current.orderedSpaces().first { !it.isPrivate }

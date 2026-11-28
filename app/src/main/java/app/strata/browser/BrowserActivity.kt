@@ -284,8 +284,11 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         val routed = host?.let { h -> s.spaces.firstOrNull { sp -> !sp.isPrivate && sp.settings.routedHosts.any { h == it || h.endsWith(".$it") } } }
         val mainSpace = mainWindowIdOrNull()?.let { s.window(it) }?.spaceId?.let { s.space(it) }
         val current = if (::controller.isInitialized && controller.customTab == null) controller.currentSpace() else mainSpace
-        return routed ?: app.settings.current.openExternalInSpace?.let { s.space(it) } ?: current?.takeIf { !it.isPrivate }
-            ?: s.orderedSpaces().first { !it.isPrivate }
+        // Not a Space locked with biometrics either, unless the user routes links there: another app's
+        // link would ask to unlock, then load with that Space's cookies and go into its history.
+        val open = { sp: Space -> !sp.isPrivate && !sp.settings.lockWithBiometrics }
+        return routed ?: app.settings.current.openExternalInSpace?.let { s.space(it) } ?: current?.takeIf(open)
+            ?: s.orderedSpaces().firstOrNull(open) ?: s.orderedSpaces().first { !it.isPrivate }
     }
 
     private val holder by lazy { MediaHolder(this) }
