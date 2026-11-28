@@ -215,6 +215,20 @@ class PrivacyTest {
     }
 
     @Test
+    fun exportingTheSessionLeavesPrivateTabsOut() {
+        val normal = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val kept = app.store.openTab(normal.id, "https://kept.example/", TabKind.TEMP)
+        val secret = app.store.openTab(app.privateSpace().id, "https://secret.example/", TabKind.TEMP)
+        val customTab = app.store.openTab(normal.id, "https://login.example/?token=1", TabKind.TEMP, hidden = true)
+        val exported = app.store.exportable().tabs.map { it.id }
+        assertTrue(kept.id in exported)
+        org.junit.Assert.assertFalse("a private tab", secret.id in exported)
+        org.junit.Assert.assertFalse("another app's Custom Tab page", customTab.id in exported)
+        assertTrue(app.store.exportable().windows.isEmpty())
+        app.store.removeTabs(setOf(kept.id, secret.id, customTab.id))
+    }
+
+    @Test
     fun privateDownloadsAreListedOnlyInPrivateWindowsAndNeverWritten() {
         val sp = app.privateSpace()
         val normal = app.store.current.orderedSpaces().first { !it.isPrivate }

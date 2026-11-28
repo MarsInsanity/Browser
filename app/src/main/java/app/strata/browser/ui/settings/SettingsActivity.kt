@@ -705,7 +705,7 @@ private fun Advanced(app: StrataApp, s: AppSettings, set: ((AppSettings) -> AppS
         uri ?: return@rememberLauncherForActivityResult
         runCatching {
             context.contentResolver.openOutputStream(uri)?.use {
-                it.write(json.encodeToString(SessionState.serializer(), app.store.current.copy(windows = emptyList())).toByteArray())
+                it.write(json.encodeToString(SessionState.serializer(), app.store.exportable()).toByteArray())
             }
         }
     }
