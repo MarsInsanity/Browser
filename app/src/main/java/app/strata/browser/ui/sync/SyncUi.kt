@@ -48,6 +48,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -91,10 +92,17 @@ internal fun deleteSignInProfile(attempt: Int = 0) {
 }
 
 /** Mozilla account sign-in, hosted in a throwaway WebView that talks to accounts.firefox.com. */
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun SyncDialog(c: WindowController) {
     if (!c.syncDialog) return
+    // A pairing link that arrives while the sheet is open (Zen's code scanned after tapping Sign In) starts the sheet
+    // over with it: the page, its message listener and the busy/error state all belong to one sign-in flow.
+    key(c.syncPairingUrl) { SignInSheet(c) }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun SignInSheet(c: WindowController) {
     val sync = c.app.sync
     val pairing = c.syncPairingUrl
     val flow = remember(pairing) { runCatching { sync.beginSignIn(pairing) }.getOrNull() }
