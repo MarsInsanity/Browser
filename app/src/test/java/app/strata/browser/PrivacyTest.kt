@@ -371,4 +371,42 @@ class PrivacyTest {
         val endless = okio.Buffer().write(big)
         assertNull(Favicons.readCapped(endless.asResponseBody(null, -1)))
     }
+
+    @Test
+    fun otherAppsCantNameAWindowOrOpenOneThroughTheBrowsersOwnExtras() {
+        fun idle() = org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val view = { url: String -> android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)) }
+        // A link from another app carrying the extras Strata's own windows get.
+        val controller = org.robolectric.Robolectric.buildActivity(
+            BrowserActivity::class.java,
+            view("https://shared.example/").putExtra(BrowserActivity.EXTRA_WINDOW, "named-by-app")
+                .putExtra(BrowserActivity.EXTRA_PRIVATE, true).putExtra(BrowserActivity.EXTRA_BLANK, true),
+        ).create()
+        idle()
+        val activity = controller.get()
+        assertNull(app.store.current.window("named-by-app"))
+        org.junit.Assert.assertNotEquals("named-by-app", activity.windowId)
+        org.junit.Assert.assertFalse(activity.controller.isPrivate())
+        assertTrue(app.store.current.tabs.any { it.url == "https://shared.example/" })
+        // Delivered to the open window: it opens the link, not another window.
+        controller.newIntent(view("https://second.example/").putExtra(BrowserActivity.EXTRA_WINDOW, "another"))
+        idle()
+        assertNull(org.robolectric.Shadows.shadowOf(activity).nextStartedActivity)
+        assertNull(app.store.current.window("another"))
+        assertTrue(app.store.current.tabs.any { it.url == "https://second.example/" })
+
+        // The launcher shortcut trampoline is exported too: it reopens a named window only for Strata's own retries.
+        fun newWindow(extras: android.content.Intent.() -> Unit): android.content.Intent {
+            val trampoline = org.robolectric.Robolectric.buildActivity(ShortcutActivity::class.java, android.content.Intent(BrowserActivity.ACTION_NEW_WINDOW).apply(extras)).create().get()
+            return org.robolectric.Shadows.shadowOf(trampoline).nextStartedActivity
+        }
+        val fromApp = newWindow { putExtra(BrowserActivity.EXTRA_WINDOW, "app-window").putExtra(BrowserActivity.EXTRA_TAB, "some-tab") }
+        org.junit.Assert.assertNotEquals("app-window", fromApp.getStringExtra(BrowserActivity.EXTRA_WINDOW))
+        assertNull(fromApp.getStringExtra(BrowserActivity.EXTRA_TAB))
+        val retry = newWindow { putExtra(BrowserActivity.EXTRA_WINDOW, "retried").putExtra(BrowserActivity.EXTRA_TOKEN, BrowserActivity.TOKEN) }
+        assertEquals("retried", retry.getStringExtra(BrowserActivity.EXTRA_WINDOW))
+        listOfNotNull(fromApp.getStringExtra(BrowserActivity.EXTRA_WINDOW), "retried").forEach { app.store.removeWindow(it) }
+        app.store.removeTabs(app.store.current.tabs.filter { it.url == "https://shared.example/" || it.url == "https://second.example/" }.map { it.id }.toSet())
+        controller.destroy()
+    }
 }

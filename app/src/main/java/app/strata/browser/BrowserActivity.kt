@@ -94,6 +94,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        dropWindowExtrasFromOtherApps(intent)
         if (this is CustomTabActivity) { createCustomTab(savedInstanceState); return }
         if (savedInstanceState == null && CustomTabConfig.isCustomTab(intent)) {
             // Another app opened a link as a Custom Tab: show the compact view in that app's task
@@ -390,12 +391,23 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        dropWindowExtrasFromOtherApps(intent)
         val target = intent.getStringExtra(EXTRA_WINDOW)
         if (target != null && ::windowId.isInitialized && target != windowId) {
             onMisdeliveredWindow(intent, target)
             return
         }
         handleIntent(intent)
+    }
+
+    /**
+     * The main window's activity is exported (links, shares, the launcher), but Strata only ever
+     * sends window extras to its own window activities, which aren't. From another app or a page's
+     * intent: link they would open a whole browser window inside that app's task, or another window.
+     */
+    private fun dropWindowExtrasFromOtherApps(intent: Intent) {
+        if (javaClass != BrowserActivity::class.java) return
+        runCatching { listOf(EXTRA_WINDOW, EXTRA_BLANK, EXTRA_PRIVATE, EXTRA_NEW, EXTRA_RETRY).forEach { intent.removeExtra(it) } }
     }
 
     private fun handleIntent(intent: Intent?) {
@@ -481,6 +493,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
                 .setAction(ACTION_NEW_WINDOW)
                 .putExtras(intent)
                 .putExtra(EXTRA_RETRY, true)
+                .putExtra(EXTRA_TOKEN, TOKEN)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
             if (runCatching { startActivity(retry) }.isSuccess) return
         }
@@ -741,6 +754,9 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         const val EXTRA_NEW = "app.strata.browser.NEW_WINDOW_OPENED"
         const val EXTRA_RETRY = "app.strata.browser.WINDOW_RETRY"
         const val ACTION_SHOW_TAB = "app.strata.browser.SHOW_TAB"
+        /** With [TOKEN]: an intent this process sent itself ([ShortcutActivity] is exported). */
+        const val EXTRA_TOKEN = "app.strata.browser.TOKEN"
+        val TOKEN: String = app.strata.browser.engine.JsBridge.token("w")
         private const val EXTRA_CT_STACK = "app.strata.browser.CUSTOM_TAB_STACK"
         private const val EXTRA_CT_EXPANDED = "app.strata.browser.CUSTOM_TAB_EXPANDED"
         private const val MAX_CLOSED_WINDOWS = 8

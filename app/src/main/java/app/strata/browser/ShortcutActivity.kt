@@ -22,7 +22,9 @@ class ShortcutActivity : Activity() {
                 val main = getSharedPreferences("strata_windows", MODE_PRIVATE).getString("main", null)?.let { state.window(it) }
                 val space = (main ?: state.windows.firstOrNull())?.spaceId?.takeIf { state.space(it)?.isPrivate == false }
                 // A retried window launch (see BrowserActivity.onMisdeliveredWindow) keeps its window and extras.
+                // Only Strata's own: other apps can start this activity too.
                 val existing = intent.getStringExtra(BrowserActivity.EXTRA_WINDOW)
+                    ?.takeIf { intent.getStringExtra(BrowserActivity.EXTRA_TOKEN) == BrowserActivity.TOKEN }
                 if (existing != null) BrowserActivity.windowIntent(this, app, space, windowId = existing).putExtras(intent)
                 else BrowserActivity.windowIntent(this, app, space).putExtra(BrowserActivity.EXTRA_NEW, true)
             }
