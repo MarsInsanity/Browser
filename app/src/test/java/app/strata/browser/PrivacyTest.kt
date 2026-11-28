@@ -409,4 +409,32 @@ class PrivacyTest {
         app.store.removeTabs(app.store.current.tabs.filter { it.url == "https://shared.example/" || it.url == "https://second.example/" }.map { it.id }.toSet())
         controller.destroy()
     }
+
+    @Test
+    fun aPagesIntentLinkBackIntoTheBrowserIsJustALink() {
+        val normal = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(normal.id, "https://page.example/", TabKind.TEMP)
+        app.engine.load(tab.id, "https://page.example/")
+        val s = app.engine.session(tab.id)
+        val wv = s.webView!!
+        val shadow = org.robolectric.Shadows.shadowOf(wv)
+        val request = object : android.webkit.WebResourceRequest {
+            override fun getUrl() = android.net.Uri.parse(
+                "intent://other.example/next#Intent;scheme=https;package=${app.packageName};" +
+                    "S.${BrowserActivity.EXTRA_WINDOW}=x;S.android.support.customtabs.extra.SESSION=y;end",
+            )
+            override fun isForMainFrame() = true
+            override fun isRedirect() = false
+            override fun hasGesture() = true
+            override fun getMethod() = "GET"
+            override fun getRequestHeaders(): Map<String, String> = emptyMap()
+        }
+        assertTrue(shadow.webViewClient.shouldOverrideUrlLoading(wv, request))
+        // No "Open in another app?" for Strata itself, and nothing started with the page's extras.
+        assertNull(s.prompt)
+        assertNull(org.robolectric.Shadows.shadowOf(app).nextStartedActivity)
+        assertEquals("https://other.example/next", shadow.lastLoadedUrl)
+        app.engine.close(tab.id)
+        app.store.removeTabs(setOf(tab.id))
+    }
 }

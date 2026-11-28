@@ -1959,6 +1959,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     private fun openExternal(s: TabSession, url: String, gesture: Boolean) {
         val intent = externalIntent(url) ?: return
+        // An intent: link back into Strata (its package, or a web address Strata itself opens) is
+        // just a link: it loads here, and the page's extras never reach the browser's windows.
+        val self = intent.`package` == app.packageName ||
+            runCatching { intent.resolveActivity(app.packageManager)?.packageName }.getOrNull() == app.packageName
+        if (self) {
+            intent.dataString?.takeIf { Urls.isHttp(it) }?.let { load(s, it) }
+            return
+        }
         val fallback = intent.getStringExtra("browser_fallback_url")?.takeIf { Urls.isHttp(it) }
         if (!gesture) {
             fallback?.let { load(s, it) }
