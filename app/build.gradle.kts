@@ -143,10 +143,18 @@ val buildRust by tasks.registering(Exec::class) {
 
 tasks.named("preBuild") { dependsOn(buildRust) }
 
+// ScreenshotTest writes app/screenshots/*.png, which Gradle doesn't track as task outputs: a record
+// run must really run, never count as up to date or come from the build cache with stale images.
+val recordingScreenshots = gradle.startParameter.taskNames.any { it.contains("Roborazzi", ignoreCase = true) }
+
 // A Compose test that never goes idle fails this task instead of using up the CI job's hour.
 // Failures print the assertion message and cause chain, not just the exception class.
 tasks.withType<Test>().configureEach {
     timeout.set(Duration.ofMinutes(15))
+    if (recordingScreenshots) {
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf("ScreenshotTest writes app/screenshots outside the task outputs") { true }
+    }
     testLogging {
         events("failed", "skipped")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
