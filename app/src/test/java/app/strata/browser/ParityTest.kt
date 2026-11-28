@@ -818,4 +818,38 @@ class ParityTest {
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
         assertEquals(newer.id, store.current.tabs.single { it.url == "https://news.test/story" }.spaceId)
     }
+
+    @Test
+    fun keepingArchivedTabsOrHistoryForLessTimeAsksFirst() {
+        compose.setContent { SettingsRoot(app, Page.TABS) {} }
+        compose.onNodeWithText("1 Day").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals("nothing changes before it's confirmed", 0, app.settings.current.archiveRetentionDays)
+        compose.onNodeWithText("Keep archived tabs for 1 day?").assertExists()
+        compose.onNodeWithText("Keep for 1 day").performClick()
+        compose.waitForIdle()
+        assertEquals(1, app.settings.current.archiveRetentionDays)
+        // Keeping them longer deletes nothing: no question.
+        compose.onNodeWithText("1 Year").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(365, app.settings.current.archiveRetentionDays)
+    }
+
+    @Test
+    fun theStudioAsksBeforeKeepingHistoryForLessTime() {
+        val store = app.store
+        val space = store.createSpace("Retention", "⏳", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-studio-retention")
+        c.switchSpace(space.id)
+        c.studioSpaceId = space.id
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithText("Browsing").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("1 Week").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(0, store.current.space(space.id)!!.settings.retentionDays)
+        compose.onNodeWithText("Keep for 1 week").performClick()
+        compose.waitForIdle()
+        assertEquals(7, store.current.space(space.id)!!.settings.retentionDays)
+    }
 }

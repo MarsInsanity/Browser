@@ -92,6 +92,9 @@ import app.strata.browser.engine.UserAgents
 import app.strata.browser.model.BlockingLevel
 import app.strata.browser.model.SessionState
 import app.strata.browser.ui.components.ConfirmDialog
+import app.strata.browser.ui.components.RETENTION_CHOICES
+import app.strata.browser.ui.components.ShorterRetentionDialog
+import app.strata.browser.ui.components.shortensRetention
 import app.strata.browser.ui.sync.SyncSettings
 import app.strata.browser.ui.theme.Palettes
 import app.strata.browser.ui.WindowController
@@ -372,10 +375,14 @@ private fun Tabs(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) {
             "How many pages stay in memory. Pages that play media, are visible or are set to Keep Loaded never unload.",
         ) { v -> set { it.copy(maxLiveTabs = v) } }
     }
+    var shorterArchive by remember { mutableStateOf<Int?>(null) }
     Section("Archive") {
-        Choice("Keep archived tabs", listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever"), s.archiveRetentionDays) { v ->
-            set { it.copy(archiveRetentionDays = v) }
+        Choice("Keep archived tabs", RETENTION_CHOICES, s.archiveRetentionDays) { v ->
+            if (shortensRetention(v, s.archiveRetentionDays)) shorterArchive = v else set { it.copy(archiveRetentionDays = v) }
         }
+    }
+    shorterArchive?.let { v ->
+        ShorterRetentionDialog("archived tabs", v, onConfirm = { set { it.copy(archiveRetentionDays = v) } }, onDismiss = { shorterArchive = null })
     }
     Note("Each Space chooses when its open tabs are archived in Spaces → Browsing.")
     Section("Sidebar widgets") {
@@ -583,11 +590,17 @@ private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: 
     Section("Space") {
         Choice("Settings for", spaces.map { it.id to it.name }, space.id) { spaceId = it }
     }
+    var shorterHistory by remember { mutableStateOf<Int?>(null) }
     Section("Keep") {
         // A Sub-Space group shares its history, so it shares this too.
-        Choice("History", listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever"), app.store.groupPrimary(space, session).settings.retentionDays) { v ->
-            app.store.updateGroupSettings(space.id) { it.copy(retentionDays = v) }
+        val kept = app.store.groupPrimary(space, session).settings.retentionDays
+        Choice("History", RETENTION_CHOICES, kept) { v ->
+            if (shortensRetention(v, kept)) shorterHistory = v
+            else app.store.updateGroupSettings(space.id) { it.copy(retentionDays = v) }
         }
+    }
+    shorterHistory?.let { v ->
+        ShorterRetentionDialog("history", v, onConfirm = { app.store.updateGroupSettings(space.id) { it.copy(retentionDays = v) } }, onDismiss = { shorterHistory = null })
     }
     val perms = remember(space.storageId, version) { app.history.allSiteSettings(space.storageId) }
     Section("Site permissions") {

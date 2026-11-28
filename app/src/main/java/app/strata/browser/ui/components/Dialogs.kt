@@ -87,6 +87,22 @@ fun ConfirmDialog(
     )
 }
 
+/** How long history or archived tabs are kept (days, 0 = forever), as the Settings and Studio choices name it. */
+val RETENTION_CHOICES = listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever")
+
+/** Keeping things for less time deletes what is older at the next cleanup, so it's confirmed first. */
+fun shortensRetention(new: Int, old: Int): Boolean = new != 0 && (old == 0 || new < old)
+
+/** Asks before [what] ("history", "archived tabs") is kept for less time. */
+@Composable
+fun ShorterRetentionDialog(what: String, days: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val label = RETENTION_CHOICES.firstOrNull { it.first == days }?.second ?: "$days days"
+    ConfirmDialog(
+        "Keep $what for ${label.lowercase()}?", "${what.replaceFirstChar { it.uppercase() }} older than that will be deleted. This can't be undone.",
+        confirm = "Keep for ${label.lowercase()}", danger = true, onConfirm = onConfirm, onDismiss = onDismiss,
+    )
+}
+
 /** For a clear that reaches a whole Sub-Space group: the other Spaces it also clears, as a sentence (or ""). */
 fun sharedClearNote(state: app.strata.browser.model.SessionState, space: app.strata.browser.model.Space): String {
     val names = state.orderedSpaces().filter { it.id != space.id && it.storageId == space.storageId }.map { it.name.ifBlank { "Space" } }

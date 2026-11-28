@@ -259,11 +259,19 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                     }
                     Spacer(Modifier.height(12.dp))
                     Label("Keep history")
+                    var shorter by remember { mutableStateOf<Int?>(null) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever").forEach { (d, label) ->
+                        app.strata.browser.ui.components.RETENTION_CHOICES.forEach { (d, label) ->
                             // Shared by a Sub-Space group, as its history is.
-                            FilterChip(strata.store.groupPrimary(space).settings.retentionDays == d, { strata.store.updateGroupSettings(space.id) { it.copy(retentionDays = d) } }, label = { Text(label) })
+                            val kept = strata.store.groupPrimary(space).settings.retentionDays
+                            FilterChip(kept == d, {
+                                if (app.strata.browser.ui.components.shortensRetention(d, kept)) shorter = d
+                                else strata.store.updateGroupSettings(space.id) { it.copy(retentionDays = d) }
+                            }, label = { Text(label) })
                         }
+                    }
+                    shorter?.let { d ->
+                        app.strata.browser.ui.components.ShorterRetentionDialog("history", d, onConfirm = { strata.store.updateGroupSettings(space.id) { it.copy(retentionDays = d) } }, onDismiss = { shorter = null })
                     }
                 }
                 else -> {
