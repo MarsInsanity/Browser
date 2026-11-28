@@ -272,7 +272,10 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
     }
 
     fun setSiteSetting(storageId: String, host: String, key: String, value: String?) {
-        siteCache.remove("$storageId|$host")
+        // Write-through: the database write is queued, and whatever reads next (the reload after
+        // Site Controls' blocking switch, the switch itself) must already see the new value.
+        val current = siteSettings(storageId, host)
+        siteCache["$storageId|$host"] = if (value == null) current - key else current + (key to value)
         writer.execute {
             if (value == null) {
                 writableDatabase.delete("site_settings", "storage_id=? AND host=? AND key=?", arrayOf(storageId, host, key))
@@ -281,7 +284,6 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
                     put("storage_id", storageId); put("host", host); put("key", key); put("value", value)
                 }, SQLiteDatabase.CONFLICT_REPLACE)
             }
-            siteCache.remove("$storageId|$host")
         }
     }
 
@@ -291,7 +293,7 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         ).use { c -> buildList { while (c.moveToNext()) add(SitePermission(c.getString(0), c.getString(1), c.getString(2))) } }
 
     fun clearSiteSettings(storageId: String, host: String) {
-        siteCache.remove("$storageId|$host")
+        siteCache["$storageId|$host"] = emptyMap()
         writer.execute { writableDatabase.delete("site_settings", "storage_id=? AND host=?", arrayOf(storageId, host)) }
     }
 
