@@ -508,6 +508,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         return session(openerId)
     }
 
+    private val blobIo by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+
     private val bridgeEvents = object : JsBridge.Events {
         override fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int) {
             session.themeColor = themeColor
@@ -550,7 +552,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {
-            runCatching { app.downloads.saveBytes(Base64.decode(base64, Base64.DEFAULT), fileName, mime) }
+            // Decoding and writing a large file would freeze the browser: in the background.
+            blobIo.execute { runCatching { app.downloads.saveBytes(Base64.decode(base64, Base64.DEFAULT), fileName, mime) } }
+        }
+
+        override fun onBlobFailed(session: TabSession, tooLarge: Boolean) {
+            android.widget.Toast.makeText(
+                app, if (tooLarge) "This file is too large to download from the page" else "Couldn't download this file", android.widget.Toast.LENGTH_SHORT,
+            ).show()
         }
     }
 
@@ -1640,16 +1649,25 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
     }
 
+    /**
+     * Reads a blob: download in the page and saves it. The page's own file name (<a download>, kept
+     * by content.js) wins over one guessed from the blob's UUID; failures say so instead of
+     * vanishing, and blobs too large to pass through the bridge are refused with a message.
+     */
     private fun downloadBlob(s: TabSession, url: String, contentDisposition: String?, mime: String?) {
         val wv = s.webView ?: return
         val bridge = wv.getTag(BRIDGE_TAG) as? JsBridge ?: return
         val nonce = JsBridge.token("n")
-        bridge.blobNonce = nonce
-        val name = android.webkit.URLUtil.guessFileName(url, contentDisposition, mime).replace("'", "")
+        if (bridge.blobNonces.size > 32) bridge.blobNonces.clear()
+        bridge.blobNonces += nonce
+        val name = android.webkit.URLUtil.guessFileName(url, contentDisposition, mime)
+        val q = org.json.JSONObject::quote
+        val b = "window[${q(JsBridge.NAME)}]"
         val js = """
-            (function(){fetch('${url.replace("'", "\\'")}').then(r=>r.blob()).then(b=>{const fr=new FileReader();
-            fr.onloadend=()=>{const d=String(fr.result);window['${JsBridge.NAME}'].blob('$nonce',d.substring(d.indexOf(',')+1),b.type||'${mime ?: ""}','$name');};
-            fr.readAsDataURL(b);});})();
+            (function(){const n=${q(nonce)},u=${q(url)};const f=window[${q(JsBridge.NAME + "dlname")}];const named=(f&&f(u))||'';
+            fetch(u).then(r=>r.blob()).then(b=>{if(b.size>$MAX_BLOB_BYTES){$b.blobFailed(n,'large');return;}const fr=new FileReader();
+            fr.onloadend=()=>{if(fr.error){$b.blobFailed(n,'');return;}const d=String(fr.result);$b.blob(n,d.substring(d.indexOf(',')+1),b.type||${q(mime ?: "")},named||${q(name)});};
+            fr.readAsDataURL(b);}).catch(()=>$b.blobFailed(n,''));})();
         """.trimIndent()
         wv.evaluateJavascript(js, null)
     }
@@ -1713,6 +1731,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             return mime.isEmpty() || mime == "text/html" || mime == "application/xhtml+xml" || mime == "image/svg+xml" ||
                 mime == "text/xml" || mime == "application/xml" || mime.endsWith("+xml")
         }
+
+        /** Blob downloads pass through the bridge as one base64 string: larger ones are refused. */
+        private const val MAX_BLOB_BYTES = 50L * 1024 * 1024
 
         private const val MEDIA_GRACE_MS = 30_000L
         private const val BLOCKER_WAIT_MS = 4000L

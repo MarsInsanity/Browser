@@ -15,6 +15,7 @@ import app.strata.browser.engine.TabEngine
 import app.strata.browser.engine.TabSession
 import app.strata.browser.engine.UserAgents
 import app.strata.browser.engine.WindowHost
+import app.strata.browser.model.BlockingLevel
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
@@ -829,6 +830,42 @@ class SiteCompatTest {
         (s.prompt as PagePrompt.SslError).onResult(true)
         assertEquals(true, shadowOf(page).wasProceedCalled())
         assertEquals(false, Urls.isSecure("https://news.example/story"))
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun blobDownloadsSurviveRevokedUrlsAndSeveralAtOnceAndSayWhenTheyFail() {
+        val saved = mutableListOf<Pair<String, String>>()
+        var failed: Boolean? = null
+        val session = TabSession("blob-tab")
+        val bridge = JsBridge(session, app.blocker, levelFor = { BlockingLevel.OFF }, zoomFor = { 100 }, events = object : JsBridge.Events {
+            override fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int) {}
+            override fun onElementPicked(session: TabSession, selector: String, host: String) {}
+            override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) { saved += fileName to base64 }
+            override fun onBlobFailed(session: TabSession, tooLarge: Boolean) { failed = tooLarge }
+        })
+        // "Download all": two in flight at once, each nonce good for one file.
+        bridge.blobNonces += listOf("n1", "n2", "n3")
+        bridge.blob("n1", "QQ==", "text/csv", "report.csv")
+        bridge.blob("n2", "Qg==", "text/csv", "../../evil/name.csv")
+        bridge.blob("n1", "Qw==", "text/csv", "again.csv")
+        bridge.blob("forged", "RA==", "text/csv", "forged.csv")
+        bridge.blobFailed("n3", "large")
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(listOf("report.csv" to "QQ==", ".._.._evil_name.csv" to "Qg=="), saved)
+        assertEquals(true, failed)
+
+        // The script that reads the blob handles failures and keeps the page's file name.
+        val host = TestHost("blob-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://sheets.example/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val wv = app.engine.session(tab.id).webView!!
+        shadowOf(wv).downloadListener.onDownloadStart("blob:https://sheets.example/3f2a", "UA", null, "text/csv", 10)
+        val js = shadowOf(wv).lastEvaluatedJavascript
+        org.junit.Assert.assertTrue(js, js.contains(".catch(") && js.contains("blobFailed") && js.contains("dlname"))
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
     }

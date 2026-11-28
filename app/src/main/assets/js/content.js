@@ -58,6 +58,28 @@
     }
   } catch (e) {}
 
+  // ---- Blob downloads --------------------------------------------------------------------------
+  // WebView reports a blob: download after the click, and the browser reads the blob then: pages
+  // that revoke the URL right after clicking (a.click(); URL.revokeObjectURL(u)) keep it readable
+  // for a minute. The file name the page gave (<a download>) is kept for the browser too.
+  try {
+    const revoke = URL.revokeObjectURL;
+    URL.revokeObjectURL = new Proxy(revoke, { apply: (t, self, args) => { setTimeout(() => { try { Reflect.apply(t, self, args); } catch (e) {} }, 60000); } });
+    const names = new Map();
+    const remember = (a) => {
+      try {
+        if (!a || !a.hasAttribute || !a.hasAttribute('download') || !/^(blob|data):/.test(a.href)) return;
+        names.set(a.href, String(a.download || '').slice(0, 200));
+        if (names.size > 50) names.delete(names.keys().next().value);
+      } catch (e) {}
+    };
+    // click() lives on HTMLElement.prototype: replaced there, so nothing new appears on anchors.
+    const click = HTMLElement.prototype.click;
+    HTMLElement.prototype.click = new Proxy(click, { apply: (t, self, args) => { if (self instanceof HTMLAnchorElement) remember(self); return Reflect.apply(t, self, args); } });
+    document.addEventListener('click', (e) => { remember(e.target && e.target.closest ? e.target.closest('a[download]') : null); }, true);
+    Object.defineProperty(window, '__BRIDGE__dlname', { value: (u) => names.get(u) || '' });
+  } catch (e) {}
+
   // ---- Right click (mouse / two-finger trackpad click) ---------------------------------------
   // The page gets the contextmenu event first; if it doesn't handle it, the browser's menu opens.
   document.addEventListener('contextmenu', (e) => {

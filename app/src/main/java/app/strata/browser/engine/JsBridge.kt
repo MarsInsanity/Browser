@@ -27,6 +27,7 @@ class JsBridge(
         fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int)
         fun onElementPicked(session: TabSession, selector: String, host: String)
         fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String)
+        fun onBlobFailed(session: TabSession, tooLarge: Boolean) {}
         fun onMediaChanged(session: TabSession) {}
         fun onContextMenuRequest(session: TabSession, link: String?, linkText: String?, image: String?, selection: String?, editable: Boolean) {}
         fun onLinkAction(session: TabSession, action: String, url: String) {}
@@ -35,7 +36,8 @@ class JsBridge(
 
     private val main = Handler(Looper.getMainLooper())
     @Volatile var pickerNonce: String? = null
-    @Volatile var blobNonce: String? = null
+    /** One nonce per blob download in flight ("download all" starts several at once); each is used once. */
+    val blobNonces: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     @JavascriptInterface
     fun cosmetic(url: String?): String? {
@@ -138,8 +140,17 @@ class JsBridge(
 
     @JavascriptInterface
     fun blob(nonce: String?, base64: String?, mime: String?, fileName: String?) {
-        if (nonce == null || nonce != blobNonce || base64 == null) return
-        main.post { events.onBlobDownloaded(session, base64, mime ?: "application/octet-stream", fileName ?: "download") }
+        if (nonce == null || base64 == null || !blobNonces.remove(nonce)) return
+        // The page names the file (<a download>): never a path.
+        val name = fileName.orEmpty().replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim().take(120).ifBlank { "download" }
+        main.post { events.onBlobDownloaded(session, base64, mime ?: "application/octet-stream", name) }
+    }
+
+    /** The page couldn't hand over a blob download (gone, unreadable or too large). */
+    @JavascriptInterface
+    fun blobFailed(nonce: String?, reason: String?) {
+        if (nonce == null || !blobNonces.remove(nonce)) return
+        main.post { events.onBlobFailed(session, reason == "large") }
     }
 
     companion object {

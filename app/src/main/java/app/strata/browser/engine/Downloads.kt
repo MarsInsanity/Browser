@@ -87,11 +87,16 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
             val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
             File(dir, fileName).writeBytes(bytes)
         }
-        Toast.makeText(context, "Saved $fileName to Downloads", Toast.LENGTH_SHORT).show()
+        toast("Saved $fileName to Downloads", Toast.LENGTH_SHORT)
         true
     }.getOrElse {
-        Toast.makeText(context, "Couldn't save $fileName", Toast.LENGTH_LONG).show()
+        toast("Couldn't save $fileName", Toast.LENGTH_LONG)
         false
+    }
+
+    /** saveBytes runs off the main thread too (blob downloads): toasts go to the main thread. */
+    private fun toast(text: String, length: Int) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(context, text, length).show() }
     }
 
     private fun saveDataUrl(url: String, contentDisposition: String?, mimeType: String?): Long? {
