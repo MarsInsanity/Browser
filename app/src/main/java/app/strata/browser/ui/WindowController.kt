@@ -84,6 +84,12 @@ class WindowController(val app: StrataApp, val windowId: String) {
     var tabViewer by mutableStateOf(false)
     var floatingSidebar by mutableStateOf(false)
     var windowsDialog by mutableStateOf(false)
+    /** Set when this window is an in-app browser view (Custom Tab) opened by another app. */
+    var customTab by mutableStateOf<app.strata.browser.ui.customtab.CustomTabConfig?>(null)
+    /** Pages of the Custom Tab: the link it opened, then pop-ups and new-tab links; newest last. */
+    val customTabStack = androidx.compose.runtime.mutableStateListOf<String>()
+    /** A bottom or side sheet Custom Tab that the user expanded to the full window. */
+    var customTabExpanded by mutableStateOf(false)
     /** The floating sidebar was opened on purpose (edge handle tap or swipe), not by hovering: it stays until dismissed. */
     var floatingSticky by mutableStateOf(false)
     var renameTarget by mutableStateOf<MenuTarget?>(null)
@@ -298,6 +304,13 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     fun openNew(url: String, space: Space = currentSpace(), select: Boolean = true, opener: String? = null): Tab {
+        if (customTab != null) {
+            // New-tab links inside a Custom Tab stack on top of it, like pop-ups.
+            val tab = store.openTab(space.id, url, TabKind.TEMP, openerId = opener, hidden = true)
+            customTabStack += tab.id
+            select(tab.id)
+            return tab
+        }
         val settings = app.settings.current
         val tab = store.openTab(space.id, url, TabKind.TEMP, openerId = opener, nextToOpener = opener != null || !settings.newTabsAtTop)
         if (select) select(tab.id) else notice = Notice("Opened in background", "Show") { select(tab.id) }
@@ -329,6 +342,12 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     fun onTabOpenedFromPage(tabId: String, background: Boolean) {
+        if (customTab != null) {
+            store.updateTab(tabId) { it.copy(hidden = true) }
+            customTabStack += tabId
+            select(tabId)
+            return
+        }
         if (!background) select(tabId)
         else notice = Notice("Opened in background", "Show") { select(tabId) }
     }
@@ -519,6 +538,34 @@ class WindowController(val app: StrataApp, val windowId: String) {
     fun reload(bypass: Boolean = false) { focusedTabId()?.let { engine.reload(it, bypass) } }
     fun stop() { focusedTabId()?.let { engine.stop(it) } }
 
+    // ---- Custom Tabs ------------------------------------------------------------------------
+
+    /** Closes the top page of a Custom Tab (a pop-up or new-tab link) and shows the one below. */
+    fun closeCustomTabPage(tabId: String) {
+        engine.close(tabId)
+        store.removeTabs(setOf(tabId))
+        customTabStack.remove(tabId)
+        customTabStack.lastOrNull()?.let { select(it) } ?: activity?.finish()
+    }
+
+    /** Pages that closed themselves (window.close) leave the stack; an empty Custom Tab closes. */
+    fun syncCustomTabStack(state: app.strata.browser.model.SessionState = store.current) {
+        if (customTab == null) return
+        val gone = customTabStack.filter { state.tab(it) == null }
+        if (gone.isEmpty()) return
+        customTabStack.removeAll(gone)
+        val top = customTabStack.lastOrNull() ?: run { activity?.finish(); return }
+        if (selectedTabId() != top) select(top)
+    }
+
+    /** "Open in Strata": the Custom Tab's pages become ordinary tabs, shown in the main window. */
+    fun openCustomTabInBrowser() {
+        val top = customTabStack.lastOrNull() ?: return
+        customTabStack.forEach { id -> store.updateTab(id) { it.copy(hidden = false) } }
+        customTabStack.clear()
+        activity?.showTabInMainWindow(top)
+    }
+
     /** Back for the system back gesture/button. Returns false when nothing could go back. */
     fun handleBack(): Boolean {
         when {
@@ -537,6 +584,10 @@ class WindowController(val app: StrataApp, val windowId: String) {
         val s = focusedSession() ?: return false
         if (s.fullscreenView != null) { s.fullscreenCallback?.onCustomViewHidden(); s.fullscreenView = null; return true }
         if (s.webView?.canGoBack() == true) { engine.goBack(s.tabId); return true }
+        if (customTab != null) {
+            if (customTabStack.size > 1) { closeCustomTabPage(customTabStack.last()); return true }
+            return false // the Custom Tab closes
+        }
         val tab = store.current.tab(s.tabId)
         if (tab?.openerId != null && tab.kind == TabKind.TEMP && store.current.tab(tab.openerId) != null) {
             val opener = tab.openerId

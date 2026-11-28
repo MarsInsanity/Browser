@@ -181,6 +181,7 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         openerId: String? = null,
         folderId: String? = null,
         nextToOpener: Boolean = true,
+        hidden: Boolean = false,
     ): Tab {
         val s = current
         val siblings = s.tabs.filter { it.spaceId == spaceId && it.kind == kind && it.folderId == folderId }
@@ -194,7 +195,7 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
             (siblings.maxOfOrNull { it.order } ?: 0.0) + 1
         }
         val tab = Tab(
-            spaceId = spaceId, kind = kind, url = url, title = title, openerId = openerId, folderId = folderId,
+            spaceId = spaceId, kind = kind, url = url, title = title, openerId = openerId, folderId = folderId, hidden = hidden,
             order = order, homeUrl = if (kind != TabKind.TEMP) url else null,
         )
         update { it.copy(tabs = it.tabs + tab) }

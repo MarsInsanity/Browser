@@ -45,8 +45,8 @@ import app.strata.browser.ui.components.SpaceIcon
 fun WindowsDialog(c: WindowController) {
     if (!c.windowsDialog) return
     val state by c.store.state.collectAsState()
-    val open = state.windows.filter { it.closedAt == null }.sortedBy { if (it.id == c.windowId) 0 else 1 }
-    val closed = state.windows.filter { it.closedAt != null }.sortedByDescending { it.closedAt }
+    val open = state.windows.filter { it.closedAt == null && !it.customTab }.sortedBy { if (it.id == c.windowId) 0 else 1 }
+    val closed = state.windows.filter { it.closedAt != null && !it.customTab }.sortedByDescending { it.closedAt }
     val dismiss = { c.windowsDialog = false }
     Dialog(onDismissRequest = dismiss) {
         Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 6.dp, modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth()) {

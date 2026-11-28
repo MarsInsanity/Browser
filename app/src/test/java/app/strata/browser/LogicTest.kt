@@ -3,6 +3,8 @@ package app.strata.browser
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.engine.BrowserWebView
+import app.strata.browser.ui.customtab.CustomTabConfig
+import app.strata.browser.ui.customtab.SheetMode
 import app.strata.browser.engine.ContextInfo
 import app.strata.browser.engine.MediaState
 import app.strata.browser.engine.TabSession
@@ -25,22 +27,88 @@ import org.robolectric.annotation.Config
 class LogicTest {
     private val ddg = "https://duckduckgo.com/?q=%s"
 
+    private fun customTabIntent(app: StrataApp, url: String, sheet: Boolean = false): android.content.Intent {
+        val pi = android.app.PendingIntent.getBroadcast(app, 0, android.content.Intent("test.SAVE"), android.app.PendingIntent.FLAG_IMMUTABLE)
+        val builder = androidx.browser.customtabs.CustomTabsIntent.Builder()
+            .setDefaultColorSchemeParams(androidx.browser.customtabs.CustomTabColorSchemeParams.Builder().setToolbarColor(0xFF1DA1F2.toInt()).build())
+            .setShowTitle(true)
+            .setShareState(androidx.browser.customtabs.CustomTabsIntent.SHARE_STATE_OFF)
+            .addMenuItem("Save to app", pi)
+        if (sheet) builder.setInitialActivityHeightPx(900)
+        return builder.build().intent.setData(android.net.Uri.parse(url)).setPackage(app.packageName)
+    }
+
+    @Test
+    fun customTabIntentsAreRecognisedAndParsed() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val intent = customTabIntent(app, "https://example.com/article", sheet = true)
+        assertTrue(CustomTabConfig.isCustomTab(intent))
+        org.junit.Assert.assertFalse(CustomTabConfig.isCustomTab(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com"))))
+        val cfg = CustomTabConfig.from(intent, app.resources)
+        assertEquals(0xFF1DA1F2.toInt(), cfg.toolbarColor)
+        assertTrue(cfg.showTitle)
+        org.junit.Assert.assertFalse(cfg.showShare)
+        assertEquals(listOf("Save to app"), cfg.menuItems.map { it.label })
+        assertEquals(SheetMode.BOTTOM, cfg.mode)
+        assertEquals(900, cfg.heightPx)
+    }
+
+    @Test
+    fun linksFromAppsOpenACompactCustomTab() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val intent = customTabIntent(app, "https://example.com/from-app")
+        // The browser hands a Custom Tab link to the compact view instead of opening it in full.
+        val trampoline = org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java, intent).create().get()
+        assertTrue(trampoline.isFinishing)
+        assertEquals(CustomTabActivity::class.java.name, org.robolectric.Shadows.shadowOf(trampoline).nextStartedActivity?.component?.className)
+
+        val ct = org.robolectric.Robolectric.buildActivity(CustomTabActivity::class.java, intent).setup()
+        val c = ct.get().controller
+        assertNotNull(c.customTab)
+        val page = app.store.current.tab(c.customTabStack.single())!!
+        assertEquals("https://example.com/from-app", page.url)
+        assertTrue(page.hidden)
+        assertTrue("its window is a Custom Tab", app.store.current.window(c.windowId)!!.customTab)
+        org.junit.Assert.assertFalse("never listed in the sidebar", app.store.current.tabsIn(page.spaceId).any { it.id == page.id })
+        // Closing leaves nothing behind.
+        ct.get().finish()
+        ct.pause().stop().destroy()
+        assertNull(app.store.current.tab(page.id))
+        assertNull(app.store.current.window(c.windowId))
+
+        // "Open in Strata" turns the page into an ordinary tab.
+        val ct2 = org.robolectric.Robolectric.buildActivity(CustomTabActivity::class.java, intent).setup()
+        val c2 = ct2.get().controller
+        val id = c2.customTabStack.single()
+        c2.openCustomTabInBrowser()
+        assertTrue(ct2.get().isFinishing)
+        ct2.pause().stop().destroy()
+        val kept = app.store.current.tab(id)
+        assertNotNull(kept)
+        org.junit.Assert.assertFalse(kept!!.hidden)
+        assertTrue(app.store.current.tabsIn(kept.spaceId).any { it.id == id })
+    }
+
     @Test
     fun webPagesAreVisibleToAutofillServices() {
         // Password managers (Bitwarden) fill pages through the Android autofill framework, which only
         // sees a page if the Compose host doesn't report virtual children of its own.
-        val controller = org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        // Select the page before the window is shown, so the first (synchronous) composition has it.
+        val controller = org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java).create()
         val activity = controller.get()
         val app = ApplicationProvider.getApplicationContext<StrataApp>()
         val c = activity.controller
         val tab = app.store.openTab(c.currentSpace().id, "https://example.com/login", TabKind.TEMP)
         c.select(tab.id)
         c.findOpen = true // a Compose text field next to the page
+        controller.start().postCreate(null).resume().visible()
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
         val root = RecordingStructure()
         activity.window.decorView.dispatchProvideAutofillStructure(root, 0)
         val classes = root.all().mapNotNull { it.recordedClass }
-        assertTrue("WebView missing from the autofill structure:\n${root.dump()}", classes.any { it == "android.webkit.WebView" })
+        fun views(v: android.view.View, indent: String = ""): String = "$indent${v.javaClass.name}\n" +
+            ((v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).joinToString("") { views(g.getChildAt(it), "$indent  ") } } ?: "")
+        assertTrue("WebView missing from the autofill structure:\n${root.dump()}\n${views(activity.window.decorView)}\nselected=${c.selectedTabId()} tab=${tab.id} customTab=${c.customTab} flag=${androidx.compose.ui.ComposeUiFlags.isSemanticAutofillEnabled}", classes.any { it == "android.webkit.WebView" })
         controller.pause().stop().destroy()
     }
 

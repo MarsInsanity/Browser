@@ -184,6 +184,26 @@
         </activity>
 
         <activity
+            android:name=".CustomTabActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Strata.CustomTab"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Lets apps find Strata as a Custom Tabs browser (in-app browser views). -->
+        <service
+            android:name=".CustomTabsServiceImpl"
+            android:exported="true"
+            tools:ignore="ExportedService">
+            <intent-filter>
+                <action android:name="android.support.customtabs.action.CustomTabsService" />
+            </intent-filter>
+        </service>
+
+        <activity
             android:name=".ShortcutActivity"
             android:excludeFromRecents="true"
             android:exported="true"

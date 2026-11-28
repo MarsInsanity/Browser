@@ -249,6 +249,7 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     val looksLikeUrl = !q.contains(' ') && (q.contains('.') || q.startsWith("localhost") || q.contains("://"))
     val openTabs = s.tabs.filter { t ->
         val sp = s.space(t.spaceId)
+        if (t.hidden) return@filter false
         sp != null && (!sp.isPrivate || sp.id == space.id) && (t.displayTitle.lowercase().contains(lower) || t.url.lowercase().contains(lower))
     }
     val inSpace = openTabs.filter { it.spaceId == space.id }

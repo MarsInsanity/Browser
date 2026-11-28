@@ -38,6 +38,10 @@ import app.strata.browser.ui.BrowserScreen
 import app.strata.browser.ui.Notice
 import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.customtab.CustomTabAction
+import app.strata.browser.ui.customtab.CustomTabConfig
+import app.strata.browser.ui.customtab.SheetMode
+import app.strata.browser.model.Space
 import app.strata.browser.ui.settings.SettingsActivity
 import app.strata.browser.util.Urls
 
@@ -81,6 +85,17 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (this is CustomTabActivity) { createCustomTab(savedInstanceState); return }
+        if (savedInstanceState == null && CustomTabConfig.isCustomTab(intent)) {
+            // Another app opened a link as a Custom Tab: show the compact view in that app's task
+            // (or in a task of its own when we were started in one) instead of the full browser.
+            val tab = Intent(intent).setClass(this, CustomTabActivity::class.java)
+            if (isTaskRoot) tab.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { startActivity(tab) }
+            finish()
+            @Suppress("DEPRECATION") overridePendingTransition(0, 0)
+            return
+        }
         // Shares, text selections and links can launch us inside another app's task (or above
         // Settings). Hand those to the existing main window instead of creating a duplicate.
         if (!isTaskRoot && intent.getStringExtra(EXTRA_WINDOW) == null && savedInstanceState == null) {
@@ -140,6 +155,112 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         )
     }
 
+    // ---- Custom Tabs ----------------------------------------------------------------------
+
+    /**
+     * A Custom Tab: a compact browser view for a link another app opened, living in that app's
+     * task. Its pages are hidden tabs (never listed) in the Space links from other apps go to;
+     * "Open in Strata" turns them into ordinary tabs in the main window.
+     */
+    private fun createCustomTab(saved: Bundle?) {
+        val url = intent.dataString?.takeIf { Urls.isHttp(it) }
+        windowId = saved?.getString(EXTRA_WINDOW) ?: newId()
+        val space = spaceForExternalLink(url.orEmpty())
+        app.store.ensureWindow(windowId, space.id)
+        app.store.updateWindow(windowId) { it.copy(customTab = true, closedAt = null) }
+        controller = WindowController(app, windowId).also { it.activity = this }
+        controller.customTab = CustomTabConfig.from(intent, resources)
+        app.engine.registerHost(this)
+        val restored = saved?.getStringArrayList(EXTRA_CT_STACK).orEmpty().filter { app.store.current.tab(it) != null }
+        if (restored.isNotEmpty()) controller.customTabStack.addAll(restored)
+        else if (url != null) controller.customTabStack += app.store.openTab(space.id, url, TabKind.TEMP, hidden = true).id
+        val top = controller.customTabStack.lastOrNull() ?: run { finish(); return }
+        controller.select(top)
+        controller.customTabExpanded = saved?.getBoolean(EXTRA_CT_EXPANDED) ?: false
+        applyCustomTabWindow()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (!controller.handleBack()) finish()
+            }
+        })
+        setContent { BrowserScreen(controller) }
+        findViewById<android.view.ViewGroup>(android.R.id.content)?.addView(
+            holder, 0, android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+    }
+
+    /** Sizes the window: the whole screen, or the bottom/side sheet the calling app asked for. */
+    private fun applyCustomTabWindow() {
+        val cfg = controller.customTab ?: return
+        val full = !cfg.partial || controller.customTabExpanded
+        val metrics = resources.displayMetrics
+        val w = window
+        if (full) {
+            w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+            w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
+            if (Build.VERSION.SDK_INT >= 30) setTranslucent(false)
+            return
+        }
+        when (cfg.mode) {
+            SheetMode.SIDE -> {
+                // At least a third of the screen, like Chrome's side sheets.
+                val width = cfg.widthPx.coerceIn(metrics.widthPixels / 3, metrics.widthPixels)
+                w.setLayout(width, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                w.setGravity(if (cfg.sideAtStart) android.view.Gravity.START else android.view.Gravity.END)
+            }
+            else -> {
+                // At least half the screen, like Chrome's bottom sheets.
+                val height = cfg.heightPx.coerceIn(metrics.heightPixels / 2, metrics.heightPixels)
+                w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, height)
+                w.setGravity(android.view.Gravity.BOTTOM)
+            }
+        }
+        w.setDimAmount(0f)
+        // The app behind stays usable unless it asked otherwise.
+        if (cfg.backgroundInteraction) w.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
+    }
+
+    /** A sheet Custom Tab dragged up to the full window, or back down. */
+    fun setCustomTabExpanded(expanded: Boolean) {
+        if (!::controller.isInitialized || controller.customTab?.partial != true) return
+        controller.customTabExpanded = expanded
+        if (!expanded && Build.VERSION.SDK_INT >= 30) setTranslucent(true)
+        applyCustomTabWindow()
+    }
+
+    /** Sends a calling app's button or menu item, with the page URL, back to that app. */
+    fun sendCustomTabAction(action: CustomTabAction, url: String) {
+        val fill = Intent().setData(Uri.parse(url))
+        val options = if (Build.VERSION.SDK_INT >= 34) {
+            @Suppress("DEPRECATION")
+            android.app.ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle()
+        } else null
+        runCatching { action.intent.send(this, 0, fill, null, null, null, options) }
+    }
+
+    /** "Open in Strata": show the tab in the main window and leave the Custom Tab. */
+    fun showTabInMainWindow(tabId: String) {
+        runCatching {
+            startActivity(
+                Intent(this, BrowserActivity::class.java).setAction(ACTION_SHOW_TAB).putExtra(EXTRA_TAB, tabId)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+        }
+        finish()
+    }
+
+    /** The Space a link from another app opens in: a host route, the chosen Space, or the current one. */
+    private fun spaceForExternalLink(url: String): Space {
+        val s = app.store.current
+        val host = Urls.host(url)
+        val routed = host?.let { h -> s.spaces.firstOrNull { sp -> !sp.isPrivate && sp.settings.routedHosts.any { h == it || h.endsWith(".$it") } } }
+        val mainSpace = mainWindowIdOrNull()?.let { s.window(it) }?.spaceId?.let { s.space(it) }
+        val current = if (::controller.isInitialized && controller.customTab == null) controller.currentSpace() else mainSpace
+        return routed ?: app.settings.current.openExternalInSpace?.let { s.space(it) } ?: current?.takeIf { !it.isPrivate }
+            ?: s.orderedSpaces().first { !it.isPrivate }
+    }
+
     private val holder by lazy { MediaHolder(this) }
     override val mediaHolder: android.view.ViewGroup? get() = if (::controller.isInitialized) holder else null
 
@@ -168,10 +289,10 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         val main = mainWindowIdOrNull()
         val now = System.currentTimeMillis()
         for (w in app.store.current.windows) {
-            if (w.id == main || w.id == windowId || w.closedAt != null) continue
+            if (w.id == main || w.id == windowId || w.closedAt != null || w.customTab) continue
             if (app.engine.host(w.id) == null && w.id !in inRecents) app.store.updateWindow(w.id) { it.copy(closedAt = now) }
         }
-        val closed = app.store.current.windows.filter { it.id != main }.mapNotNull { w -> w.closedAt?.let { w.id to it } }
+        val closed = app.store.current.windows.filter { it.id != main && !it.customTab }.mapNotNull { w -> w.closedAt?.let { w.id to it } }
         closedWindowsToForget(closed, now).forEach { app.store.removeWindow(it) }
     }
 
@@ -231,6 +352,10 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         if (this::windowId.isInitialized) outState.putString(EXTRA_WINDOW, windowId)
+        if (::controller.isInitialized && controller.customTab != null) {
+            outState.putStringArrayList(EXTRA_CT_STACK, ArrayList(controller.customTabStack))
+            outState.putBoolean(EXTRA_CT_EXPANDED, controller.customTabExpanded)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -245,7 +370,15 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     private fun handleIntent(intent: Intent?) {
         intent ?: return
+        if (CustomTabConfig.isCustomTab(intent) && this !is CustomTabActivity) {
+            // Started with NEW_TASK, so it reached a running window: give it a task of its own.
+            runCatching { startActivity(Intent(intent).setClass(this, CustomTabActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            return
+        }
         when (intent.action) {
+            ACTION_SHOW_TAB -> intent.getStringExtra(EXTRA_TAB)?.let { id ->
+                app.store.current.tab(id)?.let { t -> controller.switchSpace(t.spaceId); controller.select(id) }
+            }
             Intent.ACTION_VIEW -> intent.dataString?.takeIf { it.startsWith("http") || it.startsWith("file") || it.startsWith("content") }?.let { openExternalLink(it) }
             Intent.ACTION_WEB_SEARCH -> intent.getStringExtra("query")?.let { controller.open(it, OpenIn.NEW_TAB) }
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
@@ -268,11 +401,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
             controller.syncDialog = true
             return
         }
-        val s = app.store.current
-        val host = Urls.host(url)
-        val routed = host?.let { h -> s.spaces.firstOrNull { sp -> !sp.isPrivate && sp.settings.routedHosts.any { h == it || h.endsWith(".$it") } } }
-        val space = routed ?: app.settings.current.openExternalInSpace?.let { s.space(it) } ?: controller.currentSpace().takeIf { !it.isPrivate }
-            ?: s.orderedSpaces().first { !it.isPrivate }
+        val space = spaceForExternalLink(url)
         if (space.id != controller.currentSpace().id) controller.switchSpace(space.id)
         controller.openNew(url, space, select = true)
     }
@@ -492,8 +621,16 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     override fun onDestroy() {
         if (!::controller.isInitialized) { super.onDestroy(); return }
         app.engine.unregisterHost(this)
-        // A closed window is kept (listed in All Windows) so it can be reopened.
-        if (isFinishing && !isChangingConfigurations && windowId != mainWindowIdOrNull()) {
+        if (controller.customTab != null) {
+            // A closed Custom Tab leaves nothing behind (pages handed to the browser are no longer hidden).
+            if (isFinishing && !isChangingConfigurations) {
+                val pages = controller.customTabStack.filter { app.store.current.tab(it)?.hidden == true }
+                pages.forEach { app.engine.close(it) }
+                if (pages.isNotEmpty()) app.store.removeTabs(pages.toSet())
+                app.store.removeWindow(windowId)
+            }
+        } else if (isFinishing && !isChangingConfigurations && windowId != mainWindowIdOrNull()) {
+            // A closed window is kept (listed in All Windows) so it can be reopened.
             app.store.current.window(windowId)?.let { app.store.updateWindow(windowId) { it.copy(closedAt = System.currentTimeMillis()) } }
         }
         controller.dispose()
@@ -510,6 +647,9 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         const val EXTRA_PRIVATE = "app.strata.browser.PRIVATE_WINDOW"
         const val EXTRA_NEW = "app.strata.browser.NEW_WINDOW_OPENED"
         const val EXTRA_RETRY = "app.strata.browser.WINDOW_RETRY"
+        const val ACTION_SHOW_TAB = "app.strata.browser.SHOW_TAB"
+        private const val EXTRA_CT_STACK = "app.strata.browser.CUSTOM_TAB_STACK"
+        private const val EXTRA_CT_EXPANDED = "app.strata.browser.CUSTOM_TAB_EXPANDED"
         private const val MAX_CLOSED_WINDOWS = 8
         private const val CLOSED_WINDOW_DAYS = 14
         const val ACTION_NEW_TAB = "app.strata.browser.NEW_TAB"
@@ -624,3 +764,6 @@ private class MediaHolder(context: Context) : android.widget.FrameLayout(context
     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent) = false
     override fun dispatchKeyEvent(event: KeyEvent) = false
 }
+
+/** An in-app browser view (Custom Tab) for a link another app opened; lives in that app's task. */
+class CustomTabActivity : BrowserActivity()

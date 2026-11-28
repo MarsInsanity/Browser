@@ -91,10 +91,16 @@ fun BrowserScreen(c: WindowController) {
     StrataTheme(settings) {
         CompositionLocalProvider(LocalSpaceColors provides colors, LocalMetrics provides Metrics.from(settings)) {
             SystemBars(lightIcons = colors.lightContent)
-            BoxWithConstraints(Modifier.fillMaxSize().background(colors.backgroundBrush())) {
+            // A Custom Tab sheet draws its own rounded card over the calling app: no window backdrop.
+            val sheet = c.customTab?.partial == true && !c.customTabExpanded
+            BoxWithConstraints(Modifier.fillMaxSize().then(if (sheet) Modifier else Modifier.background(colors.backgroundBrush()))) {
                 val compact = settings.compactLayout || maxWidth < 600.dp
                 SideEffect { c.compact = compact }
-                if (compact) CompactLayout(c) else WideLayout(c, maxWidth)
+                when {
+                    c.customTab != null -> app.strata.browser.ui.customtab.CustomTabLayout(c)
+                    compact -> CompactLayout(c)
+                    else -> WideLayout(c, maxWidth)
+                }
                 PageContextMenu(c)
                 PeekOverlay(c)
                 CommandPalette(c)

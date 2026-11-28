@@ -87,6 +87,8 @@ data class Tab(
     val zoom: Int? = null,
     val lastActiveAt: Long = System.currentTimeMillis(),
     val createdAt: Long = System.currentTimeMillis(),
+    /** A page of an in-app browser view (Custom Tab) opened by another app: not listed anywhere. */
+    val hidden: Boolean = false,
 ) {
     val displayTitle: String get() = customTitle?.takeIf { it.isNotBlank() } ?: title.ifBlank { url }
 }
@@ -128,6 +130,8 @@ data class WindowState(
     val beforePrivateSpaceId: String? = null,
     /** When the window was closed; closed windows can be reopened from All Windows. */
     val closedAt: Long? = null,
+    /** An in-app browser view (Custom Tab) opened by another app. */
+    val customTab: Boolean = false,
 )
 
 @Serializable
@@ -145,6 +149,6 @@ data class SessionState(
     fun folder(id: String?): Folder? = folders.firstOrNull { it.id == id }
     fun window(id: String): WindowState? = windows.firstOrNull { it.id == id }
     fun split(id: String?): SplitGroup? = if (id == null) null else splits.firstOrNull { it.id == id }
-    fun tabsIn(spaceId: String): List<Tab> = tabs.filter { it.spaceId == spaceId }
+    fun tabsIn(spaceId: String): List<Tab> = tabs.filter { it.spaceId == spaceId && !it.hidden }
     fun orderedSpaces(): List<Space> = spaces.sortedBy { it.order }
 }

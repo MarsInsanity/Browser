@@ -52,7 +52,11 @@ Version = `0.1.<run number>`.
   each: separate tasks with their own affinity, launched with NEW_TASK + MULTIPLE_TASK — document launches
   get folded into the current task on some systems, and HyperOS drops a task from Recents whenever another
   with the same affinity comes to the front; `windowSlot` picks a free slot) host `BrowserScreen`.
-  Closed windows keep their `WindowState` (`closedAt`) and are reopened from All Windows (`WindowsDialog`). Each window has
+  Closed windows keep their `WindowState` (`closedAt`) and are reopened from All Windows (`WindowsDialog`).
+  Custom Tabs (links apps open in an in-app view): `CustomTabsServiceImpl` advertises support; a VIEW
+  intent with the Custom Tabs session extra is redirected to `CustomTabActivity` in the caller's task, a
+  `BrowserActivity` in Custom Tab mode (`WindowController.customTab`, `CustomTabLayout`, bottom/side sheets
+  via window size). Its pages are `Tab.hidden` (never listed; `tabsIn` skips them) until "Open in Strata". Each window has
   a `WindowController` (UI state + every browser action). Wide (≥600dp) = `Sidebar` + page card;
   compact = `CompactLayout` (bottom toolbar + tab viewer). Overlays: `CommandPalette`, `PeekOverlay`,
   `SiteControls`, `StudioOverlay`, `ReaderOverlay`, `SyncDialog`, utility panel (Archive/History/

@@ -8,5 +8,12 @@
         <item name="android:colorAccent">#2B6CC4</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
+    <!-- Custom Tabs: translucent so a bottom/side sheet shows the calling app behind it (full
+         Custom Tabs are made opaque at runtime). -->
+    <style name="Theme.Strata.CustomTab">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
     <color name="strata_canvas">#FBF5E6</color>
 </resources>

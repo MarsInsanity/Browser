@@ -97,6 +97,10 @@ class StrataApp : Application() {
                 store.removeTabs(store.current.tabsIn(sp.id).map { it.id }.toSet())
             }
         }
+        // Custom Tabs don't survive the process: their pages and windows go (a recreated Custom
+        // Tab reopens its link).
+        store.current.tabs.filter { it.hidden }.map { it.id }.toSet().takeIf { it.isNotEmpty() }?.let { store.removeTabs(it) }
+        store.current.windows.filter { it.customTab }.forEach { store.removeWindow(it.id) }
         scheduleMaintenance()
         if (sync.signedIn) sync.scheduleBackground()
     }
@@ -132,6 +136,12 @@ class StrataApp : Application() {
     /** Closes a tab the way the sidebar's close button does (current tabs → Archive). */
     fun closeTab(tabId: String) {
         val tab = store.current.tab(tabId) ?: run { engine.close(tabId); return }
+        if (tab.hidden) {
+            // A Custom Tab page (e.g. a sign-in pop-up closing itself): gone, not archived.
+            engine.close(tabId)
+            store.removeTabs(setOf(tabId))
+            return
+        }
         if (tab.kind == TabKind.TEMP) {
             engine.close(tabId)
         } else {
