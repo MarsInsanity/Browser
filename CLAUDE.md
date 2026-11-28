@@ -113,7 +113,9 @@ Version = `0.1.<run number>`.
   also matched as a document (`$document` rules and bare `||host^` rules block the page, as uBO does).
 - adblock-rust needs its `css-validation` feature: without it uBO procedural operators (`:has-text`,
   `:upward`, …) come out as plain CSS selectors. content.js writes one CSS rule per selector, because one
-  unsupported selector in a grouped rule voids the whole group.
+  unsupported selector in a grouped rule voids the whole group. `core::build_engine` stores procedural
+  arguments shifted into private-use code points (cssparser rewrites `\s`, `\d`, …): read cosmetic results
+  through `core::url_cosmetic_resources` / `restore_procedural_args`.
 
 ## Known gaps (see docs/PARITY.md)
 
