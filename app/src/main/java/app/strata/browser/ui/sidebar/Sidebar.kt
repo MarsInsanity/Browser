@@ -114,7 +114,8 @@ fun Sidebar(c: WindowController, modifier: Modifier = Modifier, showNav: Boolean
                 NavStrip(c)
                 AddressField(c, Modifier.padding(horizontal = 8.dp).padding(bottom = 4.dp))
             }
-            SpaceSwitcher(c, state, Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            // Same inset as the address field and the pins, so their edges line up.
+            SpaceSwitcher(c, state, Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
             Box(Modifier.weight(1f)) {
                 AnimatedContent(targetState = c.utility, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) }, label = "utility") { utility ->
                     androidx.compose.animation.AnimatedContent(
@@ -242,12 +243,16 @@ fun SpaceSwitcher(c: WindowController, state: SessionState, modifier: Modifier =
     val spaces = visibleSpaces(c, state)
     val current = c.currentSpace(state)
     val darkSidebar = colors.lightContent
+    val m = LocalMetrics.current
+    // Matches the address field above it: same fill, height and corner radius; the segments
+    // inside follow the corner, 3dp in.
+    val segmentShape = RoundedCornerShape((m.rowCorner - 3.dp).coerceAtLeast(4.dp))
     Row(
         modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(if (darkSidebar) Color.Black.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.07f))
+            .height(44.dp)
+            .clip(RoundedCornerShape(m.rowCorner))
+            .background(colors.content.copy(alpha = 0.09f))
             .padding(3.dp)
             .horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically,
@@ -257,14 +262,14 @@ fun SpaceSwitcher(c: WindowController, state: SessionState, modifier: Modifier =
             val selected = space.id == current.id
             var menu by remember { mutableStateOf(false) }
             val bg by animateColorAsState(
-                if (selected) (if (darkSidebar) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.85f)) else Color.Transparent,
+                if (selected) (if (darkSidebar) colors.content.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.85f)) else Color.Transparent,
                 tween(200), label = "seg",
             )
             Box(
                 Modifier
-                    .height(42.dp)
+                    .height(38.dp)
                     .width(if (settings.spaceIconStyle == SpaceIconStyle.DOTS) 26.dp else 52.dp)
-                    .clip(RoundedCornerShape(21.dp))
+                    .clip(segmentShape)
                     .background(bg)
                     .browserClickable({ c.switchSpace(space.id) }, onContextMenu = { menu = true }, label = space.name),
                 contentAlignment = Alignment.Center,
@@ -272,14 +277,14 @@ fun SpaceSwitcher(c: WindowController, state: SessionState, modifier: Modifier =
                 if (settings.spaceIconStyle == SpaceIconStyle.DOTS) {
                     Box(Modifier.size(7.dp).clip(CircleShape).background(colors.content.copy(alpha = if (selected) 1f else 0.3f)))
                 } else {
-                    SpaceIcon(space.icon, space.name, 26.dp, if (selected && !darkSidebar) Ink.ink else colors.content, Modifier.alpha(if (selected) 1f else 0.75f))
+                    SpaceIcon(space.icon, space.name, 24.dp, if (selected && !darkSidebar) Ink.ink else colors.content, Modifier.alpha(if (selected) 1f else 0.75f))
                 }
                 SpaceMenu(c, space, menu) { menu = false }
             }
         }
         if (!current.isPrivate) {
             Box(
-                Modifier.height(42.dp).width(44.dp).clip(RoundedCornerShape(21.dp)).browserClickable({ c.newSpaceDialog = true }, label = "New Space"),
+                Modifier.height(38.dp).width(44.dp).clip(segmentShape).browserClickable({ c.newSpaceDialog = true }, label = "New Space"),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.Add, "New Space", Modifier.size(20.dp), tint = colors.contentSecondary) }
         }
