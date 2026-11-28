@@ -185,11 +185,20 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         s.copy(spaces = s.spaces.map { reordered[it.id] ?: it })
     }
 
-    /** Makes [id] share website storage with [withId] (a Sub-Space), or gives it its own again. */
-    fun setSharedStorage(id: String, withId: String?) = updateSpace(id) { sp ->
-        val target = withId?.let { current.space(it)?.storageId } ?: sp.id
-        sp.copy(storageId = target)
+    /**
+     * Makes [id] share website storage with [withId] (a Sub-Space), or gives it its own again. A
+     * Space that leads Sub-Spaces can't join another group: they would stay behind on its old profile.
+     */
+    fun setSharedStorage(id: String, withId: String?) {
+        if (withId != null && leadsSubSpaces(id)) return
+        updateSpace(id) { sp ->
+            val target = withId?.let { current.space(it)?.storageId } ?: sp.id
+            sp.copy(storageId = target)
+        }
     }
+
+    /** Other Spaces share [id]'s website storage (it is their primary). */
+    fun leadsSubSpaces(id: String, s: SessionState = current) = s.spaces.any { it.id != id && it.storageId == id }
 
     // ---- Tabs -----------------------------------------------------------------------------
 

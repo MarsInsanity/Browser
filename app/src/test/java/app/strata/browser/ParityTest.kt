@@ -116,14 +116,14 @@ class ParityTest {
 
         c.utility = Utility.HISTORY
         compose.setContent { BrowserScreen(c) }
-        compose.onNodeWithText("Clear History…").performScrollTo().performClick()
+        compose.onNodeWithText("Clear History…", useUnmergedTree = true).performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText("This also clears it for Clears Sub", substring = true).assertExists()
         compose.onNodeWithText("Cancel").performClick()
         compose.waitForIdle()
         app.history.awaitWrites()
         assertEquals(1, app.history.recent(space.storageId).size)
-        compose.onNodeWithText("Clear History…").performScrollTo().performClick()
+        compose.onNodeWithText("Clear History…", useUnmergedTree = true).performScrollTo().performClick()
         compose.onNodeWithText("Clear").performClick()
         compose.waitForIdle()
         app.history.awaitWrites()
@@ -131,7 +131,7 @@ class ParityTest {
 
         compose.runOnUiThread { c.utility = Utility.ARCHIVE }
         compose.waitForIdle()
-        compose.onNodeWithText("Clear Archive…").performScrollTo().performClick()
+        compose.onNodeWithText("Clear Archive…", useUnmergedTree = true).performScrollTo().performClick()
         compose.waitForIdle()
         app.history.awaitWrites()
         assertEquals(1, app.history.archived(space.id).size)
@@ -164,7 +164,7 @@ class ParityTest {
     @Test
     fun eachSpaceListsItsOwnDownloads() {
         val store = app.store
-        val work = store.createSpace("Work", "💼", store.current.spaces.first().theme)
+        val work = store.createSpace("Office", "💼", store.current.spaces.first().theme)
         val home = store.createSpace("Home", "🏠", store.current.spaces.first().theme)
         val sub = store.createSpace("Home Sub", "🛋", store.current.spaces.first().theme, shareStorageWith = home.id)
         val private = app.privateSpace()
@@ -337,5 +337,36 @@ class ParityTest {
         compose.runOnUiThread { c.select(a.id) }
         compose.waitForIdle()
         compose.onAllNodesWithText("Clear").assertCountEquals(0)
+    }
+
+    @Test
+    fun aSpaceThatLeadsSubSpacesCantJoinAnotherGroup() {
+        val store = app.store
+        val primary = store.createSpace("Personal", "🏠", store.current.spaces.first().theme)
+        val sub = store.createSpace("Shopping", "🛍", store.current.spaces.first().theme, shareStorageWith = primary.id)
+        val work = store.createSpace("Office", "💼", store.current.spaces.first().theme)
+        store.setSharedStorage(primary.id, work.id)
+        assertEquals("its Sub-Space would stay on the old profile", primary.id, store.current.space(primary.id)!!.storageId)
+        // Once the Sub-Space has its own data again, it can.
+        store.setSharedStorage(sub.id, null)
+        store.setSharedStorage(primary.id, work.id)
+        assertEquals(work.storageId, store.current.space(primary.id)!!.storageId)
+    }
+
+    @Test
+    fun theStudioOffersALeaderNoOtherGroupAndNotItsOwnSubSpaces() {
+        val store = app.store
+        val primary = store.createSpace("Personal", "🏠", store.current.spaces.first().theme)
+        store.createSpace("Shopping", "🛍", store.current.spaces.first().theme, shareStorageWith = primary.id)
+        store.createSpace("Office", "💼", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-leader-studio")
+        c.switchSpace(primary.id)
+        c.studioSpaceId = primary.id
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithText("Privacy").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Share with Shopping").assertCountEquals(0)
+        compose.onNodeWithText("Share with Office").assertExists()
+        compose.onNode(androidx.compose.ui.test.hasText("Share with Office").and(androidx.compose.ui.test.isEnabled())).assertDoesNotExist()
     }
 }

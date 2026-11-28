@@ -251,7 +251,11 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                     }
                 }
                 else -> {
-                    val others = strata.store.current.orderedSpaces().filter { !it.isPrivate && it.id != space.id }
+                    // Not the Space's own Sub-Spaces or fellow members (only the primary it shares with).
+                    val others = strata.store.current.orderedSpaces().filter {
+                        !it.isPrivate && it.id != space.id && (it.storageId != space.storageId || it.id == it.storageId)
+                    }
+                    val leads = strata.store.leadsSubSpaces(space.id)
                     Label("Sub-Space")
                     Text("Sub-Spaces share sign-ins, cookies, history and site permissions with another Space while keeping their own tabs and look.",
                         fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -260,11 +264,15 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                         FilterChip(space.storageId == space.id, { strata.store.setSharedStorage(space.id, null); strata.engine.let { e -> strata.store.current.tabsIn(space.id).forEach { e.unload(it.id) } } },
                             label = { Text("Own website data") })
                         for (o in others) {
-                            FilterChip(space.storageId == o.storageId && space.storageId != space.id, {
+                            FilterChip(space.storageId == o.storageId && space.storageId != space.id, enabled = !leads, onClick = {
                                 strata.store.setSharedStorage(space.id, o.id)
                                 strata.store.current.tabsIn(space.id).forEach { strata.engine.unload(it.id) }
                             }, label = { Text("Share with ${o.name}") })
                         }
+                    }
+                    if (leads && others.isNotEmpty()) {
+                        Text("Other Spaces share this Space's website data. Give them their own first to share another Space's.",
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                     }
                     if (!app.strata.browser.engine.Profiles.supported) {
                         Text("Your Android System WebView doesn't support separate profiles yet; update it from the Play Store to isolate Spaces.",
