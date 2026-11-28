@@ -117,12 +117,14 @@ fun PagePromptDialog(prompt: PagePrompt) {
                     "camera" -> "your camera"; "microphone" -> "your microphone"; "location" -> "your location"; "midi" -> "MIDI devices"; else -> it
                 }
             }
+            val downloads = prompt.resources == listOf("downloads")
             AlertDialog(
                 onDismissRequest = { prompt.onResult(false, false) },
-                title = { Text("Use $what?") },
+                title = { Text(if (downloads) "Download multiple files?" else "Use $what?") },
                 text = {
                     Column {
-                        Text("${app.strata.browser.util.Urls.displayHost(prompt.origin)} wants to use $what.")
+                        val site = app.strata.browser.util.Urls.displayHost(prompt.origin)
+                        Text(if (downloads) "$site wants to download several files." else "$site wants to use $what.")
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(remember, { remember = it })
                             Text("Remember for this site")

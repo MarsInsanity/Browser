@@ -583,4 +583,37 @@ class SiteCompatTest {
         app.engine.close(page.id)
         app.engine.unregisterHost(host)
     }
+
+    @Test
+    fun aPageStartingMoreDownloadsByItselfAsksFirst() {
+        val host = TestHost("downloads-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://files.example/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val s = app.engine.session(tab.id)
+        s.url = "https://files.example/"
+        val wv = s.webView!!
+        val dm = shadowOf(app.getSystemService(android.app.DownloadManager::class.java))
+        fun download(n: Int) = shadowOf(wv).downloadListener.onDownloadStart("https://files.example/app$n.apk", "UA", null, "application/vnd.android.package-archive", 10)
+        val before = dm.requestCount
+
+        download(1)
+        assertEquals("the first download goes through", before + 1, dm.requestCount)
+        download(2)
+        assertEquals("the next one waits", before + 1, dm.requestCount)
+        val prompt = s.prompt as PagePrompt.Permission
+        assertEquals(listOf("downloads"), prompt.resources)
+        prompt.onResult(true, true)
+        assertEquals(before + 2, dm.requestCount)
+        assertEquals("allow", app.history.siteSettings(space.storageId, "files.example")["downloads"])
+        download(3)
+        assertEquals("allowed for the site", before + 3, dm.requestCount)
+        app.history.setSiteSetting(space.storageId, "files.example", "downloads", "deny")
+        download(4)
+        assertEquals(before + 3, dm.requestCount)
+        assertNull(s.prompt)
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
 }

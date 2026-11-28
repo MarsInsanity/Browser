@@ -446,11 +446,29 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             // A new tab opened just for a download would stay empty: it goes, and the download is its opener's.
             val from = handOffFreshPopup(s) ?: s
-            if (url.startsWith("blob:")) {
-                downloadBlob(from, url, contentDisposition, mimetype)
-            } else {
-                val sp = spaceOf(s.tabId)
-                app.downloads.start(url, userAgent, contentDisposition, mimetype, cookies, from.url, sp?.storageId)
+            val start = {
+                if (url.startsWith("blob:")) {
+                    downloadBlob(from, url, contentDisposition, mimetype)
+                } else {
+                    val sp = spaceOf(s.tabId)
+                    app.downloads.start(url, userAgent, contentDisposition, mimetype, cookies, from.url, sp?.storageId)
+                }
+            }
+            // Automatic downloads: a page's first download goes through, and so do tapped ones; a page
+            // starting more by itself (download loops, .apk spam) asks first.
+            val site = Urls.host(from.url)
+            val space = spaceOf(from.tabId) ?: spaceOf(s.tabId)
+            val saved = if (site != null && space != null) app.history.siteSettings(space.storageId, site)["downloads"] else null
+            val tappedAt = from.webView?.lastInputAt ?: 0L
+            val tapped = tappedAt > 0 && SystemClock.uptimeMillis() - tappedAt < 2000
+            when {
+                from.downloadsThisPage++ == 0 || tapped || saved == "allow" -> start()
+                saved == "deny" -> Unit
+                else -> from.prompt = PagePrompt.Permission(Urls.originOf(from.url) ?: from.url, listOf("downloads")) { allow, remember ->
+                    from.prompt = null
+                    if (remember && site != null && space != null) app.history.setSiteSetting(space.storageId, site, "downloads", if (allow) "allow" else "deny")
+                    if (allow) start()
+                }
             }
         }
         wv.setOnLongClickListener { handleLongPress(s, wv) }

@@ -126,6 +126,8 @@ class TabSession(val tabId: String) {
     internal var phoneIdentity = false
     /** A pop-up or new tab that hasn't shown a page yet (null once it has); true when a tap opened it. */
     internal var freshPopup: Boolean? = null
+    /** Downloads the current page started (the first goes through; more without a tap ask first). */
+    internal var downloadsThisPage = 0
     /** JavaScript dialogs the current page showed, and whether the user stopped it from showing more. */
     internal var jsDialogs = 0
     internal var dialogsSuppressed = false
@@ -141,5 +143,6 @@ class TabSession(val tabId: String) {
         hoverUrl = null
         jsDialogs = 0
         dialogsSuppressed = false
+        downloadsThisPage = 0
     }
 }

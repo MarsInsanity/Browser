@@ -176,7 +176,7 @@ private fun SitePermissions(c: WindowController, session: app.strata.browser.eng
     val space = c.currentSpace()
     var version by remember { mutableIntStateOf(0) }
     val saved = remember(version, host) { c.app.history.siteSettings(space.storageId, host) }
-    val keys = listOf("camera" to "Camera", "microphone" to "Microphone", "location" to "Location", "popups" to "Pop-ups")
+    val keys = listOf("camera" to "Camera", "microphone" to "Microphone", "location" to "Location", "popups" to "Pop-ups", "downloads" to "Automatic Downloads")
     Spacer(Modifier.height(12.dp))
     Text("PERMISSIONS", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
