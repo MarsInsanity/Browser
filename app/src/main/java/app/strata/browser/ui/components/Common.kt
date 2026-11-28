@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -98,11 +99,14 @@ fun Modifier.browserClickable(
      * (detached on a tab switch) would hand it to the first chrome control, so Space clicked it.
      */
     keyboard: Boolean = false,
+    /** Read after [label]: the current value of a control whose text is only its value or a glyph. */
+    state: String? = null,
 ): Modifier = this
     .pointerHoverIcon(PointerIcon.Hand)
     .semantics {
         role = Role.Button
         if (label != null) contentDescription = label
+        if (state != null) stateDescription = state
         // TalkBack, Switch Access and Voice Access only offer a node's actions: without these the
         // row reads as not clickable, and menus that open on a long press can't be reached at all.
         onClick { onClick(); true }

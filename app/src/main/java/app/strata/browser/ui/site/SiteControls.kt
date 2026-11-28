@@ -172,7 +172,7 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
     ) {
         Text("Zoom", Modifier.padding(start = 8.dp).weight(1f), fontSize = 14.sp)
         app.strata.browser.ui.components.ChromeButton(Icons.Rounded.Remove, "Zoom out", { c.zoom(-1) }, tint = MaterialTheme.colorScheme.onSurface)
-        Text("${session.zoom}%", Modifier.width(56.dp).browserClickable({ c.zoom(0) }), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+        Text("${session.zoom}%", Modifier.width(56.dp).browserClickable({ c.zoom(0) }, label = "Reset zoom", state = "${session.zoom}%"), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
         app.strata.browser.ui.components.ChromeButton(Icons.Rounded.Add, "Zoom in", { c.zoom(1) }, tint = MaterialTheme.colorScheme.onSurface)
     }
     Spacer(Modifier.height(10.dp))

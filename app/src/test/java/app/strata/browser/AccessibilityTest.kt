@@ -347,6 +347,19 @@ class AccessibilityTest {
     }
 
     @Test
+    fun theZoomReadoutSaysItResetsTheZoom() {
+        val c = WindowController(app, "a11y-zoom")
+        val tab = app.store.openTab(c.currentSpace().id, "https://example.org/", TabKind.TEMP, title = "Example page")
+        compose.runOnUiThread { c.select(tab.id) }
+        c.engine.session(tab.id).url = tab.url
+        c.engine.session(tab.id).zoom = 125
+        c.siteControls = true
+        compose.setContent { BrowserScreen(c) }
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Reset zoom") and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "125%"))
+            .assertHasClickAction()
+    }
+
+    @Test
     fun slidersSayWhatTheySetAndTheirValue() {
         compose.setContent { SettingsRoot(app, Page.APPEARANCE) {} }
         val width = app.settings.state.value.sidebarWidthDp
