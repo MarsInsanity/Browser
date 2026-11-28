@@ -11,7 +11,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
 import app.strata.browser.ui.NoKeyboardLearningWhenPrivate
+import app.strata.browser.ui.ReaderContent
 import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.overlays.ReaderOverlay
 import app.strata.browser.ui.sync.SyncDialog
 import app.strata.sync.FxaAccount
 import app.strata.sync.ScopedKey
@@ -69,6 +71,26 @@ class SecurityUiTest {
         compose.runOnUiThread { view!!.clearFocus() }
         c.togglePrivate(openStartPage = false)
         org.junit.Assert.assertFalse(learns())
+        c.togglePrivate()
+    }
+
+    @Test
+    fun readerViewOfAPrivatePageCachesNothing() {
+        val c = WindowController(app, "reader-private")
+        c.togglePrivate(openStartPage = false)
+        val tab = app.store.openTab(c.currentSpace().id, "https://secret.example/article", TabKind.TEMP, title = "Article")
+        compose.runOnUiThread { c.select(tab.id) }
+        c.engine.session(tab.id).url = tab.url
+        c.reader = ReaderContent(tab.id, "Article", null, "<p>Text</p>", null)
+        compose.setContent { ReaderOverlay(c) }
+        compose.waitForIdle()
+        fun webViews(v: android.view.View): List<android.webkit.WebView> = when (v) {
+            is android.webkit.WebView -> listOf(v)
+            is android.view.ViewGroup -> (0 until v.childCount).flatMap { webViews(v.getChildAt(it)) }
+            else -> emptyList()
+        }
+        val reader = webViews(compose.activity.window.decorView).single()
+        org.junit.Assert.assertEquals(android.webkit.WebSettings.LOAD_NO_CACHE, reader.settings.cacheMode)
         c.togglePrivate()
     }
 

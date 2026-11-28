@@ -281,6 +281,11 @@ fun ReaderOverlay(c: WindowController) {
         AndroidView(
             factory = { ctx ->
                 WebView(ctx).apply {
+                    // The tab's own profile, before anything loads: a private article's images and
+                    // cookies stay in the private profile (wiped with it), never in the default one.
+                    val space = c.store.current.let { st -> st.space(st.tab(content.tabId)?.spaceId) } ?: c.currentSpace()
+                    app.strata.browser.engine.Profiles.apply(this, space)
+                    if (space.isPrivate) settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
                     settings.javaScriptEnabled = false
                     settings.allowFileAccess = false
                     settings.blockNetworkLoads = false
