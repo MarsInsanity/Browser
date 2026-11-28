@@ -610,7 +610,7 @@ private fun SpaceHeader(c: WindowController, space: Space, collapsed: Boolean) {
         Text(space.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (c.app.lockRequired(space)) Icon(Icons.Rounded.Lock, null, Modifier.size(14.dp), tint = colors.contentSecondary)
         Box {
-            ChromeButton(Icons.Rounded.MoreHoriz, "Space actions", { menu = true }, size = 36.dp, iconSize = 18.dp)
+            ChromeButton(Icons.Rounded.MoreHoriz, "Space actions", { menu = true }, size = 44.dp, iconSize = 18.dp)
             SpaceMenu(c, space, menu) { menu = false }
         }
     }
@@ -694,21 +694,26 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
                 modifier = Modifier.weight(1f),
             )
             if (tab.keepLoaded) Icon(Icons.Rounded.PushPin, null, Modifier.size(12.dp), tint = ink.copy(alpha = 0.45f))
-            if (hovered || selected) {
+            // Unloading turns – into delete: delete waits 600 ms, so a double tap on – never deletes.
+            var holdOff by remember(tab.id) { mutableStateOf(false) }
+            LaunchedEffect(holdOff) { if (holdOff) { kotlinx.coroutines.delay(600); holdOff = false } }
+            // On touch there is no hover: the button is always there (dimmed unless selected).
+            if (hovered || selected || !c.pointerInUse) {
                 val (icon, label) = when {
                     tab.kind == TabKind.TEMP -> Icons.Rounded.Close to "Close tab"
-                    session.loaded -> Icons.Rounded.Remove to "Unload tab"
+                    session.loaded || holdOff -> Icons.Rounded.Remove to "Unload tab"
                     else -> Icons.Rounded.DeleteOutline to "Delete tab"
                 }
                 ChromeButton(icon, label, {
                     when {
                         tab.kind == TabKind.TEMP -> c.close(tab.id)
-                        session.loaded -> c.close(tab.id)
+                        holdOff -> {}
+                        session.loaded -> { holdOff = true; c.close(tab.id) }
                         else -> c.delete(tab.id)
                     }
-                }, size = 36.dp, iconSize = 15.dp, tint = ink.copy(alpha = if (selected) 1f else 0.65f))
+                }, size = 44.dp, iconSize = 14.dp, tint = ink.copy(alpha = if (selected) 1f else 0.65f))
             } else {
-                Spacer(Modifier.width(36.dp))
+                Spacer(Modifier.width(44.dp))
             }
         }
         Box(Modifier.offset(x = with(density) { menuX.toDp() })) { TabMenu(c, tab, menu) { menu = false } }

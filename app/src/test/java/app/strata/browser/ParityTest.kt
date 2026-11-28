@@ -3,6 +3,8 @@ package app.strata.browser
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -14,6 +16,7 @@ import androidx.compose.ui.test.rightClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.data.PinLayout
+import app.strata.browser.engine.BrowserWebView
 import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
@@ -399,5 +402,33 @@ class ParityTest {
         compose.onNodeWithText("Show Getting Started Again").performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(false, app.settings.current.gettingStartedShown)
+    }
+
+    @Test
+    fun onTouchEveryRowShowsItsButtonAndADoubleTapOnUnloadNeverDeletes() {
+        val store = app.store
+        val space = store.createSpace("Rows", "📑", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-row-buttons")
+        c.switchSpace(space.id)
+        val saved = store.openTab(space.id, "https://saved.test/", TabKind.SAVED, title = "Saved page")
+        store.openTab(space.id, "https://current.test/", TabKind.TEMP, title = "Current page")
+        // Loaded in the background (a WebView with no window to show it).
+        val session = c.engine.session(saved.id)
+        session.webView = BrowserWebView(android.content.MutableContextWrapper(app), saved.id)
+        compose.setContent { BrowserScreen(c) }
+        // Neither row is selected or hovered: their buttons are there anyway.
+        compose.onAllNodesWithContentDescription("Close tab").onFirst().assertExists()
+        compose.mainClock.autoAdvance = false
+        compose.onAllNodesWithContentDescription("Unload tab").onFirst().performClick()
+        compose.mainClock.advanceTimeBy(100)
+        assertTrue("unloaded", !session.loaded)
+        // The second tap of a double tap lands on the same button: still Unload, nothing deleted.
+        compose.onAllNodesWithContentDescription("Unload tab").onFirst().performClick()
+        compose.mainClock.advanceTimeBy(100)
+        assertTrue(store.current.tab(saved.id) != null)
+        compose.onAllNodesWithContentDescription("Delete tab").assertCountEquals(0)
+        compose.mainClock.advanceTimeBy(600)
+        compose.onAllNodesWithContentDescription("Delete tab").onFirst().assertExists()
+        compose.mainClock.autoAdvance = true
     }
 }

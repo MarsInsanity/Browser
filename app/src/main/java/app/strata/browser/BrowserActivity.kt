@@ -681,6 +681,22 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         return super.dispatchKeyEvent(event)
     }
 
+    // Touch or pointer: buttons that only show on hover with a mouse or trackpad are always there after a touch.
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN && ::controller.isInitialized) {
+            val pointer = ev.isFromSource(android.view.InputDevice.SOURCE_MOUSE)
+            if (controller.pointerInUse != pointer) controller.pointerInUse = pointer
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_HOVER_MOVE && ev.isFromSource(android.view.InputDevice.SOURCE_MOUSE) &&
+            ::controller.isInitialized && !controller.pointerInUse
+        ) controller.pointerInUse = true
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
     override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
         data.addAll(Shortcuts.groups())
         super.onProvideKeyboardShortcuts(data, menu, deviceId)

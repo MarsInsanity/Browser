@@ -112,6 +112,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
     var syncPairingUrl by mutableStateOf<String?>(null)
     var splitDropHint by mutableStateOf(false)
     val savedCollapsed = mutableStateMapOf<String, Boolean>()
+    /** The last input was a mouse or trackpad: tab rows then show their close button on hover only (touch: always). */
+    var pointerInUse by mutableStateOf(false)
 
     init {
         store.ensureWindow(windowId)
