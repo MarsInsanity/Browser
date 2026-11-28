@@ -110,7 +110,15 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
         background = resolved.background.map { it.toArgb().toLong() and 0xFFFFFFFFL },
         accent = listOf(resolved.accent.toArgb().toLong() and 0xFFFFFFFFL),
     )
-    fun setTheme(t: SpaceTheme) = strata.store.updateSpace(space.id) { it.copy(theme = t) }
+    // Undo steps back through edits; a slider drag (changes less than 600 ms apart) counts as one.
+    val undo = remember(space.id) { androidx.compose.runtime.mutableStateListOf<SpaceTheme>() }
+    var lastSlideAt by remember(space.id) { androidx.compose.runtime.mutableLongStateOf(0L) }
+    fun setTheme(t: SpaceTheme, sliding: Boolean = false) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!sliding || now - lastSlideAt > 600) strata.store.current.space(space.id)?.theme?.let { undo += it; if (undo.size > 20) undo.removeAt(0) }
+        lastSlideAt = if (sliding) now else 0L
+        strata.store.updateSpace(space.id) { it.copy(theme = t) }
+    }
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
         // Stage
@@ -126,7 +134,13 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
             }
             Row(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                 TextButton(onClick = {
-                    val p = Palettes.all.random()
+                    val t = undo.removeAt(undo.lastIndex)
+                    lastSlideAt = 0
+                    strata.store.updateSpace(space.id) { it.copy(theme = t) }
+                }, enabled = undo.isNotEmpty()) { Text("Undo", color = resolved.content.copy(alpha = if (undo.isNotEmpty()) 1f else 0.4f)) }
+                TextButton(onClick = {
+                    // Always a different color set.
+                    val p = Palettes.all.filter { it.id != theme.paletteId }.random()
                     setTheme(Palettes.themeFor(p).copy(pattern = theme.pattern))
                 }) { Text("Shuffle", color = resolved.content) }
                 TextButton(onClick = { onDone() }) { Text("Done", color = resolved.content, fontWeight = FontWeight.Bold) }
@@ -165,10 +179,10 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                         val current = if (which == "accent") theme.accent.first() else theme.background[which.removePrefix("bg").toInt().coerceAtMost(theme.background.lastIndex)]
                         ColorPicker(Color(current)) { picked ->
                             val v = picked.toArgb().toLong() and 0xFFFFFFFFL
-                            if (which == "accent") setTheme(theme.copy(accent = listOf(v), paletteId = null))
+                            if (which == "accent") setTheme(theme.copy(accent = listOf(v), paletteId = null), sliding = true)
                             else {
                                 val idx = which.removePrefix("bg").toInt()
-                                setTheme(theme.copy(background = theme.background.toMutableList().also { if (idx < it.size) it[idx] = v }, paletteId = null))
+                                setTheme(theme.copy(background = theme.background.toMutableList().also { if (idx < it.size) it[idx] = v }, paletteId = null), sliding = true)
                             }
                         }
                     }
@@ -199,9 +213,9 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                     }
                     Spacer(Modifier.height(16.dp))
                     Label("More Customization")
-                    SliderRow("Texture", theme.texture) { setTheme(theme.copy(texture = it)) }
-                    SliderRow("Readability fade", theme.readabilityFade) { setTheme(theme.copy(readabilityFade = it)) }
-                    SliderRow("Gradient angle", theme.angle / 180f) { setTheme(theme.copy(angle = it * 180f)) }
+                    SliderRow("Texture", theme.texture) { setTheme(theme.copy(texture = it), sliding = true) }
+                    SliderRow("Readability fade", theme.readabilityFade) { setTheme(theme.copy(readabilityFade = it), sliding = true) }
+                    SliderRow("Gradient angle", theme.angle / 180f) { setTheme(theme.copy(angle = it * 180f), sliding = true) }
                     Text("Text", fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                         val opts = listOf<Pair<String, Boolean?>>("Automatic" to null, "Light" to true, "Dark" to false)
@@ -398,6 +412,10 @@ fun ColorPicker(initial: Color, onPick: (Color) -> Unit) {
     }
 }
 
+/** "Space N" for an unnamed new Space: the next number after the Spaces there are, not taken by another. */
+internal fun defaultSpaceName(s: app.strata.browser.model.SessionState): String =
+    generateSequence(s.spaces.count { !it.isPrivate } + 1) { it + 1 }.map { "Space $it" }.first { n -> s.spaces.none { it.name == n } }
+
 /** First step for a new Space: name, icon and color set. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -440,7 +458,7 @@ fun NewSpaceDialog(c: WindowController) {
         },
         confirmButton = {
             TextButton(onClick = {
-                val sp = c.store.createSpace(name.ifBlank { "Space" }, icon, Palettes.themeFor(palette), shareStorageWith = shareWith)
+                val sp = c.store.createSpace(name.ifBlank { defaultSpaceName(c.store.current) }, icon, Palettes.themeFor(palette), shareStorageWith = shareWith)
                 c.newSpaceDialog = false
                 c.switchSpace(sp.id)
             }) { Text("Create") }

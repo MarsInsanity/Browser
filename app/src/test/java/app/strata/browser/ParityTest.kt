@@ -665,4 +665,38 @@ class ParityTest {
         assertEquals(other.id, c.selectedTabId(space.id))
         assertNull("the empty Start Page tab is gone", store.current.tab(blank))
     }
+
+    @Test
+    fun theStudioUndoesShuffleAndNewSpacesAreNumbered() {
+        val store = app.store
+        val space = store.createSpace("Studio", "🎨", store.current.spaces.first().theme)
+        val custom = space.theme.copy(background = listOf(0xFF123456, 0xFF654321), paletteId = null, readabilityFade = 0.3f)
+        store.updateSpace(space.id) { it.copy(theme = custom) }
+        val c = WindowController(app, "parity-studio-undo")
+        c.switchSpace(space.id)
+        c.studioSpaceId = space.id
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithText("Shuffle").performClick()
+        compose.waitForIdle()
+        val shuffled = store.current.space(space.id)!!.theme
+        assertTrue(shuffled != custom && shuffled.paletteId != null)
+        compose.onNodeWithText("Shuffle").performClick()
+        compose.waitForIdle()
+        assertTrue("never the same color set again", store.current.space(space.id)!!.theme.paletteId != shuffled.paletteId)
+        // Undo steps back through both.
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitForIdle()
+        assertEquals(shuffled, store.current.space(space.id)!!.theme)
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitForIdle()
+        assertEquals(custom, store.current.space(space.id)!!.theme)
+
+        val before = store.current.spaces.map { it.id }.toSet()
+        compose.runOnUiThread { c.studioSpaceId = null; c.newSpaceDialog = true }
+        compose.waitForIdle()
+        compose.onNodeWithText("Create").performClick()
+        compose.waitForIdle()
+        val made = store.current.spaces.single { it.id !in before }
+        assertEquals("Space ${before.size - store.current.spaces.count { it.isPrivate } + 1}", made.name)
+    }
 }
