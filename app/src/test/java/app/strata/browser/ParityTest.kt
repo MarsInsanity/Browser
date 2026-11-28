@@ -497,4 +497,42 @@ class ParityTest {
         assertEquals(group.id, store.current.tab(b.id)!!.splitGroupId)
         assertTrue(c.sidebarItems(space.id, store.current, false).any { it is SidebarItem.SplitRow && it.groupId == group.id })
     }
+
+    @Test
+    fun aFolderOfOpenTabsGoesWithItsLastTabAndUndoBringsItBack() {
+        val store = app.store
+        val space = store.createSpace("Folders go", "🗂", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-empty-folders")
+        c.switchSpace(space.id)
+        fun currentFolder(name: String, parent: String? = null) = store.createFolder(space.id, name, parentId = parent).also { f -> store.updateFolder(f.id) { it.copy(saved = false) } }
+        val outer = currentFolder("Outer")
+        val inner = currentFolder("Inner", outer.id)
+        val untouched = currentFolder("Just made")
+        val reading = store.createFolder(space.id, "Reading")
+        val savedTab = store.openTab(space.id, "https://saved.test/", TabKind.SAVED, folderId = reading.id)
+        val nested = store.openTab(space.id, "https://nested.test/", TabKind.TEMP, title = "Nested", folderId = inner.id)
+        val shown = store.openTab(space.id, "https://shown.test/", TabKind.TEMP, title = "Shown")
+        c.select(shown.id)
+        // Closing the last tab: its folder goes, and the parent it leaves empty.
+        c.close(nested.id)
+        assertNull(store.current.folder(inner.id))
+        assertNull(store.current.folder(outer.id))
+        assertTrue("an empty folder that lost nothing stays", store.current.folder(untouched.id) != null)
+        // Saved folders stay when emptied.
+        c.delete(savedTab.id)
+        assertTrue(store.current.folder(reading.id) != null)
+        // Clear: the folder goes with its tabs, and Undo brings both back.
+        val news = currentFolder("News")
+        val a = store.openTab(space.id, "https://a.test/", TabKind.TEMP, title = "A", folderId = news.id)
+        val b = store.openTab(space.id, "https://b.test/", TabKind.TEMP, title = "B", folderId = news.id)
+        c.clearOtherTabs(space.id)
+        assertNull(store.current.folder(news.id))
+        c.notice!!.action!!.invoke()
+        assertTrue(store.current.folder(news.id) != null)
+        assertEquals(news.id, store.current.tab(a.id)!!.folderId)
+        assertEquals(news.id, store.current.tab(b.id)!!.folderId)
+        val items = c.sidebarItems(space.id, store.current, false)
+        val row = items.indexOfFirst { it is SidebarItem.FolderRow && it.folder.id == news.id }
+        assertTrue(row >= 0 && items.any { it is SidebarItem.TabRow && it.tab.id == a.id })
+    }
 }

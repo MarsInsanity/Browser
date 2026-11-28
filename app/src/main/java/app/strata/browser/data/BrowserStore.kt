@@ -294,11 +294,27 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
             if (left.size < 2) null else g.copy(tabIds = left, weights = g.weights.filterIndexed { i, _ -> g.tabIds[i] !in ids })
         }
         val splitIds = splits.map { it.id }.toSet()
+        val tabs = s.tabs.filter { it.id !in ids }.map { if (it.splitGroupId != null && it.splitGroupId !in splitIds) it.copy(splitGroupId = null) else it }
         s.copy(
-            tabs = s.tabs.filter { it.id !in ids }.map { if (it.splitGroupId != null && it.splitGroupId !in splitIds) it.copy(splitGroupId = null) else it },
+            tabs = tabs,
+            folders = withoutEmptiedCurrentFolders(s, tabs, ids),
             splits = splits,
             windows = s.windows.map { w -> w.copy(selectedTabs = w.selectedTabs.filterValues { it !in ids }) },
         )
+    }
+
+    /** Folders of open tabs go when their last tab does, and so does a parent that leaves empty. */
+    private fun withoutEmptiedCurrentFolders(s: SessionState, tabs: List<Tab>, removed: Set<String>): List<Folder> {
+        var folders = s.folders
+        val check = ArrayDeque(s.tabs.filter { it.id in removed }.mapNotNull { it.folderId }.distinct())
+        while (check.isNotEmpty()) {
+            val id = check.removeFirst()
+            val f = folders.firstOrNull { it.id == id } ?: continue
+            if (f.saved || tabs.any { it.folderId == f.id } || folders.any { it.parentId == f.id }) continue
+            folders = folders - f
+            f.parentId?.let { check += it }
+        }
+        return folders
     }
 
     /** Moves a tab between kinds/folders/Spaces, placing it before [beforeId] (or at the end). */
