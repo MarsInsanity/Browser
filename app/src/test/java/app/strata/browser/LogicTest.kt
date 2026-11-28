@@ -21,6 +21,16 @@ class LogicTest {
     private val ddg = "https://duckduckgo.com/?q=%s"
 
     @Test
+    fun scriptletsAreRegisteredForRedirectSiblings() {
+        val o = app.strata.browser.engine.TabEngine
+        assertEquals(listOf("https://www.youtube.com", "https://youtube.com", "https://m.youtube.com"), o.scriptletOrigins("https://www.youtube.com/watch?v=1"))
+        assertEquals(listOf("https://youtube.com", "https://www.youtube.com", "https://m.youtube.com"), o.scriptletOrigins("https://youtube.com/"))
+        assertEquals(listOf("https://www.bbc.co.uk", "https://bbc.co.uk", "https://m.bbc.co.uk"), o.scriptletOrigins("https://www.bbc.co.uk/news"))
+        assertEquals(listOf("https://music.youtube.com"), o.scriptletOrigins("https://music.youtube.com/"))
+        assertEquals(emptyList<String>(), o.scriptletOrigins("about:blank"))
+    }
+
+    @Test
     fun windowsStayInRecentsAndArePrunedWhenGone() {
         val app = ApplicationProvider.getApplicationContext<StrataApp>()
         val intent = BrowserActivity.windowIntent(app, app, app.store.current.orderedSpaces().first().id)

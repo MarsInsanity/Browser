@@ -75,8 +75,8 @@ class TabSession(val tabId: String) {
     @Volatile var levelCache: app.strata.browser.model.BlockingLevel = app.strata.browser.model.BlockingLevel.BALANCED
     internal val blockedCounter = AtomicInteger(0)
 
-    internal var scriptletHandler: ScriptHandler? = null
-    internal var scriptletKey: String? = null
+    /** Scriptlet registrations by origin (key = level and blocker generation, handler). Main thread only. */
+    internal val scriptlets = LinkedHashMap<String, Pair<String, ScriptHandler?>>()
     internal var lastLoadedAt: Long = 0
     internal var lastCrashAt: Long = 0
     @Volatile var lastJsMenuAt: Long = 0

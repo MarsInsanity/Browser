@@ -132,12 +132,10 @@
 
   if (res) {
     if (res.hide && res.hide.length) {
-      // Chunk to keep a single invalid selector from voiding the whole sheet.
-      const chunks = [];
-      for (let i = 0; i < res.hide.length; i += 200) {
-        chunks.push(res.hide.slice(i, i + 200).join(',\n') + '{display:none!important}');
-      }
-      addStyle(chunks.join('\n'));
+      // One rule per selector: the CSS parser drops an invalid rule on its own, whereas one
+      // unsupported selector in a grouped list voids every selector in that group.
+      addStyle(res.hide.filter((sel) => sel.indexOf('{') < 0 && sel.indexOf('}') < 0)
+        .map((sel) => sel + '{display:none!important}').join('\n'));
     }
     // The top frame (and same-origin frames) get scriptlets from the native per-navigation
     // injection, which is not subject to the page's CSP. Cross-origin frames run them here.
@@ -286,7 +284,8 @@
       try { out = B.hidden(c, i, exc); } catch (e) {}
       if (!out) return;
       selectors.push(...out.split('\n'));
-      const css = selectors.join(',\n') + '{display:none!important}';
+      const css = selectors.filter((sel) => sel.indexOf('{') < 0 && sel.indexOf('}') < 0)
+        .map((sel) => sel + '{display:none!important}').join('\n');
       if (sheet) sheet.textContent = css; else sheet = addStyle(css);
     };
 

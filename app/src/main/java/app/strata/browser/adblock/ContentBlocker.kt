@@ -45,6 +45,13 @@ class ContentBlocker(private val context: Context, private val settings: Setting
 
     val available: Boolean get() = AdblockNative.loaded
 
+    /** Bumped whenever an engine is (re)installed, so injected scriptlets can be refreshed. */
+    @Volatile var generation: Int = 0
+        private set
+
+    fun isReady(level: BlockingLevel): Boolean =
+        level == BlockingLevel.OFF || !AdblockNative.loaded || lock.read { engines.containsKey(level) }
+
     fun prepare(level: BlockingLevel) {
         if (level == BlockingLevel.OFF || !AdblockNative.loaded) return
         if (lock.read { engines.containsKey(level) }) return
@@ -77,6 +84,7 @@ class ContentBlocker(private val context: Context, private val settings: Setting
     private fun install(level: BlockingLevel, handle: Long) {
         val old = lock.write { engines.put(level, handle) }
         scriptletCache.clear()
+        generation++
         if (old != null && old != 0L) AdblockNative.nativeDestroy(old)
         _ready.update { it + level }
     }

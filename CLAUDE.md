@@ -41,9 +41,13 @@ Version = `0.1.<run number>`.
   (`TabSession.prompt`), downloads, Peek pages. Each Space maps to a WebView `Profile` (`engine/Profiles`).
 - Blocking: `shouldInterceptRequest` → `ContentBlocker.match` → JNI → `rust/adblock-jni` (adblock-rust).
   Cosmetic filtering runs in `assets/js/content.js` (document-start script, talks to `JsBridge` under a
-  random name). uBO scriptlets are injected per navigation with `addDocumentStartJavaScript` restricted to
-  the page origin (see `prepareScriptlets`), so page CSP can't block them. Lists: `adblock/FilterLists`,
-  updated by `FilterUpdateWorker`.
+  random name). uBO scriptlets are document-start scripts restricted to each origin (see
+  `prepareScriptlets`), so page CSP can't block them. Chromium gives document-start scripts to a frame
+  when it is created, so they must be registered *before* a navigation starts (load, restoreState,
+  shouldOverrideUrlLoading) and are kept per origin plus www./m. siblings; the first page of a new
+  WebView waits up to 4 s for the blocker. Lists: `adblock/FilterLists`, updated by `FilterUpdateWorker`.
+  To see what the engine does for a page: `(cd rust/adblock-jni && cargo run --release --example inspect --
+  ../../app/src/main/assets/filters https://m.youtube.com/)`.
 - UI: `BrowserActivity` (a window; extra windows are document tasks) hosts `BrowserScreen`. Each window has
   a `WindowController` (UI state + every browser action). Wide (≥600dp) = `Sidebar` + page card;
   compact = `CompactLayout` (bottom toolbar + tab viewer). Overlays: `CommandPalette`, `PeekOverlay`,
@@ -76,6 +80,9 @@ Version = `0.1.<run number>`.
   and "This browser or app may not be secure". Google sign-in falls back to a Firefox identity once.
 - Don't add analytics or network calls beyond the page, filter list updates, search suggestions (opt-in)
   and sync.
+- adblock-rust needs its `css-validation` feature: without it uBO procedural operators (`:has-text`,
+  `:upward`, …) come out as plain CSS selectors. content.js writes one CSS rule per selector, because one
+  unsupported selector in a grouped rule voids the whole group.
 
 ## Known gaps (see docs/PARITY.md)
 

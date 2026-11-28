@@ -134,6 +134,25 @@ $removeparam=utm_source
     }
 
     #[test]
+    fn procedural_filters_stay_out_of_css() {
+        // uBO operators aren't CSS: emitted as plain selectors they void the rules they're grouped
+        // with. With css-validation they become procedural actions and broken selectors are dropped.
+        let e = build_engine(vec!["\
+yt.test##.feed-item:has-text(Sponsored)
+yt.test##.banner:upward(2)
+yt.test##ytd-ad-slot-renderer
+yt.test##.ok:has(> .ad)
+yt.test##div[[broken
+"
+        .to_string()]);
+        let res = e.url_cosmetic_resources("https://m.yt.test/watch");
+        assert!(res.hide_selectors.contains("ytd-ad-slot-renderer"));
+        assert!(res.hide_selectors.contains(".ok:has(> .ad)"));
+        assert!(res.hide_selectors.iter().all(|s| !s.contains(":has-text") && !s.contains(":upward") && !s.contains("[[")), "{:?}", res.hide_selectors);
+        assert_eq!(res.procedural_actions.len(), 2, "{:?}", res.procedural_actions);
+    }
+
+    #[test]
     fn cosmetics_and_roundtrip() {
         let e = engine();
         let res = e.url_cosmetic_resources("https://example.org/a");

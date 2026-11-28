@@ -239,13 +239,33 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         s.lastLoadedAt = SystemClock.uptimeMillis()
         markUsed(s.tabId)
         if (loadInitial) {
-            val restored = restoreState(s.tabId)?.let { runCatching { wv.restoreState(it) }.getOrNull() }
-            if (restored == null || restored.size == 0) {
-                val url = s.url.ifEmpty { app.store.current.tab(s.tabId)?.url ?: Urls.NEW_TAB }
-                if (url != Urls.NEW_TAB) load(s, url)
+            val url = s.url.ifEmpty { app.store.current.tab(s.tabId)?.url ?: Urls.NEW_TAB }
+            // The first page waits (briefly) for the blocker: a page that loads before it is ready
+            // gets no network blocking and no scriptlets, and a single-page app like YouTube
+            // never loads another document to pick them up.
+            whenBlockerReady(levelFor(s.tabId, url)) {
+                if (s.webView !== wv) return@whenBlockerReady
+                // Restoring navigates right away: register the scriptlets first.
+                prepareScriptlets(s, url)
+                val restored = restoreState(s.tabId)?.let { runCatching { wv.restoreState(it) }.getOrNull() }
+                if (restored == null || restored.size == 0) {
+                    if (url != Urls.NEW_TAB) load(s, url)
+                }
             }
         }
         return wv
+    }
+
+    private fun whenBlockerReady(level: BlockingLevel, block: () -> Unit) {
+        if (app.blocker.isReady(level)) return block()
+        app.blocker.prepare(level)
+        val deadline = SystemClock.uptimeMillis() + BLOCKER_WAIT_MS
+        main.postDelayed(object : Runnable {
+            override fun run() {
+                if (app.blocker.isReady(level) || SystemClock.uptimeMillis() >= deadline) block()
+                else main.postDelayed(this, 40)
+            }
+        }, 40)
     }
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface", "RequiresFeature")
@@ -410,19 +430,34 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         return if (site == "off") BlockingLevel.OFF else base
     }
 
+    /**
+     * Registers the uBO scriptlets for [url]'s origin, and its www./m. siblings (the usual
+     * redirect targets, e.g. youtube.com to m.youtube.com), as document-start scripts.
+     *
+     * Chromium hands document-start scripts to a frame when the frame is created, so a script
+     * added once a navigation is under way can miss the new document. Registrations are therefore
+     * made before navigations start and kept per origin (each one only runs on its own origin);
+     * one is replaced when the blocking level or the blocker changes.
+     */
     private fun prepareScriptlets(s: TabSession, url: String?) {
         if (!docStartSupported || url == null || !Urls.isHttp(url)) return
         val wv = s.webView ?: return
-        val level = levelFor(s.tabId, url)
-        val origin = Urls.originOf(url) ?: return
-        val key = "$level|$origin|${app.blocker.ready.value.size}"
-        if (s.scriptletKey == key) return
-        s.scriptletHandler?.let { runCatching { it.remove() } }
-        s.scriptletHandler = null
-        s.scriptletKey = key
-        val code = app.blocker.scriptlets(level, url)
-        if (code.isEmpty()) return
-        s.scriptletHandler = runCatching { WebViewCompat.addDocumentStartJavaScript(wv, code, setOf(origin)) }.getOrNull()
+        for (origin in scriptletOrigins(url)) {
+            val level = levelFor(s.tabId, "$origin/")
+            if (!app.blocker.isReady(level)) continue
+            val key = "$level|${app.blocker.generation}"
+            val existing = s.scriptlets.remove(origin)
+            if (existing?.first == key) { s.scriptlets[origin] = existing; continue }
+            existing?.second?.let { runCatching { it.remove() } }
+            val code = app.blocker.scriptlets(level, "$origin/")
+            val handler = if (code.isEmpty()) null else runCatching { WebViewCompat.addDocumentStartJavaScript(wv, code, setOf(origin)) }.getOrNull()
+            if (code.isNotEmpty() && handler == null) continue // failed: try again on the next navigation
+            s.scriptlets[origin] = key to handler // an empty bundle is remembered too
+        }
+        while (s.scriptlets.size > MAX_SCRIPTLET_ORIGINS) {
+            val oldest = s.scriptlets.keys.first()
+            s.scriptlets.remove(oldest)?.second?.let { runCatching { it.remove() } }
+        }
     }
 
     private fun intercept(s: TabSession, request: WebResourceRequest): WebResourceResponse? {
@@ -729,8 +764,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.media = MediaState()
             MediaService.update(app, s, appInForeground = false)
         }
-        s.scriptletHandler = null
-        s.scriptletKey = null
+        s.scriptlets.clear()
         s.fullscreenView = null
         loadedOrder.remove(s.tabId)
         (wv.parent as? ViewGroup)?.removeView(wv)
@@ -1294,6 +1328,21 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {}
 
     companion object {
+        private const val BLOCKER_WAIT_MS = 4000L
+        private const val MAX_SCRIPTLET_ORIGINS = 24
+
+        /** The origins whose scriptlets a navigation to [url] may need: its own, plus www./m. siblings. */
+        fun scriptletOrigins(url: String): List<String> {
+            val origin = Urls.originOf(url) ?: return emptyList()
+            val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return listOf(origin)
+            val host = uri.host ?: return listOf(origin)
+            val base = Urls.baseDomain(host) ?: return listOf(origin)
+            if (host != base && host != "www.$base" && host != "m.$base") return listOf(origin)
+            val scheme = uri.scheme ?: return listOf(origin)
+            val port = if (uri.port != -1) ":${uri.port}" else ""
+            return listOf(origin) + listOf(base, "www.$base", "m.$base").filter { it != host }.map { "$scheme://$it$port" }
+        }
+
         private const val TAG = "TabEngine"
         private val SIGN_IN_HOSTS = setOf("accounts.google.com")
         private val BRIDGE_TAG = app.strata.browser.R.id.strata_bridge
