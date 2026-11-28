@@ -88,7 +88,8 @@ object Shortcuts {
             KeyEvent.KEYCODE_F5 -> { c.reload(bypass = ctrl); return true }
             KeyEvent.KEYCODE_ESCAPE -> {
                 c.fullscreenSession()?.let { c.exitFullscreen(it); return true }
-                if (c.palette != null || c.peek != null || c.siteControls || c.findOpen || c.reader != null || c.utility != null || c.contextMenu != null) {
+                if (c.palette != null || c.peek != null || c.siteControls || c.findOpen || c.reader != null || c.utility != null || c.contextMenu != null ||
+                    c.studioSpaceId != null || c.windowsDialog || c.floatingSidebar || (c.compact && c.tabViewer)) {
                     return c.handleBack()
                 }
                 if (c.multiSelection.isNotEmpty()) { c.clearMultiSelection(); return true }

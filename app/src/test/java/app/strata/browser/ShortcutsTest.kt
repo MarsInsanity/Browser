@@ -115,4 +115,18 @@ class ShortcutsTest {
         assertFalse(Shortcuts.handle(c, key(KeyEvent.KEYCODE_W)))
         assertFalse(Shortcuts.handle(c, key(KeyEvent.KEYCODE_1)))
     }
+
+    @Test
+    fun escapeClosesStudioEvenWhileThePageLoads() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val c = WindowController(app, "escape-window")
+        val tab = app.store.openTab(c.currentSpace().id, "https://slow.test", TabKind.TEMP, title = "Slow")
+        c.select(tab.id)
+        c.engine.session(tab.id).loading = true
+        c.studioSpaceId = c.currentSpace().id
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_ESCAPE)))
+        assertNull(c.studioSpaceId)
+        // Then Escape stops the page, as before.
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_ESCAPE)))
+    }
 }
