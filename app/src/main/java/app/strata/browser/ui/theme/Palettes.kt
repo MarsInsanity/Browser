@@ -131,7 +131,20 @@ data class SpaceColors(
     val contentColor: Color? = null,
 ) {
     val content: Color get() = contentColor ?: if (lightContent) Color(0xFFFFFDF7) else Color(0xFF172238)
-    val contentSecondary: Color get() = content.copy(alpha = 0.62f)
+    val contentSecondary: Color get() = content.copy(alpha = secondaryAlpha)
+
+    /**
+     * Secondary text (hosts, placeholders, counts, section labels) is the text colour at 62%, or
+     * as much more as keeps it at 4.5:1 on the Space's weakest painted color (full strength when
+     * even that can't): a fixed 62% read 1.7-2.5:1 on Ocean and Orchid and under 4:1 on the pastels.
+     */
+    private val secondaryAlpha: Float by lazy {
+        val stops = paintedBackground
+        var a = 0.62f
+        while (a < 1f && stops.any { wcagContrast(blend(it, content, a), it) < 4.5f }) a += 0.02f
+        a.coerceAtMost(1f)
+    }
+
     val base: Color get() = background.first()
     val onAccent: Color get() = SpaceThemes.inkOn(accent)
 
@@ -145,6 +158,16 @@ data class SpaceColors(
         val s = surface.luminance()
         return if ((max(a, s) + 0.05f) / (min(a, s) + 0.05f) >= min) accent else fallback
     }
+}
+
+private fun blend(bg: Color, fg: Color, a: Float) = Color(
+    red = bg.red + (fg.red - bg.red) * a, green = bg.green + (fg.green - bg.green) * a, blue = bg.blue + (fg.blue - bg.blue) * a,
+)
+
+private fun wcagContrast(a: Color, b: Color): Float {
+    val la = a.luminance()
+    val lb = b.luminance()
+    return (max(la, lb) + 0.05f) / (min(la, lb) + 0.05f)
 }
 
 object SpaceThemes {

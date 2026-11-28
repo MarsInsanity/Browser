@@ -2,6 +2,7 @@ package app.strata.browser
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -597,6 +598,24 @@ class AccessibilityTest {
             val b = compose.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
             org.junit.Assert.assertTrue("$label is ${b.width} px wide", b.width >= min - 0.5f)
         }
+    }
+
+    @Test
+    fun secondaryTextKeepsItsContrastOnEverySpace() {
+        fun ratio(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color) =
+            androidx.core.graphics.ColorUtils.calculateContrast(a.compositeOver(b).toArgb(), b.toArgb())
+        for (p in Palettes.all) {
+            val colors = SpaceThemes.resolve(Palettes.themeFor(p))
+            for (stop in colors.paintedBackground) {
+                val primary = ratio(colors.content, stop)
+                val secondary = ratio(colors.contentSecondary, stop)
+                // 4.5:1, or as much as the Space allows its main text (Ocean, Orchid, Harbor's bright end).
+                org.junit.Assert.assertTrue("${p.name} secondary on $stop: $secondary (primary $primary)", secondary >= minOf(4.5, primary) - 0.05)
+            }
+        }
+        // Where there's room, it stays lighter than the main text (Lilac, the default Work Space, was 4:1).
+        val lilac = SpaceThemes.resolve(Palettes.themeFor(Palettes.byId("lilac")!!))
+        org.junit.Assert.assertTrue(lilac.contentSecondary.alpha < 1f)
     }
 
     @Test
