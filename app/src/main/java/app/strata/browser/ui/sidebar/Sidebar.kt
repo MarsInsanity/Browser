@@ -97,6 +97,8 @@ import app.strata.browser.ui.theme.LocalSpaceColors
 import app.strata.browser.util.Urls
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
 
 /** Spaces visible in this window: private browsing shows only the private Space. */
 fun visibleSpaces(c: WindowController, s: SessionState): List<Space> {
@@ -258,20 +260,81 @@ fun SpaceSwitcher(c: WindowController, state: SessionState, modifier: Modifier =
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        for (space in spaces) {
+        // Dragging a Space (touch: hold, then move; mouse or trackpad: press and move) reorders them.
+        val segWidth = if (settings.spaceIconStyle == SpaceIconStyle.DOTS) 26.dp else 52.dp
+        val slot = with(LocalDensity.current) { (segWidth + 2.dp).toPx() }
+        var draggingId by remember { mutableStateOf<String?>(null) }
+        var dragX by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        // Shown until the store catches up, so a dropped Space doesn't flick back for a frame.
+        var dropped by remember { mutableStateOf<List<String>?>(null) }
+        val shown = dropped?.takeIf { it.toSet() == spaces.map { s -> s.id }.toSet() }
+            ?.let { order -> spaces.sortedBy { order.indexOf(it.id) } } ?: spaces
+        LaunchedEffect(spaces) { if (dropped == spaces.map { it.id }) dropped = null }
+        val latest by androidx.compose.runtime.rememberUpdatedState(shown)
+        fun targetOf(id: String): Pair<Int, Int> {
+            val from = latest.indexOfFirst { it.id == id }
+            return from to (from + (dragX / slot).roundToInt()).coerceIn(0, latest.lastIndex)
+        }
+        val (dragFrom, dragTo) = draggingId?.let { targetOf(it) } ?: (-1 to -1)
+        val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+        var lastTo by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
+        LaunchedEffect(dragTo) {
+            // A tick each time the landing spot changes (the hold itself already gave one).
+            if (dragTo >= 0 && lastTo >= 0 && dragTo != lastTo) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+            lastTo = dragTo
+        }
+        for ((i, space) in shown.withIndex()) {
             val selected = space.id == current.id
             var menu by remember { mutableStateOf(false) }
             val bg by animateColorAsState(
                 if (selected) (if (darkSidebar) colors.content.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.85f)) else Color.Transparent,
                 tween(200), label = "seg",
             )
+            val dragged = space.id == draggingId
+            // The others make room for the dragged Space where it would land.
+            val shift by animateFloatAsState(
+                when {
+                    dragFrom < 0 || dragged -> 0f
+                    i in (dragFrom + 1)..dragTo -> -slot
+                    i in dragTo until dragFrom -> slot
+                    else -> 0f
+                },
+                tween(160), label = "make-room",
+            )
+            val handler = remember(space.id) {
+                object : app.strata.browser.ui.components.DragHandler {
+                    override fun onStart(position: androidx.compose.ui.geometry.Offset) { draggingId = space.id; dragX = 0f }
+                    override fun onMove(delta: androidx.compose.ui.geometry.Offset) { dragX += delta.x }
+                    override fun onEnd(cancelled: Boolean) {
+                        val (from, to) = targetOf(space.id)
+                        if (!cancelled && from >= 0 && to != from) {
+                            val ids = latest.map { it.id }.toMutableList().apply { add(to, removeAt(from)) }
+                            dropped = ids
+                            c.store.setSpaceOrder(ids)
+                        }
+                        draggingId = null
+                        dragX = 0f
+                    }
+                }
+            }
             Box(
                 Modifier
+                    .zIndex(if (dragged) 1f else 0f)
+                    .graphicsLayer {
+                        translationX = when {
+                            dragged -> dragX
+                            draggingId != null -> shift
+                            else -> 0f
+                        }
+                        val lift = if (dragged) 1.08f else 1f
+                        scaleX = lift
+                        scaleY = lift
+                    }
                     .height(38.dp)
-                    .width(if (settings.spaceIconStyle == SpaceIconStyle.DOTS) 26.dp else 52.dp)
+                    .width(segWidth)
                     .clip(segmentShape)
-                    .background(bg)
-                    .browserClickable({ c.switchSpace(space.id) }, onContextMenu = { menu = true }, label = space.name),
+                    .background(if (dragged) colors.content.copy(alpha = 0.22f) else bg)
+                    .browserClickable({ c.switchSpace(space.id) }, onContextMenu = { menu = true }, label = space.name, onDrag = handler),
                 contentAlignment = Alignment.Center,
             ) {
                 if (settings.spaceIconStyle == SpaceIconStyle.DOTS) {
@@ -779,7 +842,9 @@ private fun NowPlaying(c: WindowController, state: SessionState) {
 private fun BottomChrome(c: WindowController) {
     val colors = LocalSpaceColors.current
     val settings = LocalAppSettings.current
-    val capsule = Modifier.clip(RoundedCornerShape(22.dp)).background(colors.content.copy(alpha = 0.08f)).padding(2.dp)
+    val m = LocalMetrics.current
+    // Same fill and corner radius as the address field and the Space switcher.
+    val capsule = Modifier.clip(RoundedCornerShape(m.rowCorner)).background(colors.content.copy(alpha = 0.09f)).padding(2.dp)
     Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(capsule) {
             if (!c.compact) ChromeButton(Icons.AutoMirrored.Rounded.ViewSidebar, if (c.window().sidebarVisible) "Hide Sidebar" else "Dock Sidebar", { c.toggleSidebar(hint = true) })

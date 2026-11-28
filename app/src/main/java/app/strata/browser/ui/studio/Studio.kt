@@ -374,7 +374,7 @@ fun NewSpaceDialog(c: WindowController) {
     if (!c.newSpaceDialog) return
     var name by remember { mutableStateOf("") }
     var icon by remember { mutableStateOf(EMOJI.random()) }
-    var palette by remember { mutableStateOf(Palettes.all.random()) }
+    var palette by remember { mutableStateOf(Palettes.material) }
     var shareWith by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = { c.newSpaceDialog = false },

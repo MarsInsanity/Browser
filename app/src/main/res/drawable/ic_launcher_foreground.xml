@@ -1,11 +1,51 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Three offset layers: the Strata mark. -->
+<!-- The Strata globe: a colorful world with its grid, circled by an orbit. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#59A8D6" android:fillAlpha="0.85"
-        android:pathData="M34,62 h40 a8,8 0 0 1 8,8 v0 a8,8 0 0 1 -8,8 h-40 a8,8 0 0 1 -8,-8 v0 a8,8 0 0 1 8,-8z" />
-    <path android:fillColor="#F2C14E"
-        android:pathData="M30,47 h40 a8,8 0 0 1 8,8 v0 a8,8 0 0 1 -8,8 h-40 a8,8 0 0 1 -8,-8 v0 a8,8 0 0 1 8,-8z" />
-    <path android:fillColor="#FFFDF7"
-        android:pathData="M38,32 h40 a8,8 0 0 1 8,8 v0 a8,8 0 0 1 -8,8 h-40 a8,8 0 0 1 -8,-8 v0 a8,8 0 0 1 8,-8z" />
+    <!-- Soft shadow under the globe. -->
+    <path android:fillColor="#1B3A8C" android:fillAlpha="0.10"
+        android:pathData="M36,84 a18,3.2 0 1 0 36,0 a18,3.2 0 1 0 -36,0z" />
+    <!-- Orbit, back half (passes behind the globe). -->
+    <group android:rotation="-24" android:pivotX="54" android:pivotY="54">
+        <path android:strokeWidth="3.2" android:strokeLineCap="round" android:fillColor="#00000000"
+            android:pathData="M21,54 A33,11 0 1 1 87,54">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="21" android:startY="54" android:endX="87" android:endY="54"
+                    android:startColor="#FF5E8A" android:endColor="#FFB23E" />
+            </aapt:attr>
+        </path>
+    </group>
+    <!-- The world. -->
+    <path android:pathData="M28,54 a26,26 0 1 0 52,0 a26,26 0 1 0 -52,0z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="34" android:startY="30" android:endX="76" android:endY="80">
+                <item android:offset="0" android:color="#6B5CFF" />
+                <item android:offset="0.38" android:color="#2E8BFF" />
+                <item android:offset="0.72" android:color="#18C6D2" />
+                <item android:offset="1" android:color="#5EDC8C" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Grid. -->
+    <group>
+        <clip-path android:pathData="M28,54 a26,26 0 1 0 52,0 a26,26 0 1 0 -52,0z" />
+        <path android:strokeColor="#FFFFFF" android:strokeAlpha="0.92" android:strokeWidth="2.4" android:fillColor="#00000000"
+            android:pathData="M54,24 V84 M24,54 H84 M24,41 H84 M24,67 H84 M54,28 A12,26 0 0 0 54,80 A12,26 0 0 0 54,28" />
+    </group>
+    <!-- Highlight. -->
+    <group android:rotation="-32" android:pivotX="44" android:pivotY="39">
+        <path android:fillColor="#FFFFFF" android:fillAlpha="0.20"
+            android:pathData="M31,39 a13,7 0 1 0 26,0 a13,7 0 1 0 -26,0z" />
+    </group>
+    <!-- Orbit, front half. -->
+    <group android:rotation="-24" android:pivotX="54" android:pivotY="54">
+        <path android:strokeWidth="3.2" android:strokeLineCap="round" android:fillColor="#00000000"
+            android:pathData="M87,54 A33,11 0 0 1 21,54">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="87" android:startY="54" android:endX="21" android:endY="54"
+                    android:startColor="#FFB23E" android:endColor="#FF5E8A" />
+            </aapt:attr>
+        </path>
+    </group>
 </vector>

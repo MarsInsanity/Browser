@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.swipeLeft
@@ -616,6 +617,103 @@ class ScreenshotTest {
         val actual = listOf(16, 8, 0).map { sh -> ch(inside, sh) }
         org.junit.Assert.assertTrue("pin $actual vs selected tab $expected", expected.zip(actual).all { (e, a) -> kotlin.math.abs(e - a) <= 10 })
         compose.onRoot().captureRoboImage("screenshots/wide-selected-pin.png")
+    }
+
+    @Test
+    fun appIcons() {
+        // Colorful, Material You (light and dark), and the themed-icon glyph on a tinted tile.
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val nightConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            uiMode = (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or android.content.res.Configuration.UI_MODE_NIGHT_YES
+        }
+        val night = ctx.createConfigurationContext(nightConfig)
+        val size = 320
+        val gap = 40
+        val tiles = listOf(ctx to R.mipmap.ic_launcher, ctx to R.mipmap.ic_launcher_material, night to R.mipmap.ic_launcher_material, ctx to -1)
+        val out = android.graphics.Bitmap.createBitmap(tiles.size * (size + gap) + gap, size + 2 * gap, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+        canvas.drawColor(0xFF8A8F98.toInt())
+        tiles.forEachIndexed { i, (context, id) ->
+            val left = gap + i * (size + gap)
+            canvas.save()
+            canvas.translate(left.toFloat(), gap.toFloat())
+            val clip = android.graphics.Path().apply { addRoundRect(0f, 0f, size.toFloat(), size.toFloat(), size * 0.3f, size * 0.3f, android.graphics.Path.Direction.CW) }
+            canvas.clipPath(clip)
+            val icon = context.getDrawable(if (id == -1) R.mipmap.ic_launcher else id) as android.graphics.drawable.AdaptiveIconDrawable
+            // Layers are 108dp with the middle 72dp visible.
+            val extra = size / 4
+            if (id == -1) {
+                canvas.drawColor(0xFFD3E3FD.toInt())
+                icon.monochrome!!.mutate().apply { setTint(0xFF0B57D0.toInt()); setBounds(-extra, -extra, size + extra, size + extra) }.draw(canvas)
+            } else {
+                icon.background.setBounds(-extra, -extra, size + extra, size + extra)
+                icon.background.draw(canvas)
+                icon.foreground.setBounds(-extra, -extra, size + extra, size + extra)
+                icon.foreground.draw(canvas)
+            }
+            canvas.restore()
+        }
+        out.captureRoboImage("screenshots/app-icons.png")
+    }
+
+    private fun switcherSegment(name: String) =
+        compose.onAllNodesWithContentDescription(name).fetchSemanticsNodes()
+            .first { it.boundsInRoot.height in 30f..44f && it.boundsInRoot.width in 40f..60f }.boundsInRoot
+
+    @Test
+    fun spacesReorderByDraggingWithAMouse() {
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        val names = c.store.current.orderedSpaces().filter { !it.isPrivate }.map { it.name }
+        val first = switcherSegment(names[0])
+        val second = switcherSegment(names[1])
+        compose.onRoot().performMouseInput {
+            moveTo(first.center)
+            press()
+            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset((second.center.x - first.center.x + 6f) / 10f, 0f)) }
+            release()
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(listOf(names[1], names[0]), c.store.current.orderedSpaces().filter { !it.isPrivate }.map { it.name }.take(2))
+    }
+
+    @Test
+    fun spacesReorderByHoldingAndDraggingWithTouch() {
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        val names = c.store.current.orderedSpaces().filter { !it.isPrivate }.map { it.name }
+        val first = switcherSegment(names[0])
+        val second = switcherSegment(names[1])
+        compose.onRoot().performTouchInput {
+            down(first.center)
+            advanceEventTime(700)
+            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset((second.center.x - first.center.x + 6f) / 10f, 0f)) }
+            up()
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(listOf(names[1], names[0]), c.store.current.orderedSpaces().filter { !it.isPrivate }.map { it.name }.take(2))
+        // A tap still switches Spaces.
+        compose.onRoot().performTouchInput { click(switcherSegment(names[0]).center) }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(names[0], c.currentSpace().name)
+    }
+
+    @Test
+    fun sitePermissionsAreDropdowns() {
+        val c = seeded()
+        val tab = c.store.current.tabs.first { it.title == "The Verge" }
+        compose.runOnUiThread { c.select(tab.id) }
+        c.engine.session(tab.id).url = tab.url
+        c.siteControls = true
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithContentDescription("Camera: Ask").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/wide-site-permissions.png")
+        compose.onNodeWithText("Block").performClick()
+        compose.waitForIdle()
+        val space = c.currentSpace()
+        org.junit.Assert.assertEquals("deny", c.app.history.siteSettings(space.storageId, "www.theverge.com")["camera"])
+        compose.onNodeWithContentDescription("Camera: Block").assertExists()
     }
 
     @Test

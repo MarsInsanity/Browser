@@ -119,8 +119,10 @@ data class SpaceColors(
     /** True when sidebar content should use light (white) ink. */
     val lightContent: Boolean,
     val fade: Float,
+    /** Set while animating between Spaces; otherwise follows [lightContent]. */
+    val contentColor: Color? = null,
 ) {
-    val content: Color get() = if (lightContent) Color(0xFFFFFDF7) else Color(0xFF172238)
+    val content: Color get() = contentColor ?: if (lightContent) Color(0xFFFFFDF7) else Color(0xFF172238)
     val contentSecondary: Color get() = content.copy(alpha = 0.62f)
     val base: Color get() = background.first()
     val onAccent: Color get() = if (accent.luminance() > 0.5f) Color(0xFF172238) else Color.White

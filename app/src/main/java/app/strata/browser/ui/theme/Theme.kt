@@ -83,7 +83,27 @@ data class Metrics(
     }
 }
 
-val LocalSpaceColors = staticCompositionLocalOf { SpaceThemes.resolve(Palettes.themeFor(Palettes.all[0])) }
+// Not static: the colors animate when switching Spaces, and only what reads them should redraw.
+val LocalSpaceColors = androidx.compose.runtime.compositionLocalOf { SpaceThemes.resolve(Palettes.themeFor(Palettes.all[0])) }
+
+/**
+ * [target] reached by a short color transition: switching Spaces (or the device's Material You
+ * colors changing) fades the sidebar background, accent and text instead of jumping.
+ */
+@Composable
+fun animateSpaceColors(target: SpaceColors): SpaceColors {
+    val spec = androidx.compose.animation.core.tween<Color>(450, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+    // Always three stops (a shorter gradient repeats its last color), so stops can fade in and out.
+    val stops = List(3) { i -> target.background.getOrElse(i) { target.background.last() } }
+    val b0 = androidx.compose.animation.animateColorAsState(stops[0], spec, label = "bg0").value
+    val b1 = androidx.compose.animation.animateColorAsState(stops[1], spec, label = "bg1").value
+    val b2 = androidx.compose.animation.animateColorAsState(stops[2], spec, label = "bg2").value
+    val accent = androidx.compose.animation.animateColorAsState(target.accent, spec, label = "accent").value
+    val content = androidx.compose.animation.animateColorAsState(target.content, spec, label = "content").value
+    val angle = androidx.compose.animation.core.animateFloatAsState(target.angle, androidx.compose.animation.core.tween(450), label = "angle").value
+    val settled = b0 == stops[0] && b1 == stops[1] && b2 == stops[2] && accent == target.accent && content == target.content && angle == target.angle
+    return if (settled) target else target.copy(background = listOf(b0, b1, b2), accent = accent, angle = angle, contentColor = content)
+}
 val LocalMetrics = staticCompositionLocalOf { Metrics.from(AppSettings()) }
 val LocalAppSettings = staticCompositionLocalOf { AppSettings() }
 
@@ -119,23 +139,24 @@ fun isDark(settings: AppSettings): Boolean = when (settings.themeMode) {
 fun StrataTheme(settings: AppSettings, dynamic: Boolean = false, content: @Composable () -> Unit) {
     val dark = isDark(settings)
     val context = androidx.compose.ui.platform.LocalContext.current
+    // Neutral greys (no warm tint) for menus, dialogs and Settings.
     val scheme = if (dynamic && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
         if (dark) androidx.compose.material3.dynamicDarkColorScheme(context) else androidx.compose.material3.dynamicLightColorScheme(context)
     } else if (dark) {
         darkColorScheme(
-            primary = Ink.blueDark, onPrimary = Color.White, background = Ink.cinder, surface = Ink.charcoal,
-            onSurface = Ink.paper, onBackground = Ink.paper, surfaceVariant = Color(0xFF353128), onSurfaceVariant = Color(0xFFD9D2C3),
-            secondaryContainer = Color(0xFF3A3528), onSecondaryContainer = Ink.paper, error = Ink.dangerDark,
-            surfaceContainer = Color(0xFF2E2A23), surfaceContainerHigh = Color(0xFF35312A), surfaceContainerHighest = Color(0xFF3D3830),
-            outline = Color(0x38FFFDF7), outlineVariant = Color(0x22FFFDF7),
+            primary = Ink.blueDark, onPrimary = Color.White, background = Color(0xFF111214), surface = Color(0xFF1B1C1F),
+            onSurface = Color(0xFFF1F2F4), onBackground = Color(0xFFF1F2F4), surfaceVariant = Color(0xFF2B2D31), onSurfaceVariant = Color(0xFFC6C8CE),
+            secondaryContainer = Color(0xFF2C3340), onSecondaryContainer = Color(0xFFF1F2F4), error = Ink.dangerDark,
+            surfaceContainer = Color(0xFF1F2023), surfaceContainerHigh = Color(0xFF26272B), surfaceContainerHighest = Color(0xFF2F3034),
+            outline = Color(0x38FFFFFF), outlineVariant = Color(0x22FFFFFF),
         )
     } else {
         lightColorScheme(
-            primary = Ink.blue, onPrimary = Color.White, background = Ink.cream, surface = Ink.paper,
-            onSurface = Ink.ink, onBackground = Ink.ink, surfaceVariant = Ink.parchment, onSurfaceVariant = Color(0xFF4A5468),
-            secondaryContainer = Color(0xFFE8EEF8), onSecondaryContainer = Ink.ink, error = Ink.danger,
-            surfaceContainer = Color(0xFFF8F2E4), surfaceContainerHigh = Color(0xFFF4EDDD), surfaceContainerHighest = Color(0xFFEFE7D5),
-            outline = Color(0x1F172238), outlineVariant = Ink.hairline,
+            primary = Ink.blue, onPrimary = Color.White, background = Color(0xFFF3F4F6), surface = Color.White,
+            onSurface = Ink.ink, onBackground = Ink.ink, surfaceVariant = Color(0xFFECEEF1), onSurfaceVariant = Color(0xFF4A5162),
+            secondaryContainer = Color(0xFFE6ECF7), onSecondaryContainer = Ink.ink, error = Ink.danger,
+            surfaceContainer = Color(0xFFF1F2F4), surfaceContainerHigh = Color(0xFFEBECEF), surfaceContainerHighest = Color(0xFFE4E6EA),
+            outline = Color(0x1F172238), outlineVariant = Color(0xFFE0E2E7),
         )
     }
     MaterialTheme(colorScheme = scheme) {

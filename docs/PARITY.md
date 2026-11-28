@@ -29,7 +29,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | --- | --- | --- |
 | iPad layout: sidebar beside page card, border 0–10, corner 13 [2.2] | ✅ | Docked/floating, left or right edge, resizable 164–380dp, hover-edge reveal with a trackpad; on touch an edge handle (tap or inward swipe, excluded from the system back gesture) floats it until a tap outside, Back or picking a tab. |
 | iPhone layout: page + bottom toolbar + tab viewer [2.8] | ✅ | Used under 600dp (windowed mode). Swipe up on capsule → tab viewer; swipe sideways → next/previous tab. |
-| Space switcher capsule, icons/dots, swipe pager [2.3] | ✅ | Swiping past the last Space opens New Space (cancel slides back). |
+| Space switcher capsule, icons/dots, swipe pager [2.3] | ✅ | Swiping past the last Space opens New Space (cancel slides back). Drag a Space (hold on touch, press-and-move with a pointer) to reorder; colors fade between Spaces. |
 | Address field: two lines host/path, loading fill [2.3] | ✅ | |
 | Now Playing widget [4.15] | ✅ | Play/pause, mute, jump to tab. |
 | Tab status badges (playing/muted) | ✅ | Mute/Unmute Tab in the tab menu (hold or right-click), also for unloaded tabs. Audio visualizer ⏳. |

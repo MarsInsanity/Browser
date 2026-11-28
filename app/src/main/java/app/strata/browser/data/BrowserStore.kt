@@ -55,8 +55,9 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
     }
 
     private fun seed(state: SessionState): SessionState {
-        val personal = Space(name = "Personal", icon = "🏠", theme = Palettes.themeFor(Palettes.all[0]), order = 0.0)
-        val work = Space(name = "Work", icon = "💼", theme = Palettes.themeFor(Palettes.all[3]), order = 1.0)
+        // First run: both Spaces follow the device's Material You colors.
+        val personal = Space(name = "Personal", icon = "🏠", theme = Palettes.themeFor(Palettes.material), order = 0.0)
+        val work = Space(name = "Work", icon = "💼", theme = Palettes.themeFor(Palettes.material), order = 1.0)
         return state.copy(spaces = listOf(personal, work))
     }
 
@@ -153,6 +154,14 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
                 windows = s.windows.map { w -> if (w.spaceId == id) w.copy(spaceId = fallback) else w },
             )
         }
+    }
+
+    /** Puts the Spaces in [ids] in that order (dragged in the Space switcher); others follow them. */
+    fun setSpaceOrder(ids: List<String>) = update { s ->
+        val rank = ids.withIndex().associate { (i, id) -> id to i }
+        val ordered = s.orderedSpaces().sortedBy { rank[it.id] ?: (ids.size + s.orderedSpaces().indexOf(it)) }
+        val reordered = ordered.mapIndexed { i, sp -> sp.copy(order = i.toDouble()) }.associateBy { it.id }
+        s.copy(spaces = s.spaces.map { reordered[it.id] ?: it })
     }
 
     fun moveSpace(id: String, toIndex: Int) = update { s ->

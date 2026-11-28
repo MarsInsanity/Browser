@@ -65,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import app.strata.browser.util.AppIcons
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -315,6 +316,28 @@ private fun General(app: StrataApp, s: AppSettings, session: SessionState, set: 
     Section("Theme") {
         Choice("Appearance", listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark"), s.themeMode) { v -> set { it.copy(themeMode = v) } }
         Divider()
+        val icons = AppIcons
+        if (icons.available.size > 1) {
+            var icon by remember { mutableStateOf(icons.current(context)) }
+            var confirm by remember { mutableStateOf<AppIcons.Choice?>(null) }
+            Choice("App icon", icons.available.map { it to it.label }, icon, "Material You takes your wallpaper colors") { v -> if (v != icon) confirm = v }
+            confirm?.let { choice ->
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { confirm = null },
+                    title = { Text("Use the ${choice.label} icon?") },
+                    text = { Text("Your launcher swaps the icon in a few seconds. Some launchers move it to the end of your home screen, so you may need to put it back where it was.") },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = {
+                            icons.set(context, choice)
+                            icon = icons.current(context)
+                            confirm = null
+                        }) { Text("Change icon") }
+                    },
+                    dismissButton = { androidx.compose.material3.TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+                )
+            }
+            Divider()
+        }
         Toggle("Always use the compact layout", s.compactLayout, "Use the phone layout even on wide windows") { v -> set { it.copy(compactLayout = v) } }
     }
     @Suppress("UNUSED_EXPRESSION") session

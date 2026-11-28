@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -28,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -168,21 +171,67 @@ private fun SitePermissions(c: WindowController, session: app.strata.browser.eng
     val space = c.currentSpace()
     var version by remember { mutableIntStateOf(0) }
     val saved = remember(version, host) { c.app.history.siteSettings(space.storageId, host) }
-    val keys = listOf("camera" to "Camera", "microphone" to "Microphone", "location" to "Location", "popups" to "Pop-ups")
+    val keys = listOf(
+        Triple("camera", "Camera", Icons.Rounded.PhotoCamera),
+        Triple("microphone", "Microphone", Icons.Rounded.Mic),
+        Triple("location", "Location", Icons.Rounded.LocationOn),
+        Triple("popups", "Pop-ups", Icons.Rounded.OpenInNew),
+    )
     Spacer(Modifier.height(12.dp))
     Text("PERMISSIONS", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        for ((key, label) in keys) {
-            val value = saved[key]
-            Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        for ((key, label, icon) in keys) {
+            // null = the default (ask for device permissions, block pop-ups).
+            val options = if (key == "popups") listOf(null to "Block", "allow" to "Allow")
+            else listOf(null to "Ask", "allow" to "Allow", "deny" to "Block")
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 14.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(12.dp))
                 Text(label, Modifier.weight(1f), fontSize = 14.sp)
-                val next = when (value) { null -> "allow"; "allow" -> "deny"; else -> null }
-                Text(
-                    when (value) { "allow" -> "Allow"; "deny" -> "Block"; else -> if (key == "popups") "Default (Block)" else "Ask" },
-                    color = MaterialTheme.colorScheme.primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).browserClickable({
-                        c.app.history.setSiteSetting(space.storageId, host, key, next); version++
-                    }).padding(horizontal = 8.dp, vertical = 4.dp),
+                PermissionDropdown(label, saved[key], options) { v ->
+                    c.app.history.setSiteSetting(space.storageId, host, key, v); version++
+                }
+            }
+        }
+    }
+}
+
+/** The current choice as a tonal pill with a chevron; opens a menu of the choices. */
+@Composable
+private fun PermissionDropdown(label: String, value: String?, options: List<Pair<String?, String>>, onSelect: (String?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val current = options.firstOrNull { it.first == value } ?: options.first()
+    val tint = when (value) {
+        "allow" -> MaterialTheme.colorScheme.primary
+        "deny" -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    Box {
+        Row(
+            Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .browserClickable({ open = true }, label = "$label: ${current.second}")
+                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(current.second + if (current.first == null) " (default)" else "", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = tint)
+            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        DropdownMenu(
+            open, { open = false },
+            shape = RoundedCornerShape(14.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+        ) {
+            for ((v, name) in options) {
+                DropdownMenuItem(
+                    text = { Text(name + if (v == null) " (default)" else "") },
+                    onClick = { open = false; if (v != value) onSelect(v) },
+                    leadingIcon = {
+                        Icon(
+                            when (v) { "allow" -> Icons.Rounded.CheckCircle; "deny" -> Icons.Rounded.Block; else -> Icons.Rounded.QuestionMark },
+                            null, Modifier.size(18.dp),
+                        )
+                    },
+                    trailingIcon = { if (v == value) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) },
                 )
             }
         }

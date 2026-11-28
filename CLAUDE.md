@@ -97,6 +97,13 @@ Version = `0.1.<run number>`.
   keyboard is its separate `keyboard` part (what it covers beyond `bottom`), added once by whatever
   must stay above it — never also `imePadding()`/`safeDrawing` on the same layout, which counted it
   twice and squashed the page to nothing (and lost the focused field) when the keyboard opened.
+- Launcher entries are activity-aliases of `BrowserActivity` (`.LauncherColorful`, `.LauncherMaterialYou`;
+  exactly one enabled, switched by `util/AppIcons` from Settings > Theme > App icon). `BrowserActivity`
+  itself has no LAUNCHER category; launcher shortcuts (`xml/shortcuts`) live on the aliases. Icons are
+  vectors: `ic_launcher_*` (colorful globe + monochrome themed layer) and `ic_launcher_material_*`
+  (system_accent colors in drawable-v31 / drawable-night-v31, baseline colors as the fallback).
+- `LocalSpaceColors` is a dynamic composition local fed by `animateSpaceColors`: switching Spaces fades
+  the colors (backgrounds are always three stops while animating).
 - Space themes with `paletteId == Palettes.MATERIAL_ID` follow the device's Material You colors
   (`SystemPalette`, refreshed on start/resume) and the app's dark mode; pass `dark` to
   `SpaceThemes.resolve` and key `remember` on `SystemPalette.tones`.

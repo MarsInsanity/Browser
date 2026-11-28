@@ -496,4 +496,18 @@ class LogicTest {
         lay(0, 700)
         assertEquals(700, page.width)
     }
+    @Test
+    fun appIconChoiceSwapsTheLauncherEntry() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val icons = app.strata.browser.util.AppIcons
+        val pm = ctx.packageManager
+        fun state(c: app.strata.browser.util.AppIcons.Choice) = pm.getComponentEnabledSetting(android.content.ComponentName(ctx.packageName, c.alias))
+        assertEquals(app.strata.browser.util.AppIcons.Choice.COLORFUL, icons.current(ctx))
+        icons.set(ctx, app.strata.browser.util.AppIcons.Choice.MATERIAL_YOU)
+        assertEquals(app.strata.browser.util.AppIcons.Choice.MATERIAL_YOU, icons.current(ctx))
+        assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, state(app.strata.browser.util.AppIcons.Choice.COLORFUL))
+        icons.set(ctx, app.strata.browser.util.AppIcons.Choice.COLORFUL)
+        assertEquals(app.strata.browser.util.AppIcons.Choice.COLORFUL, icons.current(ctx))
+        assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, state(app.strata.browser.util.AppIcons.Choice.MATERIAL_YOU))
+    }
 }

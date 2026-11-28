@@ -1,10 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The globe as a single-color glyph: themed icons (Android 13+) and the media notification. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFFF" android:fillAlpha="0.6"
-        android:pathData="M34,62 h40 a8,8 0 0 1 8,8 v0 a8,8 0 0 1 -8,8 h-40 a8,8 0 0 1 -8,-8 v0 a8,8 0 0 1 8,-8z" />
-    <path android:fillColor="#FFFFFF" android:fillAlpha="0.8"
-        android:pathData="M30,47 h40 a8,8 0 0 1 8,8 v0 a8,8 0 0 1 -8,8 h-40 a8,8 0 0 1 -8,-8 v0 a8,8 0 0 1 8,-8z" />
-    <path android:fillColor="#FFFFFF"
-        android:pathData="M38,32 h40 a8,8 0 0 1 8,8 v0 a8,8 0 0 1 -8,8 h-40 a8,8 0 0 1 -8,-8 v0 a8,8 0 0 1 8,-8z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="3.4" android:fillColor="#00000000"
+        android:pathData="M30,54 a24,24 0 1 0 48,0 a24,24 0 1 0 -48,0z" />
+    <group>
+        <clip-path android:pathData="M30,54 a24,24 0 1 0 48,0 a24,24 0 1 0 -48,0z" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="3.2" android:fillColor="#00000000"
+            android:pathData="M54,26 V82 M26,54 H82 M26,42 H82 M26,66 H82 M54,30 A11,24 0 0 0 54,78 A11,24 0 0 0 54,30" />
+    </group>
+    <!-- Orbit: the back half only shows outside the globe (the clip is the tile minus a circle a
+         little larger than the globe, drawn the other way round so it cuts a hole). -->
+    <group android:rotation="-24" android:pivotX="54" android:pivotY="54">
+        <group>
+            <clip-path android:pathData="M0,0 H108 V108 H0 Z M54,26.5 a27.5,27.5 0 1 0 0,55 a27.5,27.5 0 1 0 0,-55 Z" />
+            <path android:strokeColor="#FFFFFF" android:strokeWidth="3.4" android:strokeLineCap="round" android:fillColor="#00000000"
+                android:pathData="M23,54 A31,10.5 0 1 1 85,54" />
+        </group>
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="3.4" android:strokeLineCap="round" android:fillColor="#00000000"
+            android:pathData="M85,54 A31,10.5 0 0 1 23,54" />
+    </group>
 </vector>

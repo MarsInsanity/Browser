@@ -94,9 +94,10 @@ fun BrowserScreen(c: WindowController) {
     val dark = app.strata.browser.ui.theme.isDark(settings)
     // A Material You Space follows the device's colors (and the app's dark mode) as they change.
     val tones = app.strata.browser.ui.theme.SystemPalette.tones
-    val colors = remember(space.theme, settings.followSpaceAccent, settings.customAccent, dark, tones) {
+    val target = remember(space.theme, settings.followSpaceAccent, settings.customAccent, dark, tones) {
         SpaceThemes.resolve(space.theme, if (!settings.followSpaceAccent) settings.customAccent else null, dark)
     }
+    val colors = app.strata.browser.ui.theme.animateSpaceColors(target)
     StrataTheme(settings, dynamic = space.theme.paletteId == app.strata.browser.ui.theme.Palettes.MATERIAL_ID) {
         CompositionLocalProvider(LocalSpaceColors provides colors, LocalMetrics provides Metrics.from(settings)) {
             SystemBars(lightIcons = colors.lightContent)
