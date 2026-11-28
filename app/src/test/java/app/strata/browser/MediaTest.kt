@@ -102,6 +102,24 @@ class MediaTest {
     }
 
     @Test
+    fun mutingAParkedPlayingTabLetsItGo() {
+        val container = android.widget.FrameLayout(app)
+        val holder = android.widget.FrameLayout(app)
+        val host = host(holder)
+        app.engine.registerHost(host)
+        val s = loadedTab(host, container)
+        report(s, has = true, playing = true)
+        app.engine.detach(s.tabId, container)
+        val wv = s.webView!!
+        assertTrue(wv.parent === holder)
+        app.engine.setMuted(s.tabId, true)
+        assertFalse(keepsVisible(s))
+        ShadowLooper.idleMainLooper(31, TimeUnit.SECONDS)
+        assertNull("nothing to hear: the page leaves the holder", wv.parent)
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
     fun navigatingAParkedPlayingPageReleasesIt() {
         val container = android.widget.FrameLayout(app)
         val holder = android.widget.FrameLayout(app)

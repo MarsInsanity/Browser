@@ -275,7 +275,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         if (s.media.playing || prev.playing) s.lastPlayingAt = SystemClock.uptimeMillis()
         if (s.media.playing && !prev.playing) s.playStartedAt = SystemClock.uptimeMillis()
         wv.syncMediaVisibility()
-        if (s.media.playing) return
+        if (s.media.playing && !s.audioMuted) return
         scheduleMediaRelease(s)
     }
 
