@@ -50,6 +50,14 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
         private set
     @Volatile var lastInputAt = 0L
         private set
+    /** A private tab: the keyboard doesn't learn what is typed into its pages, as in Chrome's Incognito. */
+    var incognito = false
+
+    override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection? {
+        val connection = super.onCreateInputConnection(outAttrs)
+        if (incognito) outAttrs.imeOptions = outAttrs.imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        return connection
+    }
     /** Uptime of the last secondary (right / two-finger) click, for the page context menu. */
     @Volatile var lastSecondaryAt = 0L
         private set

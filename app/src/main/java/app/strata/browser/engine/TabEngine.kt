@@ -490,6 +490,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         wv.setBackgroundColor(android.graphics.Color.WHITE)
         wv.swipeEnabled = prefs.trackpadSwipeNavigation
+        wv.incognito = isPrivate
 
         val bridge = JsBridge(s, app.blocker, levelFor = { url -> levelFor(s.tabId, url) }, zoomFor = { s.zoom }, events = bridgeEvents,
             backgroundPlayback = { app.settings.current.backgroundPlayback })

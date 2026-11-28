@@ -2,12 +2,15 @@ package app.strata.browser
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
+import app.strata.browser.ui.NoKeyboardLearningWhenPrivate
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.sync.SyncDialog
 import app.strata.sync.FxaAccount
@@ -43,6 +46,30 @@ class SecurityUiTest {
         compose.setContent { BrowserScreen(c) }
         compose.onNodeWithText("Clear Cookies and Site Data").assertExists()
         compose.onNodeWithText("Add to Home Screen").assertDoesNotExist()
+    }
+
+    @Test
+    fun theKeyboardDoesntLearnWhatIsTypedInAPrivateWindow() {
+        val c = WindowController(app, "keyboard-private")
+        var view: android.view.View? = null
+        compose.setContent {
+            view = androidx.compose.ui.platform.LocalView.current
+            NoKeyboardLearningWhenPrivate(c) {
+                androidx.compose.foundation.text.BasicTextField("", {}, androidx.compose.ui.Modifier.testTag("field"))
+            }
+        }
+        fun learns(): Boolean {
+            compose.onNodeWithTag("field").performClick()
+            compose.waitForIdle()
+            val info = android.view.inputmethod.EditorInfo()
+            compose.runOnUiThread { view!!.onCreateInputConnection(info) }
+            return info.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
+        }
+        org.junit.Assert.assertTrue(learns())
+        compose.runOnUiThread { view!!.clearFocus() }
+        c.togglePrivate(openStartPage = false)
+        org.junit.Assert.assertFalse(learns())
+        c.togglePrivate()
     }
 
     @Test

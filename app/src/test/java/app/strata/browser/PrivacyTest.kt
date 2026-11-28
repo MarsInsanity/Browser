@@ -289,6 +289,21 @@ class PrivacyTest {
     }
 
     @Test
+    fun theKeyboardDoesntLearnWhatIsTypedIntoPrivatePages() {
+        fun learns(spaceId: String): Boolean {
+            val tab = app.store.openTab(spaceId, "https://form.example/", TabKind.TEMP)
+            app.engine.load(tab.id, tab.url)
+            val info = android.view.inputmethod.EditorInfo()
+            app.engine.session(tab.id).webView!!.onCreateInputConnection(info)
+            app.engine.close(tab.id)
+            app.store.removeTabs(setOf(tab.id))
+            return info.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
+        }
+        assertTrue(learns(app.store.current.orderedSpaces().first { !it.isPrivate }.id))
+        org.junit.Assert.assertFalse(learns(app.privateSpace().id))
+    }
+
+    @Test
     fun privateDownloadsAreListedOnlyInPrivateWindowsAndNeverWritten() {
         val sp = app.privateSpace()
         val normal = app.store.current.orderedSpaces().first { !it.isPrivate }

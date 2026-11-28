@@ -36,6 +36,7 @@ import app.strata.browser.input.Shortcuts
 import app.strata.browser.model.TabKind
 import app.strata.browser.model.newId
 import app.strata.browser.ui.BrowserScreen
+import app.strata.browser.ui.NoKeyboardLearningWhenPrivate
 import app.strata.browser.ui.Notice
 import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
@@ -158,7 +159,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
             }
         })
 
-        setContent { BrowserScreen(controller) }
+        setContent { NoKeyboardLearningWhenPrivate(controller) { BrowserScreen(controller) } }
         findViewById<android.view.ViewGroup>(android.R.id.content)?.addView(
             holder, 0, android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT),
         )
@@ -209,7 +210,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
                 if (!controller.handleBack()) finish()
             }
         })
-        setContent { BrowserScreen(controller) }
+        setContent { NoKeyboardLearningWhenPrivate(controller) { BrowserScreen(controller) } }
         findViewById<android.view.ViewGroup>(android.R.id.content)?.addView(
             holder, 0, android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT),
         )
