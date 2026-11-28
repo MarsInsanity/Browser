@@ -845,6 +845,28 @@ class ScreenshotTest {
     }
 
     @Test
+    fun ctrlWOnAPinnedTabResetsItAndStaysOnIt() {
+        val c = seeded()
+        val space = c.currentSpace()
+        val pin = c.store.current.tabsIn(space.id).first { it.title == "GitHub" }
+        compose.runOnUiThread { c.select(pin.id) }
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.runOnUiThread { c.store.updateTab(pin.id) { it.copy(url = "https://github.com/notifications") } }
+        // Ctrl+W (Shortcuts → closeFocused).
+        compose.runOnUiThread { c.closeFocused() }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals("still on the pin", pin.id, c.selectedTabId(space.id))
+        org.junit.Assert.assertEquals("https://github.com", c.store.current.tab(pin.id)!!.url)
+        org.junit.Assert.assertEquals("https://github.com", c.engine.session(pin.id).url)
+        // An ordinary tab still closes.
+        val verge = c.store.current.tabs.first { it.title == "The Verge" }
+        compose.runOnUiThread { c.select(verge.id); c.closeFocused() }
+        compose.waitForIdle()
+        org.junit.Assert.assertNull(c.store.current.tab(verge.id))
+    }
+
+    @Test
     fun compactPage() {
         RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
         val c = seeded()

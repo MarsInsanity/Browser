@@ -489,9 +489,16 @@ class WindowController(val app: StrataApp, val windowId: String) {
         }
     }
 
+    /** Ctrl+W. On a pinned tab: reset it to its pinned address and stay on it (as Zen does). */
     fun closeFocused() {
         peek?.let { closePeek(); return }
-        focusedTabId()?.let { close(it) }
+        val id = focusedTabId() ?: return
+        val tab = store.current.tab(id)
+        if (tab?.kind == TabKind.PIN && tab.homeUrl != null) {
+            resetPinnedTab(id)
+            return
+        }
+        close(id)
     }
 
     fun unload(tabId: String) {
