@@ -25,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -155,7 +156,9 @@ fun PagePromptDialog(prompt: PagePrompt) {
             confirmButton = { TextButton(onClick = { prompt.onResult(false) }) { Text("Go Back") } },
             dismissButton = { TextButton(onClick = { prompt.onResult(true) }) { Text("Visit Anyway", color = MaterialTheme.colorScheme.error) } },
         )
-        is PagePrompt.HttpAuth -> {
+        // Keyed: a sign-in asked again (a wrong password) gets new fields; the previous request's
+        // views would keep writing to, and answering, the request that is gone.
+        is PagePrompt.HttpAuth -> key(prompt) {
             var user by remember(prompt) { mutableStateOf("") }
             var pass by remember(prompt) { mutableStateOf("") }
             val context = androidx.compose.ui.platform.LocalContext.current
@@ -184,7 +187,8 @@ fun PagePromptDialog(prompt: PagePrompt) {
                             HttpAuthField(it, prompt.host, password = true).apply {
                                 hint = "Password"; setTextColor(textColor); setHintTextColor(hintColor)
                                 doAfterTextChanged { e -> pass = e?.toString().orEmpty() }
-                                setOnEditorActionListener { _, _, _ -> submit(); true } // Enter / Done signs in
+                                // Enter / Done signs in, once: a hardware Enter reports its key down and its key up.
+                                setOnEditorActionListener { _, _, e -> if (e == null || e.action == android.view.KeyEvent.ACTION_DOWN) submit(); true }
                             }
                         }, Modifier.fillMaxWidth())
                     }

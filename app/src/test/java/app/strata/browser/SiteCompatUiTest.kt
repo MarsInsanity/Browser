@@ -94,4 +94,42 @@ class SiteCompatUiTest {
         compose.waitForIdle()
         org.junit.Assert.assertEquals("" to "", answer)
     }
+
+    /** The sign-in fields on screen (Android views in the dialog's window). */
+    private fun httpAuthFields(): List<app.strata.browser.ui.components.HttpAuthField> {
+        val global = Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null)
+        val roots = org.robolectric.util.ReflectionHelpers.getField<List<android.view.View>>(global, "mViews")
+        fun walk(v: android.view.View): List<app.strata.browser.ui.components.HttpAuthField> = when (v) {
+            is app.strata.browser.ui.components.HttpAuthField -> listOf(v)
+            is android.view.ViewGroup -> (0 until v.childCount).flatMap { walk(v.getChildAt(it)) }
+            else -> emptyList()
+        }
+        return roots.flatMap { walk(it) }
+    }
+
+    @Test
+    fun aSignInAskedAgainGetsFreshFieldsAndEnterAnswersOnce() {
+        val answers = mutableListOf<String>()
+        val first = PagePrompt.HttpAuth("router.local", "Admin") { u, p -> answers += "first $u $p" }
+        val again = PagePrompt.HttpAuth("router.local", "Admin") { u, p -> answers += "again $u $p" }
+        val current = androidx.compose.runtime.mutableStateOf<PagePrompt>(first)
+        compose.setContent { PagePromptDialog(current.value) }
+        compose.waitForIdle()
+        val old = httpAuthFields()
+        org.junit.Assert.assertEquals(2, old.size)
+        // A wrong password: the site asks again before the dialog ever went away.
+        compose.runOnUiThread { current.value = again }
+        compose.waitForIdle()
+        val (user, pass) = httpAuthFields()
+        org.junit.Assert.assertFalse("new fields for the new request", user in old || pass in old)
+        compose.runOnUiThread {
+            user.setText("admin")
+            pass.setText("secret")
+            // A hardware Enter: its key down and key up both reach the field.
+            pass.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER))
+            pass.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER))
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(listOf("again admin secret"), answers)
+    }
 }
