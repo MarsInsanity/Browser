@@ -268,4 +268,30 @@ class ParityTest {
         compose.onNodeWithContentDescription("Unlock Vault").assertExists()
         compose.onAllNodesWithText("Secret inbox").assertCountEquals(0)
     }
+
+    @Test
+    fun pinningOrMovingASplitMemberTakesItOutOfTheSplit() {
+        val store = app.store
+        val space = store.createSpace("Splits", "🪟", store.current.spaces.first().theme)
+        val other = store.createSpace("Elsewhere", "🧭", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-split-pin")
+        c.switchSpace(space.id)
+        val a = store.openTab(space.id, "https://a.test/", TabKind.TEMP, title = "A")
+        val b = store.openTab(space.id, "https://b.test/", TabKind.TEMP, title = "B")
+        val d = store.openTab(space.id, "https://d.test/", TabKind.TEMP, title = "D")
+        val group = store.createSplit(listOf(a.id, b.id, d.id))!!
+        // Pinned: the other two stay split.
+        c.pin(b.id)
+        assertNull(store.current.tab(b.id)!!.splitGroupId)
+        assertEquals(listOf(a.id, d.id), store.current.split(group.id)!!.tabIds)
+        assertTrue(c.sidebarItems(space.id, store.current, false).any { it is SidebarItem.SplitRow && it.tabs.map { t -> t.id } == listOf(a.id, d.id) })
+        // Moved to another Space: one left, so the split goes and A is a plain tab again.
+        store.moveTab(d.id, TabKind.TEMP, null, spaceId = other.id)
+        assertNull(store.current.split(group.id))
+        assertNull(store.current.tab(a.id)!!.splitGroupId)
+        assertNull(store.current.tab(d.id)!!.splitGroupId)
+        val items = c.sidebarItems(space.id, store.current, false)
+        assertTrue(items.none { it is SidebarItem.SplitRow })
+        assertTrue(items.any { it is SidebarItem.TabRow && it.tab.id == a.id })
+    }
 }

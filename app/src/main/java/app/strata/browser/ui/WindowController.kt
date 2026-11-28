@@ -179,10 +179,11 @@ class WindowController(val app: StrataApp, val windowId: String) {
                     is Tab -> {
                         val gid = item.splitGroupId
                         val group = s.split(gid)
-                        if (group != null) {
+                        val members = group?.tabIds?.mapNotNull { id -> tabs.firstOrNull { it.id == id } }.orEmpty()
+                        // A split with fewer than two members listed here shows as plain tabs.
+                        if (group != null && members.size >= 2) {
                             if (gid in emittedSplits) continue
                             emittedSplits += gid!!
-                            val members = group.tabIds.mapNotNull { id -> tabs.firstOrNull { it.id == id } }
                             out += SidebarItem.SplitRow(group.id, members, depth)
                         } else {
                             out += SidebarItem.TabRow(item, depth)

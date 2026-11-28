@@ -289,12 +289,15 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         val targetSpace = spaceId ?: tab.spaceId
         val siblings = s.tabs.filter { it.spaceId == targetSpace && it.kind == kind && it.folderId == folderId && it.id != id }.sortedBy { it.order }
         val order = orderBefore(siblings.map { it.id to it.order }, beforeId)
+        // Pins and tabs moved to another Space leave their split (the rest stays split if 2+ remain).
+        val leavesSplit = tab.splitGroupId != null && (kind == TabKind.PIN || targetSpace != tab.spaceId)
+        val base = if (leavesSplit) withoutSplitMember(s, id) else s
         val moved = tab.copy(
             kind = kind, folderId = if (kind == TabKind.PIN) null else folderId, order = order, spaceId = targetSpace,
             homeUrl = if (kind == TabKind.TEMP) null else (tab.homeUrl ?: tab.url),
-            splitGroupId = if (targetSpace != tab.spaceId) null else tab.splitGroupId,
+            splitGroupId = if (leavesSplit) null else tab.splitGroupId,
         )
-        s.copy(tabs = s.tabs.map { if (it.id == id) moved else it })
+        base.copy(tabs = base.tabs.map { if (it.id == id) moved else it })
     }
 
     fun setHomeUrl(id: String, url: String) = updateTab(id) { it.copy(homeUrl = url) }
@@ -458,11 +461,13 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         update { s -> s.copy(splits = s.splits.filter { it.id != groupId || it.tabIds.size >= 2 }) }
     }
 
-    fun removeFromSplit(tabId: String) = update { s ->
-        val tab = s.tab(tabId) ?: return@update s
-        val g = s.split(tab.splitGroupId) ?: return@update s
+    fun removeFromSplit(tabId: String) = update { s -> withoutSplitMember(s, tabId) }
+
+    private fun withoutSplitMember(s: SessionState, tabId: String): SessionState {
+        val tab = s.tab(tabId) ?: return s
+        val g = s.split(tab.splitGroupId) ?: return s
         val left = g.tabIds.filter { it != tabId }
-        if (left.size < 2) {
+        return if (left.size < 2) {
             s.copy(splits = s.splits.filter { it.id != g.id }, tabs = s.tabs.map { if (it.splitGroupId == g.id) it.copy(splitGroupId = null) else it })
         } else {
             val weights = g.weights.filterIndexed { i, _ -> g.tabIds[i] != tabId }
