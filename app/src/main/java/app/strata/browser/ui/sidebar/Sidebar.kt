@@ -529,6 +529,44 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
             }
         }
         Box(Modifier.offset(x = with(density) { menuX.toDp() })) { TabMenu(c, tab, menu) { menu = false } }
+        HoverPreview(hovered && !menu, tab, session)
+    }
+}
+
+/** Pointer hover card with the full title and address (Crest's tab hover preview). */
+@Composable
+private fun HoverPreview(hovered: Boolean, tab: Tab, session: app.strata.browser.engine.TabSession) {
+    var show by remember { mutableStateOf(false) }
+    LaunchedEffect(hovered) {
+        if (hovered) { kotlinx.coroutines.delay(700); show = true } else show = false
+    }
+    if (!show) return
+    val width = LocalMetrics.current.sidebarWidth
+    androidx.compose.ui.window.Popup(
+        alignment = Alignment.TopStart,
+        offset = with(LocalDensity.current) { androidx.compose.ui.unit.IntOffset((width - 8.dp).roundToPx(), 0) },
+        properties = androidx.compose.ui.window.PopupProperties(focusable = false),
+    ) {
+        androidx.compose.material3.Surface(
+            shape = RoundedCornerShape(14.dp), shadowElevation = 8.dp, color = androidx.compose.material3.MaterialTheme.colorScheme.surface,
+            modifier = Modifier.width(300.dp),
+        ) {
+            Column(Modifier.padding(12.dp)) {
+                Text(session.title.ifBlank { tab.displayTitle }, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                Text(session.url.ifBlank { tab.url }, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
+                val status = buildList {
+                    add(if (session.loaded) "Loaded" else "Unloaded")
+                    if (tab.keepLoaded) add("Keep Loaded")
+                    if (session.media.playing) add("Playing audio")
+                    if (session.blocked > 0) add("${session.blocked} blocked")
+                    if (tab.kind != TabKind.TEMP && tab.homeUrl != null) add("Home: ${Urls.displayHost(tab.homeUrl)}")
+                }
+                Text(status.joinToString(" · "), fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp),
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
 
