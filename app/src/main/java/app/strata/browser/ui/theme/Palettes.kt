@@ -125,7 +125,7 @@ data class SpaceColors(
     val content: Color get() = contentColor ?: if (lightContent) Color(0xFFFFFDF7) else Color(0xFF172238)
     val contentSecondary: Color get() = content.copy(alpha = 0.62f)
     val base: Color get() = background.first()
-    val onAccent: Color get() = if (accent.luminance() > 0.5f) Color(0xFF172238) else Color.White
+    val onAccent: Color get() = SpaceThemes.inkOn(accent)
 
     /**
      * The accent where it stands out from [surface] by at least [min]:1 (WCAG), else [fallback]:
@@ -191,6 +191,15 @@ object SpaceThemes {
         val yb = clamp(y(bg))
         val lc = if (yb > yt) (yb.pow(0.56) - yt.pow(0.57)) * 1.14 else (yb.pow(0.65) - yt.pow(0.62)) * 1.14
         return kotlin.math.abs(lc * 100)
+    }
+
+    /**
+     * White or [dark] text on [bg], whichever contrasts more (WCAG). A fixed luminance threshold
+     * (0.45-0.5) put white text on mid-tone colours where dark text reads twice as well.
+     */
+    fun inkOn(bg: Color, dark: Color = Color(0xFF172238)): Color {
+        val l = bg.luminance()
+        return if ((l + 0.05f) / (dark.luminance() + 0.05f) > 1.05f / (l + 0.05f)) dark else Color.White
     }
 
     fun lighten(c: Color, amount: Float) = mix(c, Color.White, amount)

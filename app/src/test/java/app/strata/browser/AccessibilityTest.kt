@@ -231,4 +231,16 @@ class AccessibilityTest {
         compose.waitForIdle()
         compose.onNode(isToggleable() and hasText("Restore tabs and windows")).assertExists()
     }
+
+    @Test
+    fun textOnAccentsUsesWhicheverInkReadsBetter() {
+        val ink = androidx.compose.ui.graphics.Color(0xFF172238)
+        // Custom accents offered in Settings and Studio: gold, sand and sky took white text (2-2.6:1).
+        for (accent in listOf(0xFFE0AB40, 0xFFD1B88F, 0xFF59A8D6, 0xFFC76174)) {
+            assertEquals(ink, SpaceThemes.inkOn(androidx.compose.ui.graphics.Color(accent)))
+        }
+        for (accent in listOf(0xFF172238, 0xFF2B6CC4, 0xFF8168BE)) {
+            assertEquals(androidx.compose.ui.graphics.Color.White, SpaceThemes.inkOn(androidx.compose.ui.graphics.Color(accent)))
+        }
+    }
 }
