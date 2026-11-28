@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.engine.ContextInfo
 import app.strata.browser.engine.MediaState
+import app.strata.browser.engine.PageError
 import app.strata.browser.engine.TabSession
 import app.strata.browser.engine.WindowHost
 import app.strata.browser.model.TabKind
@@ -104,6 +105,64 @@ class TabEngineTest {
         assertTrue("playing media", app.engine.isLoaded(playing.id))
         assertTrue("on screen", app.engine.isLoaded(shown.id))
         assertTrue("on screen", app.engine.isLoaded(shown2.id))
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun aKilledRendererShowsTheErrorAndComesBackByItselfOnceAMinuteAtMost() {
+        // Robolectric's uptime starts near zero; a real device has been up for more than a minute.
+        ShadowLooper.idleMainLooper(61, TimeUnit.SECONDS)
+        val host = host("crash-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://heavy.test/", TabKind.TEMP)
+        val container = FrameLayout(app)
+        val s = app.engine.session(tab.id)
+        fun show(): android.webkit.WebView {
+            app.engine.attach(tab.id, container, host)
+            idlePastBlockerWait()
+            return s.webView!!
+        }
+        fun gone(view: android.webkit.WebView, crashed: Boolean): Boolean =
+            shadowOf(view).webViewClient.onRenderProcessGone(view, object : android.webkit.RenderProcessGoneDetail() {
+                override fun didCrash() = crashed
+                override fun rendererPriorityAtExit() = 0
+            })
+
+        // Killed for memory while on screen: the app survives, the page shows the error, then reloads once.
+        val first = show()
+        assertTrue("returning false takes the whole app down", gone(first, crashed = false))
+        assertNull(s.webView)
+        assertEquals(PageError.Crashed(outOfMemory = true), s.error)
+        assertEquals(0, container.childCount)
+        ShadowLooper.idleMainLooper(600, TimeUnit.MILLISECONDS)
+        assertNull("an OOM-killed page on screen comes back once", s.error)
+        val second = show()
+
+        // Killed again within a minute: it waits for Reload, and showing it doesn't recreate it.
+        assertTrue(gone(second, crashed = false))
+        ShadowLooper.idleMainLooper(600, TimeUnit.MILLISECONDS)
+        assertEquals(PageError.Crashed(outOfMemory = true), s.error)
+        app.engine.attach(tab.id, container, host)
+        assertNull("a crashed page is never recreated by itself", s.webView)
+        app.engine.reload(tab.id)
+        assertNull(s.error)
+        val third = show()
+
+        // A renderer that crashed (not one killed for memory) waits for Reload even after a minute.
+        ShadowLooper.idleMainLooper(61, TimeUnit.SECONDS)
+        assertTrue(gone(third, crashed = true))
+        ShadowLooper.idleMainLooper(600, TimeUnit.MILLISECONDS)
+        assertEquals(PageError.Crashed(outOfMemory = false), s.error)
+        assertNull(s.webView)
+
+        // The renderer of a WebView the tab no longer uses only takes that WebView down.
+        app.engine.reload(tab.id)
+        val fourth = show()
+        assertTrue(gone(first, crashed = true))
+        assertNull(s.error)
+        assertTrue(s.webView === fourth)
+        app.engine.close(tab.id)
         app.engine.unregisterHost(host)
     }
 
