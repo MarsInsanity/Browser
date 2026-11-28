@@ -17,8 +17,7 @@ or brand assets.
 ```
 
 Needs JDK 21, Android SDK 36, NDK 28.2 (`ANDROID_NDK_HOME`), Rust with Android targets + `cargo-ndk`, Node 22.
-`-PskipRust` skips the cargo build when `app/src/main/jniLibs` is already populated; `-PnoSync` builds the
-app without the `:sync` module.
+`-PskipRust` skips the cargo build when `app/src/main/jniLibs` is already populated.
 
 There is no emulator in the cloud container: verify UI changes with the Roborazzi screenshots
 (`app/src/test/.../ScreenshotTest.kt`) and read the PNGs. Add a screenshot or a Compose UI test for new UI.

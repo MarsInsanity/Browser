@@ -175,7 +175,7 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
-    if (!project.hasProperty("noSync")) implementation(project(":sync"))
+    implementation(project(":sync"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
