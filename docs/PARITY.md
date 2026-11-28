@@ -10,14 +10,14 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Spaces with own cookies, storage, history, archive, tabs, settings [1.2] | ✅ | Each Space maps to an androidx.webkit `Profile` (needs a WebView with MULTI_PROFILE; older WebViews share storage and Settings warns). |
-| Sub-Spaces sharing sign-ins/history/permissions [1.4] | ✅ | `Space.storageId` shared; set in Studio → Privacy or when creating a Space. |
-| Private browsing (ephemeral, no history, purple look) [1.5] | ✅ | Glasses button / Ctrl+Shift+N. Profile wiped on leave and at launch. |
-| Locked Spaces (biometrics/screen lock) [1.5] | 🟡 | Setting + `BrowserActivity.authenticate()` exist; the switch-time gate and blurred locked sidebar are not wired yet. |
+| Sub-Spaces sharing sign-ins/history/permissions [1.4] | 🟡 | `Space.storageId` shared (profile, history, site permissions, Downloads list); set in Studio → Privacy or when creating a Space. Group settings: the lock (set on any member, locks all) and history retention (the primary's value). A Space that leads Sub-Spaces can't join another group. Not yet: the primary's pins in its Sub-Spaces / Separate Pinned Tabs, blocking level and archive/download retention as group settings, keeping a group together in the picker with an outline, a confirmation on joining. |
+| Private browsing (ephemeral, no history, purple look) [1.5] | ✅ | Glasses button / Ctrl+Shift+N. Site choices and download records stay in memory; Close Private Tabs (Space menu) and the next launch close the tabs and wipe them with the profile. Hidden from Recents screenshots. |
+| Locked Spaces (biometrics/screen lock) [1.5] | 🟡 | "Space Locked" overlay with Unlock / Switch Space (`BrowserActivity.authenticate()`); locks again in the background; hidden from Recents; the whole Sub-Space group locks together. From other Spaces its pager page shows only its name, the palette skips its tabs, and its menu asks to unlock before Edit Space, Clear Other/All Tabs and Delete Space; Settings → Spaces can't edit or delete it until it's unlocked. Not yet: blurred/redacted sidebar, hiding its link routes in Settings → Links, unlocking from Settings (Privacy clears, site permissions). |
 | Pins grid, saved tabs with home URL, divider, current tabs [2.3] | ✅ | Balanced rows, "/" away-from-home indicator (double-tap returns), unload (–) / delete. Pins' menu always offers Reset Pinned Tab (pinned address, fresh history) and, when away, Replace Pinned URL with Current, as in Zen; Edit Pinned/Saved URL… types the address in (for links that redirect straight to a sign-in page). Ctrl+W on a pin resets it and stays on it. |
 | Nested folders (saved and current) [1.7] | ✅ | Create, rename, color, nest, move between sections, archive contents. Folder icons (symbols) supported in model; picker UI pending. |
 | Groups (current-section folders) | 🟡 | Current folders act as groups; "Convert to Group" wording/UI not separate. |
-| Split View 2–4 pages, resizable, focus ring [4.7] | ✅ | Wide: columns with drag dividers. Compact: shows focused card (bubbles not yet). |
-| Archive with reasons, restore, retention [1.9] | ✅ | Close/clear/cleanup → Archive; restore; per-Space cleanup 12h/24h/7d/30d/Never; retention. Reason filters pending. |
+| Split View 2–4 pages, resizable, focus ring [4.7] | 🟡 | Wide: columns with drag dividers; unfocused cards stay usable (a press focuses the card and still reaches the page). Closing the focused card keeps the rest of the split; pinning a member or moving it to another Space takes it out. Compact: shows focused card (bubbles not yet). Not yet: dragging a split row or pulling a member out of it, Move Left/Right in a member's tab menu, member favicons in the sidebar header, the 240 dp minimum card width, the one-card placeholder. |
+| Archive with reasons, restore, retention [1.9] | 🟡 | Close/clear/cleanup → Archive; restore; per-Space cleanup 12h/24h/7d/30d/Never; Clear Archive… asks first. Reasons aren't stored (no Closed / Deleted / Automatically cleaned labels or filters) ⏳; archive retention is one device-wide setting (Settings → Tabs), not per Space ⏳; download-record retention ⏳. |
 | Keep Loaded [4.8] | ✅ | Exempt from memory unloading. |
 | Clear / Clear All with undo [4.8] | ✅ | |
 | Drag and drop reordering [4.10] | 🟡 | Long-press-drag (touch) or press-drag (mouse): reorder tabs and folders, move across the divider, file into folders, drop on a tab to make a folder, drop on the pins to pin. Drag a tab onto the page opens Split View. Pins reorder via Move Left/Right. Dragging onto the Space picker ⏳. |
@@ -34,17 +34,18 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Now Playing widget [4.15] | ✅ | Play/pause, mute, jump to tab. |
 | Tab status badges (playing/muted) | ✅ | Mute/Unmute Tab in the tab menu (hold or right-click), also for unloaded tabs. Audio visualizer ⏳. |
 | Hover previews (tab/folder cards) | 🟡 | Tab hover cards with title, address and state (pointer only). Folder cards ⏳. |
-| Getting Started interactive guide [4.17] | 🟡 | First run seeds starter pins and the Start Page shows a dismissible tips card. Interactive practice workspace ⏳. |
+| Getting Started interactive guide [4.17] | 🟡 | First run seeds starter pins and the Start Page shows a dismissible tips card; Settings → Advanced → Show Getting Started Again brings it back. Interactive practice workspace ⏳. |
+| First run: welcome pages and setup [6.1] | ⏳ | No Welcome / feature pages or Setup steps (Bring Tabs, Your Space, Spaces, Make It Home) yet. |
 
 ## Crest Studio / Appearance
 
 | Feature | Status | Notes |
 | --- | --- | --- |
 | 13 color sets [3.2] | ✅ | Same colors; first set renamed "Harbor" (Crest's name is reserved). Plus "Material You": follows the device's dynamic colors and dark mode (Android 12+; menus and dialogs follow too). |
-| Background/Accent wells, gradients up to 3, color wheel, texture [3.5] | 🟡 | HSV picker + swatches; texture/fade/angle sliders. Grain texture rendering ⏳ (value stored). |
+| Background/Accent wells, gradients up to 3, color wheel, texture [3.5] | 🟡 | HSV picker + swatches; texture/fade/angle sliders, Shuffle. Grain texture rendering ⏳ (value stored). The readability fade isn't drawn yet (it only picks the text tone) ⏳; Undo ⏳. |
 | Text tone by contrast (APCA) [3.1] | ✅ | |
 | Emoji and symbol icons | ✅ | Heraldic crest builder, templates ("houses"), sidebar patterns ⏳. |
-| Device appearance settings [3.6] | 🟡 | Edge, width, border, corner radius, tab size, spacing, pin layout/stretch, selected tab style/opacity, accent outline, website colors for pins, dim unloaded, address style/fill, space icons, animate pages, follow accent, default zoom. Material blur, hover tint, glow, folder title tint ⏳. |
+| Device appearance settings [3.6] | 🟡 | Edge, width, border, corner radius, tab size, spacing, pin layout/stretch, selected tab style/opacity, accent outline, website colors for pins, dim unloaded, address style/fill, space icons, animate pages, follow accent, default zoom; Reset All (asks first, resets only this page). Material blur, hover tint, glow, folder title tint, live preview, per-row reset ⏳. |
 
 ## Browsing features
 
@@ -54,13 +55,13 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Peek (hold link; cross-site links from pins/saved) [4.4] | ✅ | Open in Space / other Space, link menu. |
 | Link & image context menus incl. Open in Other Space [4.6] | ✅ | Desktop-style menu on right click / two-finger click anywhere: navigation row, link, image, selected text (copy, search, translate), editable fields (cut, paste, select all) and page actions. Pages that handle contextmenu keep their own menu. |
 | Quick Window / link routing [4.5] | 🟡 | Host routes per Space + default Space for external links. Quick Window card ⏳. |
-| Site Controls [4.11] | ✅ | Actions, blocking switch, Reader/Desktop/Block Element, zoom, permissions. QR code, translate ⏳. |
+| Site Controls [4.11] | 🟡 | Actions (incl. Translate Page), blocking switch, Reader/Desktop/Block Element, zoom, permissions. Waiting item (blocked pop-up / pending permission with Allow), Clear Cache, Copy Title, Show Blocked Elements, customizable top actions, QR code ⏳. |
 | Per-site permissions (camera, mic, location, pop-ups) | ✅ | Remembered per Space storage. |
 | Reader [4.13] | ✅ | Mozilla Readability in a script-free view, font size/serif. |
 | Find in page, zoom 50–300%, copy link/Markdown, share, print/PDF, web archive | ✅ | |
 | Translation [4.13] | 🟡 | Interim: Translate Page via Google Translate's web proxy (Site Controls / palette). On-device engine (ML Kit or Bergamot) ⏳. |
-| Downloads list, uploads (camera/files) [4.14] | ✅ | System DownloadManager (resumable), blob/data URLs. |
-| History list per Space [4.14] | ✅ | |
+| Downloads list, uploads (camera/files) [4.14] | 🟡 | System DownloadManager (resumable), blob/data URLs. The list shows this Space's downloads (with its Sub-Spaces'); private browsing lists only its session's. All / In Progress / Finished / Needs Attention filters, Share and Save to Files ⏳. |
+| History list per Space [4.14] | 🟡 | Per storage (a Sub-Space group shares it); Clear History… asks first. All / Today / Past Week / Past Month filters ⏳. |
 | Passwords / autofill [Settings 10] | ⏳ | Plan: Android Keystore-encrypted store + Firefox Sync logins engine. |
 | Extensions | ➖ | WebView has no extension support. |
 | Two engines (Chromium/WebKit) | ➖ | Android uses System WebView (Chromium). |
@@ -88,3 +89,4 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Background audio with media notification | ✅ | Foreground media service, lock screen and headset play/pause. While media plays (and 30 s after, for the next video) WebView is told the window is visible and a switched-away tab waits in an invisible media holder, because Chromium pauses video in hidden pages; the page also sees itself as visible (Settings → Advanced → Play media in the background). Stops when the app's task is swiped away. |
 | Sync with Zen Browser (Firefox Sync) | ✅ | Mozilla account sign-in (WebChannel, QR pairing), this device in Zen's synced tabs, Zen's tabs in Other Devices/palette, send-tab receive (polled), history two-way for one Space, Zen spaces/essentials/pinned/folders/splits and bookmarks import. Passwords read-only in module; no autofill yet. |
 | GitHub Actions → signed releases for Obtainium | ✅ | |
+| Settings app [5] | 🟡 | General, Tabs, Search, Appearance, Links, Spaces, Sync, Privacy, Ad Blocking, Advanced, About. Clears and resets ask first. Not yet: search in Settings, a time range for Clear Browsing Data, the website data list, choosing the Default Space. |
