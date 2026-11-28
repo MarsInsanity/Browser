@@ -577,6 +577,29 @@ class AccessibilityTest {
     }
 
     @Test
+    fun theNarrowestSidebarKeepsSettingsAndPageActions() {
+        app.settings.update { it.copy(sidebarWidthDp = 164) }
+        val c = WindowController(app, "a11y-narrow-sidebar")
+        val tab = app.store.openTab(c.currentSpace().id, "https://example.org/", TabKind.TEMP, title = "Example page")
+        compose.runOnUiThread { c.select(tab.id) }
+        c.engine.session(tab.id).url = tab.url
+        c.engine.session(tab.id).blocked = 123
+        var min = 0f
+        compose.setContent {
+            val d = androidx.compose.ui.platform.LocalDensity.current
+            min = with(d) { 28.dp.toPx() }
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, fontScale = 2f)) {
+                BrowserScreen(c)
+            }
+        }
+        // Settings was 0dp wide below a 184dp sidebar; Page actions gave way to a large blocked count.
+        for (label in listOf("Settings", "Page actions", "Private Browsing", "Back")) {
+            val b = compose.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+            org.junit.Assert.assertTrue("$label is ${b.width} px wide", b.width >= min - 0.5f)
+        }
+    }
+
+    @Test
     fun slidersSayWhatTheySetAndTheirValue() {
         compose.setContent { SettingsRoot(app, Page.APPEARANCE) {} }
         val width = app.settings.state.value.sidebarWidthDp

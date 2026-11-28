@@ -159,30 +159,37 @@ fun Sidebar(c: WindowController, modifier: Modifier = Modifier, showNav: Boolean
 private fun NavStrip(c: WindowController) {
     val s = c.focusedSession()
     var historyMenu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    // The four buttons narrow (down to 28dp) before anything is squeezed out, and the blocked
+    // count only takes the room left: at the narrowest sidebar widths, or at a large font size,
+    // Page actions shrank to nothing.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val button = ((maxWidth - 20.dp) / 4).coerceIn(28.dp, 40.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
-            ChromeButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", { c.back() }, enabled = s?.canGoBack == true, onLongPress = { historyMenu = true })
+            ChromeButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", { c.back() }, enabled = s?.canGoBack == true, onLongPress = { historyMenu = true }, size = button)
             HistoryMenu(c, historyMenu) { historyMenu = false }
         }
-        ChromeButton(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", { c.forward() }, enabled = s?.canGoForward == true)
-        if (s?.loading == true) ChromeButton(Icons.Rounded.Close, "Stop", { c.stop() })
-        else ChromeButton(Icons.Rounded.Refresh, "Reload", { c.reload() }, enabled = s != null)
-        Spacer(Modifier.weight(1f))
-        if (s != null && s.blocked > 0) {
-            Row(
-                Modifier.clip(RoundedCornerShape(12.dp)).browserClickable({ c.siteControls = true }, label = "Site controls", state = "${s.blocked} ads and trackers blocked")
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.Shield, null, Modifier.size(15.dp), tint = LocalSpaceColors.current.accent)
-                Spacer(Modifier.width(4.dp))
-                Text("${s.blocked}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        ChromeButton(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", { c.forward() }, enabled = s?.canGoForward == true, size = button)
+        if (s?.loading == true) ChromeButton(Icons.Rounded.Close, "Stop", { c.stop() }, size = button)
+        else ChromeButton(Icons.Rounded.Refresh, "Reload", { c.reload() }, enabled = s != null, size = button)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            if (s != null && s.blocked > 0) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(12.dp)).browserClickable({ c.siteControls = true }, label = "Site controls", state = "${s.blocked} ads and trackers blocked")
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Shield, null, Modifier.size(15.dp), tint = LocalSpaceColors.current.accent)
+                    Spacer(Modifier.width(4.dp))
+                    Text("${s.blocked}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         Box {
-            ChromeButton(Icons.Rounded.MoreHoriz, "Page actions", { c.siteControls = true }, enabled = s != null)
+            ChromeButton(Icons.Rounded.MoreHoriz, "Page actions", { c.siteControls = true }, enabled = s != null, size = button)
             app.strata.browser.ui.site.PageActionsBadge(s, Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp))
         }
+    }
     }
 }
 
@@ -935,23 +942,28 @@ private fun BottomChrome(c: WindowController) {
     val m = LocalMetrics.current
     // Same fill and corner radius as the address field and the Space switcher.
     val capsule = Modifier.clip(RoundedCornerShape(m.rowCorner)).background(colors.content.copy(alpha = 0.09f)).padding(2.dp)
+    // Buttons narrow from 40dp to 28dp with the sidebar (the spec's narrowing), so all of them, Settings
+    // included, still fit at its narrowest width: Settings used to be squeezed to nothing below 184dp.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val button = ((maxWidth - 24.dp) / (if (c.compact) 4 else 5)).coerceIn(28.dp, 40.dp)
     Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(capsule) {
-            if (!c.compact) ChromeButton(Icons.AutoMirrored.Rounded.ViewSidebar, if (c.window().sidebarVisible) "Hide Sidebar" else "Dock Sidebar", { c.toggleSidebar(hint = true) })
+            if (!c.compact) ChromeButton(Icons.AutoMirrored.Rounded.ViewSidebar, if (c.window().sidebarVisible) "Hide Sidebar" else "Dock Sidebar", { c.toggleSidebar(hint = true) }, size = button)
             var newMenu by remember { mutableStateOf(false) }
             Box {
-                ChromeButton(Icons.Rounded.Add, "New Tab", { c.newTab() }, onLongPress = { newMenu = true })
+                ChromeButton(Icons.Rounded.Add, "New Tab", { c.newTab() }, onLongPress = { newMenu = true }, size = button)
                 NewMenu(c, newMenu) { newMenu = false }
             }
         }
         Spacer(Modifier.weight(1f))
         Row(capsule) {
             ChromeButton(Icons.Rounded.VisibilityOff, if (c.isPrivate()) "Leave Private Browsing" else "Private Browsing", { c.togglePrivate() },
-                tint = if (c.isPrivate()) colors.accent else LocalContentColor.current)
+                tint = if (c.isPrivate()) colors.accent else LocalContentColor.current, size = button)
             ChromeButton(Icons.Rounded.Inventory2, "Archive, History and Downloads", { c.utility = if (c.utility == null) Utility.ARCHIVE else null },
-                tint = if (c.utility != null) colors.accent else LocalContentColor.current)
-            ChromeButton(Icons.Rounded.Settings, "Settings", { c.activity?.openSettings() })
+                tint = if (c.utility != null) colors.accent else LocalContentColor.current, size = button)
+            ChromeButton(Icons.Rounded.Settings, "Settings", { c.activity?.openSettings() }, size = button)
         }
+    }
     }
     @Suppress("UNUSED_EXPRESSION") settings
 }
