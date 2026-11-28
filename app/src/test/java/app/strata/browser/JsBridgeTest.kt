@@ -40,6 +40,7 @@ class JsBridgeTest {
 
     @Test
     fun theElementPickerNonceWorksOnce() {
+        session.url = "https://example.com/" // the page Block Element runs on
         bridge.picked(null, ".ad", "example.com")
         bridge.picked("p1", ".ad", "example.com")
         assertEquals(emptyList<String>(), drain())
@@ -82,8 +83,12 @@ class JsBridgeTest {
         press(wv, MotionEvent.BUTTON_SECONDARY)
         assertEquals(SystemClock.uptimeMillis(), wv.lastSecondaryAt)
         bridge.menu("""{"link":"javascript:alert(1)"}""")
+        assertEquals("a non-web link is dropped, the menu still opens", listOf("menu null"), drain())
+        // Each right click is its own: one menu per click is all a page should count on.
+        ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+        press(wv, MotionEvent.BUTTON_SECONDARY)
         bridge.menu("""{"link":"https://example.com/b"}""")
-        assertEquals(listOf("menu null", "menu https://example.com/b"), drain())
+        assertEquals(listOf("menu https://example.com/b"), drain())
 
         ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
         bridge.link("peek", "https://example.com/late")
