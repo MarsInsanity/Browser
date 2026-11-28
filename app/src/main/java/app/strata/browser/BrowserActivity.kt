@@ -573,7 +573,8 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
                 val chooser = Intent.createChooser(intent, null)
                 val capture = if (granted) runCatching {
                     val video = types.any { it.startsWith("video/") } && types.none { it.startsWith("image/") }
-                    val dir = java.io.File(cacheDir, "captures").apply { mkdirs() }
+                    // A private window's go with its session (StrataApp.closePrivateTabs).
+                    val dir = java.io.File(cacheDir, if (controller.isPrivate()) "captures/private" else "captures").apply { mkdirs() }
                     val file = java.io.File(dir, "capture-${System.currentTimeMillis()}.${if (video) "mp4" else "jpg"}")
                     val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
                     captureUri = uri

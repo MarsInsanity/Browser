@@ -210,6 +210,8 @@ class StrataApp : Application() {
         store.removeTabs(ids.toSet())
         // The session's site settings (permission answers, blocking off...) go with it.
         history.wipeStorage(sp.storageId)
+        // So do the photos and videos its pages took for uploads.
+        Thread { runCatching { java.io.File(cacheDir, "captures/private").deleteRecursively() } }.start()
         main.postDelayed({ Profiles.clearData(sp); Profiles.delete(sp) }, 500)
     }
 
