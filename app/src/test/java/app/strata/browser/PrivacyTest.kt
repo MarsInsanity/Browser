@@ -51,4 +51,21 @@ class PrivacyTest {
         assertEquals(1, rows("site_settings", normal.storageId))
         h.clearSiteSettings(normal.storageId, "cam.example")
     }
+
+    @Test
+    fun privateDownloadsAreListedOnlyInPrivateWindowsAndNeverWritten() {
+        val sp = app.privateSpace()
+        val normal = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val h = app.history
+        h.recordDownload(9001, "https://private.example/file.pdf", "file.pdf", "application/pdf", sp.storageId)
+        h.recordDownload(9002, "https://normal.example/file.pdf", "file.pdf", "application/pdf", normal.storageId)
+        awaitWrites()
+        assertEquals(0, rows("downloads", sp.storageId))
+        assertEquals(listOf(9002L), h.downloadIds())
+        assertEquals(setOf(9001L, 9002L), h.downloadIds(includePrivate = true).toSet())
+        // Close Private Tabs: the private session's downloads leave the list (the files stay).
+        app.closePrivateTabs()
+        assertEquals(listOf(9002L), h.downloadIds(includePrivate = true))
+        h.removeDownload(9002)
+    }
 }

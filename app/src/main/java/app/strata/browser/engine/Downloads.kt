@@ -110,8 +110,9 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         return null
     }
 
-    fun list(): List<DownloadItem> {
-        val ids = db.downloadIds()
+    /** Downloads to list; [includePrivate] adds this private session's (private windows only). */
+    fun list(includePrivate: Boolean = false): List<DownloadItem> {
+        val ids = db.downloadIds(includePrivate)
         if (ids.isEmpty()) return emptyList()
         val out = mutableListOf<DownloadItem>()
         runCatching {

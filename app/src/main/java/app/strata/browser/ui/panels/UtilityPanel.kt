@@ -212,8 +212,9 @@ private fun HistoryList(c: WindowController, query: String) {
 private fun DownloadList(c: WindowController, query: String) {
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }
-    val items by produceState(emptyList<DownloadItem>(), tick) {
-        value = withContext(Dispatchers.IO) { c.app.downloads.list() }
+    val private = c.isPrivate()
+    val items by produceState(emptyList<DownloadItem>(), tick, private) {
+        value = withContext(Dispatchers.IO) { c.app.downloads.list(includePrivate = private) }
     }
     val filtered = items.filter { query.isBlank() || it.title.contains(query, true) }
     if (filtered.isEmpty()) {

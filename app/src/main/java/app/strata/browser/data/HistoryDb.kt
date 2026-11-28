@@ -317,20 +317,32 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
 
     // ---- Downloads ------------------------------------------------------------------------
 
-    fun recordDownload(id: Long, url: String, fileName: String, mime: String?, storageId: String?) = writer.execute {
-        writableDatabase.insertWithOnConflict("downloads", null, ContentValues().apply {
-            put("id", id); put("url", url); put("file_name", fileName); put("mime", mime)
-            put("created_at", System.currentTimeMillis()); put("storage_id", storageId)
-        }, SQLiteDatabase.CONFLICT_REPLACE)
+    /** Downloads from private tabs (id to storage id): never written, listed only in private windows. */
+    private val privateDownloads = java.util.concurrent.ConcurrentHashMap<Long, String>()
+
+    fun recordDownload(id: Long, url: String, fileName: String, mime: String?, storageId: String?) {
+        if (storageId != null && isPrivateStorage(storageId)) { privateDownloads[id] = storageId; return }
+        writer.execute {
+            writableDatabase.insertWithOnConflict("downloads", null, ContentValues().apply {
+                put("id", id); put("url", url); put("file_name", fileName); put("mime", mime)
+                put("created_at", System.currentTimeMillis()); put("storage_id", storageId)
+            }, SQLiteDatabase.CONFLICT_REPLACE)
+        }
     }
 
-    fun downloadIds(): List<Long> = readableDatabase.rawQuery("SELECT id FROM downloads ORDER BY created_at DESC LIMIT 200", null)
-        .use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+    fun downloadIds(includePrivate: Boolean = false): List<Long> =
+        (if (includePrivate) privateDownloads.keys.toList() else emptyList()) +
+            readableDatabase.rawQuery("SELECT id FROM downloads ORDER BY created_at DESC LIMIT 200", null)
+                .use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
 
-    fun removeDownload(id: Long) = writer.execute { writableDatabase.delete("downloads", "id=?", arrayOf(id.toString())) }
+    fun removeDownload(id: Long) {
+        privateDownloads.remove(id)
+        writer.execute { writableDatabase.delete("downloads", "id=?", arrayOf(id.toString())) }
+    }
 
     fun wipeStorage(storageId: String) {
         privateSites.keys.removeIf { it.startsWith("$storageId|") }
+        privateDownloads.values.removeIf { it == storageId }
         writer.execute { wipeStorageNow(storageId) }
     }
 
@@ -340,6 +352,8 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         db.delete("history", "storage_id=?", arrayOf(storageId))
         db.delete("site_settings", "storage_id=?", arrayOf(storageId))
         db.delete("archive", "storage_id=?", arrayOf(storageId))
+        // Private downloads recorded by older builds.
+        if (isPrivateStorage(storageId)) db.delete("downloads", "storage_id=?", arrayOf(storageId))
         siteCache.clear()
     }
 }
