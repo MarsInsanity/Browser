@@ -61,7 +61,7 @@ data class SyncStatus(val running: Boolean = false, val lastSyncMs: Long = 0, va
 @Serializable
 data class SyncPrefs(
     val engines: Set<String> = setOf("clients", "tabs", "history", "bookmarks", "spaces"),
-    /** Space whose history is uploaded and receives synced history; null = first Space. */
+    /** Space whose history is uploaded and receives synced history; null = not chosen yet (the first Space is, on first use). */
     val historySpaceId: String? = null,
     val deviceName: String? = null,
     /** Zen space uuid → Strata Space id, so re-importing updates instead of duplicating. */
@@ -252,7 +252,8 @@ class SyncController(private val app: StrataApp) {
                 openTabs = localTabs(),
                 historyToUpload = unsynced.map { (item, visits) -> LocalVisit(item.id, item.url, item.title, visits) },
                 historySince = if (acct.sync.lastSyncedAtMs == 0L) System.currentTimeMillis() - 30L * 86_400_000 else null,
-                engines = _prefs.value.engines,
+                // No history Space (it was deleted): leave history alone until one is picked in Settings.
+                engines = _prefs.value.engines.let { if (historySpace == null) it - "history" else it },
                 clientInfo = ClientInfo(appPackage = app.packageName, device = Build.MODEL, version = BuildConfig.VERSION_NAME),
                 // No copy (e.g. saved by an older version): download again even though the server's is unchanged.
                 forceDownload = buildSet {
@@ -347,9 +348,15 @@ class SyncController(private val app: StrataApp) {
         }
     }
 
-    private fun historySpace(): Space? {
+    /**
+     * The Space whose history is synced. The first Space is chosen once and then kept, so reordering Spaces
+     * doesn't start sending another Space's history; null once the chosen Space is deleted.
+     */
+    internal fun historySpace(): Space? {
         val s = app.store.current
-        return s.space(_prefs.value.historySpaceId) ?: s.orderedSpaces().firstOrNull { !it.isPrivate }
+        val id = _prefs.value.historySpaceId
+            ?: s.orderedSpaces().firstOrNull { !it.isPrivate }?.id?.also { first -> updatePrefs { it.copy(historySpaceId = first) } }
+        return s.space(id)?.takeIf { !it.isPrivate }
     }
 
     /** This tablet's tabs for the tabs record: never private Spaces or (hidden) Custom Tab pages. */

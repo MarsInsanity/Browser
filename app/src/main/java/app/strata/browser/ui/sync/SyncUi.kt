@@ -247,7 +247,8 @@ fun SyncSettings(app: StrataApp) {
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text("History comes from and goes to", fontSize = 13.sp)
+        val historyGone = prefs.historySpaceId != null && session.space(prefs.historySpaceId) == null
+        Text(if (historyGone) "Pick a Space for history (its Space was deleted)" else "History comes from and goes to", fontSize = 13.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val spaces = session.orderedSpaces().filter { !it.isPrivate }
             for (sp in spaces) {

@@ -60,6 +60,22 @@ class SyncTest {
     }
 
     @Test
+    fun historyStaysWithItsSpaceWhenSpacesAreReorderedOrDeleted() {
+        val store = app.store
+        val first = store.current.orderedSpaces().first { !it.isPrivate }
+        assertEquals(first.id, app.sync.historySpace()?.id)
+        assertEquals("chosen once, then kept", first.id, app.sync.prefs.value.historySpaceId)
+
+        val other = store.createSpace("Work", "W", first.theme)
+        store.moveSpace(other.id, 0)
+        assertEquals(other.id, store.current.orderedSpaces().first().id)
+        assertEquals("another Space's history is never sent", first.id, app.sync.historySpace()?.id)
+
+        store.deleteSpace(first.id)
+        assertEquals(null, app.sync.historySpace())
+    }
+
+    @Test
     fun aDeviceWithTwoTabsOnOnePageIsListedWithoutCrashing() {
         val sync = app.sync
         sync.state<FxaAccount?>("_account").value = signedInAccount()
