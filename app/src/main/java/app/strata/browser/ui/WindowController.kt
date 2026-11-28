@@ -755,6 +755,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
         // Fullscreen covers everything else (a Peek's too): leave it first.
         fullscreenSession()?.let { exitFullscreen(it); return true }
         when {
+            // The sign-in sheet covers the tabs (its own page history goes back first, in SyncDialog).
+            syncDialog -> { syncDialog = false; syncPairingUrl = null; return true }
             peek != null -> { closePeek(); return true }
             contextMenu != null -> { contextMenu = null; return true }
             palette != null -> { palette = null; return true }

@@ -1,10 +1,12 @@
 package app.strata.browser
 
+import android.view.KeyEvent
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.input.Shortcuts
 import app.strata.browser.model.TabKind
 import app.strata.browser.sync.SyncController
 import app.strata.browser.ui.WindowController
@@ -25,6 +27,8 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -156,5 +160,35 @@ class SyncTest {
             .apply { isAccessible = true }
         assertEquals(false, save.invoke(sync, passStartedAt, signedInAccount()))
         assertEquals(null, sync.account.value)
+    }
+
+    @Test
+    fun backAndKeysActOnTheSignInSheetNotOnTheTabBehindIt() {
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val opener = app.store.openTab(space.id, "https://example.com/list", TabKind.TEMP)
+        val tab = app.store.openTab(space.id, "https://example.com/item", TabKind.TEMP, openerId = opener.id)
+        val c = WindowController(app, "sync-sheet-window")
+        c.switchSpace(space.id)
+        c.select(tab.id)
+        c.syncDialog = true
+        c.syncPairingUrl = "https://accounts.firefox.com/pair#channel_id=abc"
+
+        // Typing in the sheet: Ctrl+W and Ctrl+1 are the page's, not "close tab" / "select tab 1" behind the sheet.
+        assertFalse(Shortcuts.handle(c, KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_W, 0, KeyEvent.META_CTRL_ON)))
+        assertFalse(Shortcuts.handle(c, KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_1, 0, KeyEvent.META_CTRL_ON)))
+        assertNotNull(app.store.current.tab(tab.id))
+        assertEquals(tab.id, c.selectedTabId(space.id))
+
+        // Escape closes the sheet.
+        assertTrue(Shortcuts.handle(c, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)))
+        assertFalse(c.syncDialog)
+        assertEquals(null, c.syncPairingUrl)
+
+        // So does Back, without closing the tab behind it (a TEMP tab with an opener would be archived).
+        c.syncDialog = true
+        assertTrue(c.handleBack())
+        assertFalse(c.syncDialog)
+        assertNotNull(app.store.current.tab(tab.id))
+        assertEquals(tab.id, c.selectedTabId(space.id))
     }
 }

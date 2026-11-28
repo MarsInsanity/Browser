@@ -7,6 +7,7 @@ import android.os.Looper
 import android.text.format.DateUtils
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -106,6 +107,10 @@ fun SyncDialog(c: WindowController) {
     val supported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
         WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
     fun close() { c.syncDialog = false; c.syncPairingUrl = null }
+    // Back steps through the sign-in page's own history (e.g. back from "Forgot password"), then closes the sheet.
+    var page by remember { mutableStateOf<WebView?>(null) }
+    var pageCanGoBack by remember { mutableStateOf(false) }
+    BackHandler(enabled = pageCanGoBack) { page?.goBack() }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).browserClickable({ close() }), contentAlignment = Alignment.Center) {
         Surface(
@@ -146,6 +151,10 @@ fun SyncDialog(c: WindowController) {
                                     settings.javaScriptEnabled = true
                                     settings.domStorageEnabled = true
                                     webViewClient = object : WebViewClient() {
+                                        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                                            pageCanGoBack = view.canGoBack()
+                                        }
+
                                         override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                                             error = "The sign-in page stopped. Try again."
                                             return true
@@ -173,9 +182,11 @@ fun SyncDialog(c: WindowController) {
                                         }
                                     }
                                     loadUrl(flow.authorizeUrl)
+                                    page = this
                                 }
                             },
                             onRelease = { wv ->
+                                if (page === wv) { page = null; pageCanGoBack = false }
                                 wv.destroy()
                                 deleteSignInProfile()
                             },
