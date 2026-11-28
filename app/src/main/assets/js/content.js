@@ -170,6 +170,96 @@
     } catch (e) {}
     return location.ancestorOrigins && location.ancestorOrigins.length ? location.ancestorOrigins[0] + '/' : location.href;
   })();
+  // uBO lists nest operators in :has() and :not() ("li:has(> span:has-text(Sponsored))"). The
+  // engine only splits top-level ones, so these arrive as one selector no browser parses. They are
+  // compiled into chains here: the operators become steps, and a :has(...) or :not(...) holding
+  // one becomes a test that runs its own chain from each node ("if" / "if-not", as in uBO).
+  const PROC = /:(has-text|upward|matches-css(-before|-after)?|matches-attr|matches-path|min-text-length|xpath)\(/;
+  const PROC_OPS = new Set(['has-text', 'upward', 'matches-css', 'matches-css-before', 'matches-css-after', 'matches-attr', 'matches-path', 'min-text-length', 'xpath']);
+  // The index of the quote that ends the string starting at i, or -1.
+  const endOfString = (s, i) => {
+    for (let j = i + 1; j < s.length; j++) {
+      if (s[j] === '\\') j++;
+      else if (s[j] === s[i]) return j;
+    }
+    return -1;
+  };
+  // The index of the ")" that ends an argument starting at i, or -1.
+  const endOfArg = (s, i) => {
+    const open = [')'];
+    for (; i < s.length; i++) {
+      const c = s[i];
+      if (c === '\\') i++;
+      else if (c === '"' || c === "'") { i = endOfString(s, i); if (i < 0) return -1; }
+      else if (c === '(' || c === '[' || c === '{') open.push(c === '(' ? ')' : c === '[' ? ']' : '}');
+      else if (c === open[open.length - 1]) { open.pop(); if (!open.length) return i; }
+    }
+    return -1;
+  };
+  const PSEUDO = /:([\w-]+)\(/y;
+  function compile(sel) {
+    const ops = [];
+    let css = '';
+    for (let i = 0; i < sel.length;) {
+      const c = sel[i];
+      if (c === '\\') { css += sel.slice(i, i + 2); i += 2; continue; }
+      if (c === '"' || c === "'") {
+        const j = endOfString(sel, i);
+        if (j < 0) return null;
+        css += sel.slice(i, j + 1);
+        i = j + 1;
+        continue;
+      }
+      if (c === ',') return null; // a selector list: not a chain
+      PSEUDO.lastIndex = i;
+      const m = c === ':' ? PSEUDO.exec(sel) : null;
+      if (!m) { css += c; i++; continue; }
+      const start = i + m[0].length;
+      const end = endOfArg(sel, start);
+      if (end < 0) return null;
+      const name = m[1], arg = sel.slice(start, end);
+      let op = null;
+      if (PROC_OPS.has(name)) {
+        op = { type: name, arg };
+      } else if ((name === 'has' || name === 'not') && PROC.test(arg)) {
+        const sub = compile(arg);
+        if (!sub || !sub.length) return null;
+        if (name === 'not') {
+          // :not() is about the node itself.
+          if (sub[0].type === 'css-selector') sub[0] = { type: 'self', arg: sub[0].arg };
+        } else if (sub[0].type !== 'css-selector') {
+          sub.unshift({ type: 'css-selector', arg: ' *' });
+        } else if (!/^\s*[>+~]/.test(sub[0].arg)) {
+          sub[0] = { type: 'css-selector', arg: ' ' + sub[0].arg }; // :has(a) means a descendant
+        }
+        op = { type: name === 'has' ? 'if' : 'if-not', sub };
+      }
+      if (op) {
+        if (/[\s>+~]$/.test(css)) css += '*'; // "div > :has-text(x)"
+        if (css) ops.push({ type: 'css-selector', arg: css });
+        css = '';
+        ops.push(op);
+      } else {
+        css += sel.slice(i, end + 1);
+      }
+      i = end + 1;
+    }
+    if (css) ops.push({ type: 'css-selector', arg: css });
+    return ops;
+  }
+  // A rule's operator list with nested operators compiled, or null if one can't be.
+  function expand(selector) {
+    const out = [];
+    for (const op of selector) {
+      if (op.type !== 'css-selector' || !PROC.test(op.arg)) { out.push(op); continue; }
+      const ops = compile(op.arg);
+      if (!ops) return null;
+      out.push(...ops);
+    }
+    if (out.length && (out[0].type === 'if' || out[0].type === 'if-not')) out.unshift({ type: 'css-selector', arg: '*' });
+    return out;
+  }
+
   let res = null;
   try {
     const raw = B.cosmetic(pageUrl, topUrl);
@@ -177,10 +267,18 @@
   } catch (e) { res = null; }
 
   if (res) {
-    if (res.hide && res.hide.length) {
+    const nested = [];
+    const hide = (res.hide || []).filter((sel) => {
+      if (!PROC.test(sel)) return true;
+      const ops = expand([{ type: 'css-selector', arg: sel }]);
+      if (!ops || (ops.length === 1 && ops[0].type === 'css-selector')) return true;
+      nested.push({ selector: ops });
+      return false;
+    });
+    if (hide.length) {
       // One rule per selector: the CSS parser drops an invalid rule on its own, whereas one
       // unsupported selector in a grouped list voids every selector in that group.
-      hideSheet().set(res.hide.map(hideRule).filter(Boolean));
+      hideSheet().set(hide.map(hideRule).filter(Boolean));
     }
     // The top frame (and same-origin frames) get scriptlets from the native per-navigation
     // injection, which is not subject to the page's CSP. Cross-origin frames run them here.
@@ -193,14 +291,18 @@
         } catch (e2) {}
       }
     }
-    if (res.procedural && res.procedural.length) procedural(res.procedural);
+    if ((res.procedural && res.procedural.length) || nested.length) procedural(res.procedural || [], nested);
     if (!res.generichide) generic(res.exceptions || []);
   }
 
-  function procedural(list) {
-    const rules = [];
+  function procedural(list, nested) {
+    const rules = nested.slice();
     for (const raw of list) {
-      try { rules.push(JSON.parse(raw)); } catch (e) {}
+      try {
+        const rule = JSON.parse(raw);
+        const selector = Array.isArray(rule.selector) ? expand(rule.selector) : null;
+        if (selector) { rule.selector = selector; rules.push(rule); }
+      } catch (e) {}
     }
     if (!rules.length) return;
 
@@ -352,21 +454,39 @@
           }
           break;
         }
+        case 'if': case 'if-not': {
+          // A :has(...) or :not(...) holding operators: its chain, run from each node.
+          for (const n of nodes || []) {
+            const found = run(op.sub, new Set([n]));
+            if (found === null) return null;
+            if ((found.size > 0) === (op.type === 'if')) out.add(n);
+          }
+          break;
+        }
+        case 'self':
+          for (const n of nodes || []) {
+            try { if (n.matches(op.arg)) out.add(n); } catch (e) {}
+          }
+          break;
         default:
           return null; // unsupported operator: skip the rule
       }
       return out;
     };
+    // The nodes a chain selects (from the document, or from the given nodes), or null if it has
+    // an unsupported operator.
+    const run = (ops, nodes = null) => {
+      for (const op of ops) {
+        nodes = step(nodes, op);
+        if (nodes === null || nodes.size === 0) break;
+      }
+      return nodes;
+    };
 
     const apply = () => {
       texts = new Map();
       for (const rule of rules) {
-        if (!Array.isArray(rule.selector)) continue;
-        let nodes = null;
-        for (const op of rule.selector) {
-          nodes = step(nodes, op);
-          if (nodes === null || nodes.size === 0) break;
-        }
+        const nodes = run(rule.selector);
         if (!nodes) continue;
         const action = rule.action;
         for (const n of nodes) {
