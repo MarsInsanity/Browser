@@ -86,7 +86,7 @@ fun StudioOverlay(c: WindowController) {
             shape = RoundedCornerShape(if (c.compact) 0.dp else 24.dp),
             shadowElevation = 18.dp,
         ) {
-            StudioContent(c, space)
+            StudioContent(c.app, space, onDone = { c.studioSpaceId = null }, notify = { c.notice = app.strata.browser.ui.Notice(it) })
         }
     }
     }
@@ -94,7 +94,11 @@ fun StudioOverlay(c: WindowController) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StudioContent(c: WindowController, space: Space) {
+/**
+ * The Space editor: look, browsing, privacy and Delete Space. Shown over the browser window
+ * ([StudioOverlay]) and from Settings > Spaces.
+ */
+fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: () -> Unit, notify: (String) -> Unit) {
     var tab by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<String?>(null) } // "bg0".."bg2", "accent"
     var confirmDelete by remember { mutableStateOf(false) }
@@ -105,7 +109,7 @@ private fun StudioContent(c: WindowController, space: Space) {
         background = resolved.background.map { it.toArgb().toLong() and 0xFFFFFFFFL },
         accent = listOf(resolved.accent.toArgb().toLong() and 0xFFFFFFFFL),
     )
-    fun setTheme(t: SpaceTheme) = c.store.updateSpace(space.id) { it.copy(theme = t) }
+    fun setTheme(t: SpaceTheme) = strata.store.updateSpace(space.id) { it.copy(theme = t) }
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
         // Stage
@@ -124,11 +128,11 @@ private fun StudioContent(c: WindowController, space: Space) {
                     val p = Palettes.all.random()
                     setTheme(Palettes.themeFor(p).copy(pattern = theme.pattern))
                 }) { Text("Shuffle", color = resolved.content) }
-                TextButton(onClick = { c.studioSpaceId = null }) { Text("Done", color = resolved.content, fontWeight = FontWeight.Bold) }
+                TextButton(onClick = { onDone() }) { Text("Done", color = resolved.content, fontWeight = FontWeight.Bold) }
             }
         }
         Column(Modifier.padding(20.dp)) {
-            OutlinedTextField(space.name, { v -> c.store.updateSpace(space.id) { it.copy(name = v.take(40)) } }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(space.name, { v -> strata.store.updateSpace(space.id) { it.copy(name = v.take(40)) } }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(14.dp))
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 listOf("Appearance", "Browsing", "Privacy").forEachIndexed { i, label ->
@@ -187,8 +191,8 @@ private fun StudioContent(c: WindowController, space: Space) {
                     Spacer(Modifier.height(16.dp))
                     Label("Icon")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (e in EMOJI) IconCell(space.icon == e, { c.store.updateSpace(space.id) { it.copy(icon = e) } }) { Text(e, fontSize = 22.sp) }
-                        for ((name, vec) in Symbols.all) IconCell(space.icon == "sym:$name", { c.store.updateSpace(space.id) { it.copy(icon = "sym:$name") } }) {
+                        for (e in EMOJI) IconCell(space.icon == e, { strata.store.updateSpace(space.id) { it.copy(icon = e) } }) { Text(e, fontSize = 22.sp) }
+                        for ((name, vec) in Symbols.all) IconCell(space.icon == "sym:$name", { strata.store.updateSpace(space.id) { it.copy(icon = "sym:$name") } }) {
                             Icon(vec, name, Modifier.size(22.dp))
                         }
                     }
@@ -208,18 +212,18 @@ private fun StudioContent(c: WindowController, space: Space) {
                 1 -> {
                     Label("Search engine")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(space.settings.searchEngine == null, { c.store.updateSpaceSettings(space.id) { it.copy(searchEngine = null) } }, label = { Text("Default") })
+                        FilterChip(space.settings.searchEngine == null, { strata.store.updateSpaceSettings(space.id) { it.copy(searchEngine = null) } }, label = { Text("Default") })
                         for (e in SearchEngines.builtIn) {
-                            FilterChip(space.settings.searchEngine == e.id, { c.store.updateSpaceSettings(space.id) { it.copy(searchEngine = e.id) } }, label = { Text(e.name) })
+                            FilterChip(space.settings.searchEngine == e.id, { strata.store.updateSpaceSettings(space.id) { it.copy(searchEngine = e.id) } }, label = { Text(e.name) })
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                     Label("Ads and trackers")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(space.settings.blocking == null, { c.store.setSpaceBlocking(space.id, null) }, label = { Text("Default") })
+                        FilterChip(space.settings.blocking == null, { strata.store.setSpaceBlocking(space.id, null) }, label = { Text("Default") })
                         for (level in BlockingLevel.entries) {
                             FilterChip(space.settings.blocking == level, {
-                                c.store.setSpaceBlocking(space.id, level); c.app.blocker.prepare(level)
+                                strata.store.setSpaceBlocking(space.id, level); strata.blocker.prepare(level)
                             }, label = { Text(level.name.lowercase().replaceFirstChar { it.uppercase() }) })
                         }
                     }
@@ -227,37 +231,37 @@ private fun StudioContent(c: WindowController, space: Space) {
                     Label("Desktop site")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf<Pair<String, Boolean?>>("Default" to null, "Always" to true, "Never" to false).forEach { (label, v) ->
-                            FilterChip(space.settings.desktopMode == v, { c.store.updateSpaceSettings(space.id) { it.copy(desktopMode = v) } }, label = { Text(label) })
+                            FilterChip(space.settings.desktopMode == v, { strata.store.updateSpaceSettings(space.id) { it.copy(desktopMode = v) } }, label = { Text(label) })
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                     Label("Clean up open tabs")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(12 to "After 12 Hours", 24 to "After 24 Hours", 168 to "After 7 Days", 720 to "After 30 Days", 0 to "Never").forEach { (h, label) ->
-                            FilterChip(space.settings.cleanupHours == h, { c.store.updateSpaceSettings(space.id) { it.copy(cleanupHours = h) } }, label = { Text(label) })
+                            FilterChip(space.settings.cleanupHours == h, { strata.store.updateSpaceSettings(space.id) { it.copy(cleanupHours = h) } }, label = { Text(label) })
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                     Label("Keep history")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever").forEach { (d, label) ->
-                            FilterChip(space.settings.retentionDays == d, { c.store.updateSpaceSettings(space.id) { it.copy(retentionDays = d) } }, label = { Text(label) })
+                            FilterChip(space.settings.retentionDays == d, { strata.store.updateSpaceSettings(space.id) { it.copy(retentionDays = d) } }, label = { Text(label) })
                         }
                     }
                 }
                 else -> {
-                    val others = c.store.current.orderedSpaces().filter { !it.isPrivate && it.id != space.id }
+                    val others = strata.store.current.orderedSpaces().filter { !it.isPrivate && it.id != space.id }
                     Label("Sub-Space")
                     Text("Sub-Spaces share sign-ins, cookies, history and site permissions with another Space while keeping their own tabs and look.",
                         fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(space.storageId == space.id, { c.store.setSharedStorage(space.id, null); c.engine.let { e -> c.store.current.tabsIn(space.id).forEach { e.unload(it.id) } } },
+                        FilterChip(space.storageId == space.id, { strata.store.setSharedStorage(space.id, null); strata.engine.let { e -> strata.store.current.tabsIn(space.id).forEach { e.unload(it.id) } } },
                             label = { Text("Own website data") })
                         for (o in others) {
                             FilterChip(space.storageId == o.storageId && space.storageId != space.id, {
-                                c.store.setSharedStorage(space.id, o.id)
-                                c.store.current.tabsIn(space.id).forEach { c.engine.unload(it.id) }
+                                strata.store.setSharedStorage(space.id, o.id)
+                                strata.store.current.tabsIn(space.id).forEach { strata.engine.unload(it.id) }
                             }, label = { Text("Share with ${o.name}") })
                         }
                     }
@@ -271,13 +275,13 @@ private fun StudioContent(c: WindowController, space: Space) {
                             Text("Require fingerprint or screen lock", fontSize = 14.sp)
                             Text("Locks again when Strata goes to the background.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Switch(space.settings.lockWithBiometrics, { v -> c.store.updateSpaceSettings(space.id) { it.copy(lockWithBiometrics = v) } })
+                        Switch(space.settings.lockWithBiometrics, { v -> strata.store.updateSpaceSettings(space.id) { it.copy(lockWithBiometrics = v) } })
                     }
                     Spacer(Modifier.height(16.dp))
                     TextButton(onClick = {
                         app.strata.browser.engine.Profiles.clearData(space)
-                        c.app.history.clearHistory(space.storageId)
-                        c.notice = app.strata.browser.ui.Notice("Website data cleared for ${space.name}")
+                        strata.history.clearHistory(space.storageId)
+                        notify("Website data cleared for ${space.name}")
                     }) { Text("Clear Website Data and History") }
                 }
             }
@@ -285,7 +289,7 @@ private fun StudioContent(c: WindowController, space: Space) {
             Spacer(Modifier.height(20.dp))
             HorizontalDivider()
             Spacer(Modifier.height(8.dp))
-            if (c.app.canDeleteSpace(space.id)) {
+            if (strata.canDeleteSpace(space.id)) {
                 TextButton(onClick = { confirmDelete = true }) {
                     Icon(Icons.Rounded.Delete, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
                     Spacer(Modifier.width(8.dp))
@@ -299,10 +303,10 @@ private fun StudioContent(c: WindowController, space: Space) {
     }
     if (confirmDelete) {
         app.strata.browser.ui.components.DeleteSpaceDialog(
-            c.app, space,
+            strata, space,
             onDeleted = {
-                c.studioSpaceId = null
-                c.notice = app.strata.browser.ui.Notice("Deleted “${space.name}”")
+                onDone()
+                notify("Deleted “${space.name}”")
             },
             onDismiss = { confirmDelete = false },
         )

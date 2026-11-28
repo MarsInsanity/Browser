@@ -867,6 +867,34 @@ class ScreenshotTest {
     }
 
     @Test
+    fun settingsSpacesEditsAndDeletesSpaces() {
+        val c = seeded()
+        val strata = ApplicationProvider.getApplicationContext<StrataApp>()
+        val work = c.store.current.orderedSpaces().first { it.name == "Work" }
+        compose.setContent {
+            app.strata.browser.ui.theme.StrataTheme(strata.settings.current) {
+                app.strata.browser.ui.settings.SettingsRoot(strata, app.strata.browser.ui.settings.Page.SPACES) {}
+            }
+        }
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/settings-spaces.png")
+        // The list keeps a gap above it, like titled sections.
+        val firstRow = compose.onAllNodesWithContentDescription("Edit Personal").onFirst().fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue("top gap ${firstRow.top}", firstRow.top >= 18f)
+        compose.onAllNodesWithContentDescription("Edit Work").onFirst().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Done").assertExists()
+        compose.onNodeWithText("Done").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("Delete Work").onFirst().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete “Work”?").assertExists()
+        compose.onNodeWithText("Delete Space").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertNull(c.store.current.space(work.id))
+    }
+
+    @Test
     fun compactPage() {
         RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
         val c = seeded()

@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import app.strata.browser.util.AppIcons
+import app.strata.browser.ui.studio.StudioContent
 import app.strata.browser.ui.components.DeleteSpaceDialog
 import app.strata.browser.model.Space
 import androidx.compose.ui.text.font.FontFamily
@@ -136,7 +137,7 @@ class SettingsActivity : ComponentActivity() {
 }
 
 @Composable
-private fun SettingsRoot(app: StrataApp, start: Page?, onClose: () -> Unit) {
+internal fun SettingsRoot(app: StrataApp, start: Page?, onClose: () -> Unit) {
     var page by remember { mutableStateOf(start) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding()) {
@@ -210,6 +211,9 @@ private fun Section(title: String?, content: @Composable () -> Unit) {
     if (title != null) {
         Text(title.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 6.dp, top = 18.dp, bottom = 6.dp))
+    } else {
+        // Untitled sections (the first on Spaces, Ad Blocking and About) keep the same gap above.
+        Spacer(Modifier.height(18.dp))
     }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) { content() }
 }
@@ -481,11 +485,36 @@ private fun Links(app: StrataApp, s: AppSettings, session: SessionState, set: ((
 private fun Spaces(app: StrataApp, session: SessionState) {
     val spaces = session.orderedSpaces().filter { !it.isPrivate }
     var deleting by remember { mutableStateOf<Space?>(null) }
+    var editing by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
     deleting?.let { sp -> DeleteSpaceDialog(app, sp, onDismiss = { deleting = null }) }
+    editing?.let { id -> session.space(id) }?.let { sp ->
+        // The same editor as Edit Space in the sidebar.
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { editing = null },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            androidx.compose.material3.Surface(
+                Modifier.padding(24.dp).widthIn(max = 720.dp).fillMaxWidth().heightIn(max = 860.dp),
+                shape = RoundedCornerShape(24.dp),
+                shadowElevation = 18.dp,
+            ) {
+                StudioContent(
+                    app, sp,
+                    onDone = { editing = null },
+                    notify = { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() },
+                )
+            }
+        }
+    }
     Section(null) {
         spaces.forEachIndexed { i, sp ->
             val parent = spaces.firstOrNull { it.id != sp.id && it.storageId == sp.storageId && it.storageId == it.id }
-            Row(Modifier.fillMaxWidth().padding(start = if (parent != null) 44.dp else 16.dp, end = 8.dp).height(54.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 60.dp).browserClickable({ editing = sp.id }, label = "Edit ${sp.name}")
+                    .padding(start = if (parent != null) 44.dp else 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(sp.icon.ifBlank { "•" }, fontSize = 20.sp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -499,18 +528,25 @@ private fun Spaces(app: StrataApp, session: SessionState) {
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (i > 0) TextButton(onClick = { app.store.moveSpace(sp.id, i - 1) }) { Text("↑") }
-                if (i < spaces.lastIndex) TextButton(onClick = { app.store.moveSpace(sp.id, i + 1) }) { Text("↓") }
-                if (app.canDeleteSpace(sp.id)) {
-                    androidx.compose.material3.IconButton(onClick = { deleting = sp }) {
-                        Icon(Icons.Rounded.Delete, "Delete ${sp.name}", tint = MaterialTheme.colorScheme.error)
-                    }
+                val muted = MaterialTheme.colorScheme.onSurfaceVariant
+                androidx.compose.material3.IconButton(onClick = { app.store.moveSpace(sp.id, i - 1) }, enabled = i > 0) {
+                    Icon(Icons.Rounded.ArrowUpward, "Move ${sp.name} up", tint = if (i > 0) muted else muted.copy(alpha = 0.3f))
+                }
+                androidx.compose.material3.IconButton(onClick = { app.store.moveSpace(sp.id, i + 1) }, enabled = i < spaces.lastIndex) {
+                    Icon(Icons.Rounded.ArrowDownward, "Move ${sp.name} down", tint = if (i < spaces.lastIndex) muted else muted.copy(alpha = 0.3f))
+                }
+                androidx.compose.material3.IconButton(onClick = { editing = sp.id }) {
+                    Icon(Icons.Rounded.Edit, "Edit ${sp.name}", tint = MaterialTheme.colorScheme.primary)
+                }
+                // Asks first (DeleteSpaceDialog); the last Space can't go.
+                androidx.compose.material3.IconButton(onClick = { deleting = sp }, enabled = app.canDeleteSpace(sp.id)) {
+                    Icon(Icons.Rounded.Delete, "Delete ${sp.name}", tint = if (app.canDeleteSpace(sp.id)) MaterialTheme.colorScheme.error else muted.copy(alpha = 0.3f))
                 }
             }
             if (i < spaces.lastIndex) Divider()
         }
     }
-    Note("Edit a Space's look, search engine, blocking level, cleanup schedule, Sub-Space sharing and lock from its “…” menu → Edit Space in the sidebar.")
+    Note("Tap a Space, or its pencil, to edit its look, search engine, blocking level, cleanup schedule, Sub-Space sharing and lock. The bin deletes it (after asking).")
     if (!Profiles.supported) {
         Note("⚠️ This Android System WebView can't isolate Spaces yet, so they share website data. Update Android System WebView to enable isolation.")
     }
