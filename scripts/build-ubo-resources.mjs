@@ -6,7 +6,8 @@
 //
 // uBO's sources are parsed statically with acorn and never executed: we read the
 // `registerScriptlet(fn, { name, aliases, dependencies, requiresTrust })` calls and the
-// source text of the referenced function declarations.
+// source text of the referenced function and class declarations, including those imported
+// from uBO's main code base (src/js/*.js).
 //
 // Scriptlets that uBO marks `requiresTrust` get permission bit 0 (value 1). The app parses
 // uBO's own lists with that permission so `trusted-*` scriptlets (YouTube etc.) work, while
@@ -58,13 +59,45 @@ function walk(node, visit) {
 const resDir = join(uboDir, 'src/js/resources');
 const functions = new Map(); // identifier -> source text
 const registrations = []; // { fnIdent, details }
+/** The source of the top-level function or class named `name` in a module, if any. */
+function declarationIn(path, name) {
+  if (!existsSync(path)) return undefined;
+  const src = readFileSync(path, 'utf8');
+  for (let stmt of parse(src).body) {
+    if (stmt.type === 'ExportNamedDeclaration' && stmt.declaration) stmt = stmt.declaration;
+    if ((stmt.type === 'FunctionDeclaration' || stmt.type === 'ClassDeclaration') && stmt.id?.name === name) {
+      return src.slice(stmt.start, stmt.end);
+    }
+  }
+  return undefined;
+}
 for (const file of readdirSync(resDir).filter((f) => f.endsWith('.js'))) {
   const src = readFileSync(join(resDir, file), 'utf8');
   const ast = parse(src);
+  // Code from uBO's main code base exposed as scriptlets (jsonpath.fn, urlskip.fn, ...):
+  //   import { urlSkip } from '../urlskip.js'; registerScriptlet(urlSkip, ...)
+  //   import { JSONPath as __JSONPath__ } from '../jsonpath.js'; export const JSONPath = __JSONPath__;
+  const imported = new Map(); // local name -> source text
   for (let stmt of ast.body) {
+    if (stmt.type === 'ImportDeclaration' && stmt.source.value.startsWith('../')) {
+      for (const s of stmt.specifiers) {
+        if (s.type !== 'ImportSpecifier') continue;
+        const source = declarationIn(join(resDir, stmt.source.value), s.imported.name);
+        if (!source) { console.error(`warning: ${s.imported.name} not found in ${stmt.source.value}`); continue; }
+        imported.set(s.local.name, source);
+        if (s.local.name === s.imported.name) functions.set(s.local.name, source);
+      }
+    }
     if (stmt.type === 'ExportNamedDeclaration' && stmt.declaration) stmt = stmt.declaration;
-    if (stmt.type === 'FunctionDeclaration' && stmt.id) {
+    if ((stmt.type === 'FunctionDeclaration' || stmt.type === 'ClassDeclaration') && stmt.id) {
       functions.set(stmt.id.name, src.slice(stmt.start, stmt.end));
+    }
+    if (stmt.type === 'VariableDeclaration') {
+      for (const d of stmt.declarations) {
+        if (d.id.type === 'Identifier' && d.init?.type === 'Identifier' && imported.has(d.init.name)) {
+          functions.set(d.id.name, imported.get(d.init.name));
+        }
+      }
     }
   }
   walk(ast, (n) => {
