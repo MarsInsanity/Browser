@@ -1,0 +1,100 @@
+package app.strata.browser
+
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.model.TabKind
+import app.strata.browser.ui.SidebarItem
+import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.command.Calculator
+import app.strata.browser.util.Urls
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35])
+class LogicTest {
+    private val ddg = "https://duckduckgo.com/?q=%s"
+
+    @Test
+    fun urlFixup() {
+        assertEquals("https://example.com", Urls.fixup("example.com", ddg))
+        assertEquals("https://example.com/path?q=1", Urls.fixup("example.com/path?q=1", ddg))
+        assertEquals("http://localhost:3000", Urls.fixup("localhost:3000", ddg))
+        assertEquals("http://192.168.1.1", Urls.fixup("192.168.1.1", ddg))
+        assertEquals("https://duckduckgo.com/?q=hello%20world", Urls.fixup("hello world", ddg))
+        assertEquals("https://duckduckgo.com/?q=kotlin", Urls.fixup("kotlin", ddg))
+        assertEquals("https://news.ycombinator.com/", Urls.fixup("https://news.ycombinator.com/", ddg))
+        assertEquals("about:blank", Urls.fixup("  ", ddg))
+        assertEquals("[A \\[b\\]](https://x.test/a%29)", Urls.markdownLink("A [b]", "https://x.test/a)"))
+        assertEquals("example.com", Urls.displayHost("https://www.example.com/a"))
+        assertEquals("bbc.co.uk", Urls.baseDomain("news.bbc.co.uk"))
+        assertTrue(Urls.sameSite("https://a.github.com", "https://github.com/x"))
+    }
+
+    @Test
+    fun calculator() {
+        assertEquals("168", Calculator.evaluate("24 * 7"))
+        assertEquals("3.5", Calculator.evaluate("7/2"))
+        assertEquals("1024", Calculator.evaluate("2^10"))
+        assertEquals("9", Calculator.evaluate("(1+2)*3"))
+        assertNull(Calculator.evaluate("hello"))
+        assertNull(Calculator.evaluate("2024"))
+    }
+
+    @Test
+    fun storeAndSidebar() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val store = app.store
+        val space = store.createSpace("Test", "🧪", store.current.spaces.first().theme)
+        val c = WindowController(app, "logic-window")
+        c.switchSpace(space.id)
+
+        val a = store.openTab(space.id, "https://a.test", title = "A")
+        val b = store.openTab(space.id, "https://b.test", title = "B")
+        // New current tabs go to the top.
+        val currentOrder = c.sidebarItems(space.id, store.current, false).filterIsInstance<SidebarItem.TabRow>().map { it.tab.id }
+        assertEquals(listOf(b.id, a.id), currentOrder)
+
+        // Saving moves a tab above the divider and remembers its home URL.
+        c.save(a.id)
+        val saved = store.current.tab(a.id)!!
+        assertEquals(TabKind.SAVED, saved.kind)
+        assertEquals("https://a.test", saved.homeUrl)
+        val items = c.sidebarItems(space.id, store.current, false)
+        val divider = items.indexOf(SidebarItem.Divider)
+        assertTrue(items.indexOfFirst { it is SidebarItem.TabRow && it.tab.id == a.id } < divider)
+
+        // Folders and tabs sort together without crashing.
+        val folder = store.createFolder(space.id, "F")
+        c.moveToFolder(a.id, folder.id)
+        val withFolder = c.sidebarItems(space.id, store.current, false)
+        assertTrue(withFolder.any { it is SidebarItem.FolderRow && it.count == 1 })
+
+        // Split View
+        val d = store.openTab(space.id, "https://d.test", title = "D")
+        c.select(b.id)
+        c.splitWith(b.id, d.id)
+        val group = store.current.split(store.current.tab(b.id)!!.splitGroupId)
+        assertNotNull(group)
+        assertEquals(listOf(b.id, d.id), group!!.tabIds)
+        assertTrue(c.sidebarItems(space.id, store.current, false).any { it is SidebarItem.SplitRow })
+
+        // Closing a current tab archives it and leaves the split dissolved.
+        c.close(d.id)
+        assertNull(store.current.tab(d.id))
+        assertNull(store.current.tab(b.id)!!.splitGroupId)
+
+        // Closing a saved tab keeps it in the sidebar.
+        c.close(a.id)
+        assertNotNull(store.current.tab(a.id))
+
+        // Deleting a folder moves its contents up.
+        store.deleteFolder(folder.id)
+        assertNull(store.current.tab(a.id)!!.folderId)
+    }
+}

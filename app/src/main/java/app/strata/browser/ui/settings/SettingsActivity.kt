@@ -1,5 +1,691 @@
 package app.strata.browser.ui.settings
 
+import android.app.role.RoleManager
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings as AndroidSettings
+import android.text.format.DateUtils
+import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.webkit.WebViewCompat
+import app.strata.browser.BuildConfig
+import app.strata.browser.StrataApp
+import app.strata.browser.adblock.FilterLists
+import app.strata.browser.adblock.FilterUpdateWorker
+import app.strata.browser.data.AddressStyle
+import app.strata.browser.data.AppSettings
+import app.strata.browser.data.DesktopMode
+import app.strata.browser.data.PinLayout
+import app.strata.browser.data.SearchEngines
+import app.strata.browser.data.SelectedTabStyle
+import app.strata.browser.data.SidebarEdge
+import app.strata.browser.data.SpaceIconStyle
+import app.strata.browser.data.ThemeMode
+import app.strata.browser.engine.Profiles
+import app.strata.browser.model.BlockingLevel
+import app.strata.browser.model.SessionState
+import app.strata.browser.ui.components.ConfirmDialog
+import app.strata.browser.ui.sync.SyncSettings
+import app.strata.browser.ui.theme.Palettes
+import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.theme.Ink
+import app.strata.browser.ui.theme.StrataTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 
-class SettingsActivity : ComponentActivity()
+enum class Page(val title: String, val subtitle: String, val icon: ImageVector, val tint: Color) {
+    GENERAL("General", "Browsing and startup", Icons.Rounded.Settings, Ink.blue),
+    TABS("Tabs", "New, pinned and saved tabs", Icons.Rounded.Tab, Ink.sky),
+    SEARCH("Search", "Search engine and command palette", Icons.Rounded.Search, Ink.butter),
+    APPEARANCE("Appearance", "Window, tabs, zoom and motion", Icons.Rounded.Palette, Ink.coral),
+    LINKS("Links & Peek", "Links from other apps and Peek", Icons.Rounded.Link, Ink.sage),
+    SPACES("Spaces", "Profiles and appearance", Icons.Rounded.Layers, Ink.blue),
+    SYNC("Sync", "Zen Browser and Firefox Sync", Icons.Rounded.Sync, Ink.sky),
+    PRIVACY("Privacy & Permissions", "Site access and data", Icons.Rounded.Lock, Ink.coral),
+    BLOCKING("Ad Blocking", "Filter lists, your rules and sites", Icons.Rounded.Shield, Ink.sage),
+    ADVANCED("Advanced", "Pages, developer tools, import and export", Icons.Rounded.Tune, Ink.coral),
+    ABOUT("About", "Version and engine", Icons.Rounded.Info, Ink.sky),
+}
+
+class SettingsActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        val app = application as StrataApp
+        val start = intent.getStringExtra(EXTRA_PAGE)?.let { runCatching { Page.valueOf(it) }.getOrNull() }
+        setContent {
+            val settings by app.settings.state.collectAsState()
+            StrataTheme(settings) {
+                SettingsRoot(app, start) { finish() }
+            }
+        }
+    }
+
+    companion object {
+        const val EXTRA_PAGE = "page"
+    }
+}
+
+@Composable
+private fun SettingsRoot(app: StrataApp, start: Page?, onClose: () -> Unit) {
+    var page by remember { mutableStateOf(start) }
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding()) {
+            val wide = maxWidth >= 720.dp
+            if (wide) {
+                Row(Modifier.fillMaxSize()) {
+                    Column(Modifier.width(300.dp).fillMaxHeight()) {
+                        TopBar("Settings", onBack = onClose)
+                        Destinations(page ?: Page.GENERAL) { page = it }
+                    }
+                    Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp, bottom = 12.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surface)) {
+                        PageContent(app, page ?: Page.GENERAL)
+                    }
+                }
+            } else {
+                val current = page
+                BackHandler(current != null) { page = null }
+                if (current == null) {
+                    Column {
+                        TopBar("Settings", onBack = onClose)
+                        Destinations(null) { page = it }
+                    }
+                } else {
+                    Column {
+                        TopBar(current.title, onBack = { page = null })
+                        PageContent(app, current)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopBar(title: String, onBack: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).browserClickable(onBack, label = "Back"), contentAlignment = Alignment.Center) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+        }
+        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
+    }
+}
+
+@Composable
+private fun Destinations(selected: Page?, onSelect: (Page) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
+        items(Page.entries) { p ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(14.dp))
+                    .background(if (p == selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+                    .browserClickable({ onSelect(p) }).padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(p.tint), contentAlignment = Alignment.Center) {
+                    Icon(p.icon, null, Modifier.size(19.dp), tint = Color.White)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(p.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text(p.subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+// ---- Building blocks ------------------------------------------------------------------------
+
+@Composable
+private fun Section(title: String?, content: @Composable () -> Unit) {
+    if (title != null) {
+        Text(title.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 6.dp, top = 18.dp, bottom = 6.dp))
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) { content() }
+}
+
+@Composable
+private fun Note(text: String) {
+    Text(text, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, top = 6.dp, end = 6.dp))
+}
+
+@Composable
+private fun Toggle(title: String, checked: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).browserClickable({ onChange(!checked) }).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp)
+            subtitle?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        Switch(checked, onChange)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> Choice(title: String, options: List<Pair<T, String>>, selected: T, subtitle: String? = null, onSelect: (T) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text(title, fontSize = 15.sp)
+        subtitle?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Spacer(Modifier.height(6.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            for ((value, label) in options) FilterChip(selected == value, { onSelect(value) }, label = { Text(label) })
+        }
+    }
+}
+
+@Composable
+private fun SliderSetting(title: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, label: String, onChange: (Float) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row {
+            Text(title, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Slider(value, onChange, valueRange = range, steps = steps)
+    }
+}
+
+@Composable
+private fun ActionItem(title: String, subtitle: String? = null, danger: Boolean = false, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().heightIn(min = 50.dp).browserClickable(onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(title, fontSize = 15.sp, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        subtitle?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+@Composable
+private fun Divider() = HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+
+// ---- Pages ------------------------------------------------------------------------------------
+
+@Composable
+private fun PageContent(app: StrataApp, page: Page) {
+    val s by app.settings.state.collectAsState()
+    val session by app.store.state.collectAsState()
+    fun set(t: (AppSettings) -> AppSettings) = app.settings.update(t)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 32.dp).widthIn(max = 760.dp)) {
+        when (page) {
+            Page.GENERAL -> General(app, s, session, ::set)
+            Page.TABS -> Tabs(s, ::set)
+            Page.SEARCH -> Search(s, ::set)
+            Page.APPEARANCE -> Appearance(s, ::set)
+            Page.LINKS -> Links(app, s, session, ::set)
+            Page.SPACES -> Spaces(app, session)
+            Page.SYNC -> SyncSettings(app)
+            Page.PRIVACY -> Privacy(app, s, session, ::set)
+            Page.BLOCKING -> Blocking(app, s, session, ::set)
+            Page.ADVANCED -> Advanced(app, s, ::set)
+            Page.ABOUT -> About(app)
+        }
+    }
+}
+
+@Composable
+private fun General(app: StrataApp, s: AppSettings, session: SessionState, set: ((AppSettings) -> AppSettings) -> Unit) {
+    val context = LocalContext.current
+    Section("Default browser") {
+        ActionItem("Set Strata as default browser", "Open links from other apps in Strata") {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val rm = context.getSystemService(RoleManager::class.java)
+                if (rm.isRoleAvailable(RoleManager.ROLE_BROWSER) && !rm.isRoleHeld(RoleManager.ROLE_BROWSER)) {
+                    (context as? ComponentActivity)?.startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_BROWSER), 1)
+                    return@ActionItem
+                }
+            }
+            context.startActivity(Intent(AndroidSettings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+        }
+    }
+    Section("Startup") {
+        Toggle("Restore tabs and windows", s.restoreSession) { v -> set { it.copy(restoreSession = v) } }
+    }
+    Section("Theme") {
+        Choice("Appearance", listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark"), s.themeMode) { v -> set { it.copy(themeMode = v) } }
+        Divider()
+        Toggle("Always use the compact layout", s.compactLayout, "Use the phone layout even on wide windows") { v -> set { it.copy(compactLayout = v) } }
+    }
+    @Suppress("UNUSED_EXPRESSION") session
+    @Suppress("UNUSED_EXPRESSION") app
+}
+
+@Composable
+private fun Tabs(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) {
+    Section("New tabs") {
+        Toggle("Switch to tabs opened from links", s.switchToNewLinkTabs) { v -> set { it.copy(switchToNewLinkTabs = v) } }
+        Divider()
+        Choice("Open new tabs at", listOf(true to "Top", false to "Bottom"), s.newTabsAtTop) { v -> set { it.copy(newTabsAtTop = v) } }
+    }
+    Section("Memory") {
+        Choice(
+            "Keep tabs loaded",
+            listOf(0 to "Automatic", 3 to "3", 5 to "5", 8 to "8", 12 to "12", 20 to "20"),
+            s.maxLiveTabs,
+            "How many pages stay in memory. Pages that play media, are visible or are set to Keep Loaded never unload.",
+        ) { v -> set { it.copy(maxLiveTabs = v) } }
+    }
+    Section("Archive") {
+        Choice("Keep archived tabs", listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever"), s.archiveRetentionDays) { v ->
+            set { it.copy(archiveRetentionDays = v) }
+        }
+    }
+    Note("Each Space chooses when its open tabs are archived in Spaces → Browsing.")
+    Section("Sidebar widgets") {
+        Toggle("Now Playing", s.showNowPlaying) { v -> set { it.copy(showNowPlaying = v) } }
+    }
+}
+
+@Composable
+private fun Search(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) {
+    Section("Search") {
+        Choice("Default search", SearchEngines.builtIn.map { it.id to it.name }, s.searchEngine) { v -> set { it.copy(searchEngine = v) } }
+        Divider()
+        Toggle("Search suggestions", s.searchSuggestions, "Suggestions send what you type to the search engine.") { v -> set { it.copy(searchSuggestions = v) } }
+    }
+    Note("Private browsing never fetches suggestions. Type a calculation like 24 * 7 in the command palette to see the answer.")
+}
+
+@Composable
+private fun Appearance(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) {
+    Section("Window") {
+        Choice("Sidebar", listOf(SidebarEdge.LEFT to "Left", SidebarEdge.RIGHT to "Right"), s.sidebarEdge) { v -> set { it.copy(sidebarEdge = v) } }
+        Divider()
+        SliderSetting("Sidebar width", s.sidebarWidthDp.toFloat(), 164f..380f, 0, "${s.sidebarWidthDp} dp") { v -> set { it.copy(sidebarWidthDp = v.toInt()) } }
+        Divider()
+        SliderSetting("Window border", s.borderDp.toFloat(), 0f..10f, 9, if (s.borderDp == 0) "Borderless" else "${s.borderDp} dp") { v -> set { it.copy(borderDp = v.toInt()) } }
+        Divider()
+        Toggle("Follow Space accent", s.followSpaceAccent, "Off uses one accent color for tabs, pins and the address field in every Space") { v -> set { it.copy(followSpaceAccent = v) } }
+        if (!s.followSpaceAccent) {
+            Choice("Accent", Palettes.tinctures.map { it to "■" }, s.customAccent ?: 0L) { v -> set { it.copy(customAccent = v) } }
+        }
+        Divider()
+        Toggle("Animate pages when switching Spaces", s.animateSpacePages) { v -> set { it.copy(animateSpacePages = v) } }
+        Divider()
+        Choice("Space icons", listOf(SpaceIconStyle.ICONS to "Icons", SpaceIconStyle.DOTS to "Dots"), s.spaceIconStyle) { v -> set { it.copy(spaceIconStyle = v) } }
+    }
+    Section("Page") {
+        Choice("Default page zoom", WindowController.ZOOM_STEPS.map { it to "$it%" }, s.defaultZoom) { v -> set { it.copy(defaultZoom = v) } }
+    }
+    Section("Tabs and pins") {
+        Choice("Corner radius", listOf(0 to "Square", 6 to "Soft", 10 to "Round", 40 to "Capsule"), s.cornerRadius) { v -> set { it.copy(cornerRadius = v) } }
+        Divider()
+        SliderSetting("Tab size", s.tabScale, 0.6f..1.4f, 7, when { s.tabScale < 0.7f -> "Thin"; s.tabScale < 0.9f -> "Compact"; s.tabScale < 1.1f -> "Default"; s.tabScale < 1.3f -> "Comfortable"; else -> "Large" }) { v ->
+            set { it.copy(tabScale = (Math.round(v * 10) / 10f)) }
+        }
+        Divider()
+        Choice("Spacing", listOf(0f to "None", 0.5f to "Tight", 1f to "Default", 1.5f to "Relaxed"), s.spacing) { v -> set { it.copy(spacing = v) } }
+        Divider()
+        Choice("Pin layout", listOf(PinLayout.GRID to "Balanced rows", PinLayout.LIST to "One per row"), s.pinLayout) { v -> set { it.copy(pinLayout = v) } }
+        Divider()
+        Toggle("Stretch pins to fill the row", s.stretchPins) { v -> set { it.copy(stretchPins = v) } }
+        Divider()
+        Choice("Selected tab", listOf(SelectedTabStyle.WHITE to "White", SelectedTabStyle.MATERIAL to "Material"), s.selectedTabStyle) { v -> set { it.copy(selectedTabStyle = v) } }
+        Divider()
+        SliderSetting("Selected tab opacity", s.selectedTabOpacity, 0.5f..1f, 4, if (s.selectedTabOpacity >= 0.99f) "Opaque" else "${(s.selectedTabOpacity * 100).toInt()}%") { v ->
+            set { it.copy(selectedTabOpacity = v) }
+        }
+        Divider()
+        Toggle("Accent outline on selected tabs", s.accentOutlineSelected) { v -> set { it.copy(accentOutlineSelected = v) } }
+        Divider()
+        Toggle("Website colors for pins", s.websiteColorsForPins) { v -> set { it.copy(websiteColorsForPins = v) } }
+        Divider()
+        Toggle("Dim unloaded tabs", s.dimUnloadedTabs) { v -> set { it.copy(dimUnloadedTabs = v) } }
+    }
+    Section("Address field") {
+        Choice("Address", listOf(AddressStyle.TWO_LINES to "Two lines", AddressStyle.ONE_LINE to "One line", AddressStyle.SITE_ONLY to "Site only"), s.addressStyle) { v ->
+            set { it.copy(addressStyle = v) }
+        }
+        Divider()
+        SliderSetting("Color fill", s.addressFill, 0f..1f, 0, "${(s.addressFill * 100).toInt()}%") { v -> set { it.copy(addressFill = v) } }
+    }
+    Section("Folders") {
+        Toggle("Show folder tab counts", s.showFolderCounts) { v -> set { it.copy(showFolderCounts = v) } }
+    }
+    TextButton(onClick = { set { AppSettings(searchEngine = it.searchEngine, customFilters = it.customFilters, blocking = it.blocking) } }) {
+        Text("Reset All Appearance Settings", color = MaterialTheme.colorScheme.error)
+    }
+}
+
+@Composable
+private fun Links(app: StrataApp, s: AppSettings, session: SessionState, set: ((AppSettings) -> AppSettings) -> Unit) {
+    Section("Links from other apps") {
+        Choice(
+            "Open in",
+            listOf<Pair<String?, String>>(null to "Current Space") + session.orderedSpaces().filter { !it.isPrivate }.map { it.id to it.name },
+            s.openExternalInSpace,
+        ) { v -> set { it.copy(openExternalInSpace = v) } }
+    }
+    Section("Routing") {
+        for (space in session.orderedSpaces().filter { !it.isPrivate }) {
+            var text by remember(space.id) { mutableStateOf(space.settings.routedHosts.joinToString(", ")) }
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text("${space.icon} ${space.name}".trim(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    text, { v ->
+                        text = v
+                        app.store.updateSpaceSettings(space.id) { it.copy(routedHosts = v.split(',', ' ', '\n').map { h -> h.trim().removePrefix("www.").lowercase() }.filter { h -> h.contains('.') }) }
+                    },
+                    placeholder = { Text("e.g. github.com, docs.google.com") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                )
+            }
+        }
+    }
+    Note("Links to these sites from other apps open in that Space. The first matching Space wins.")
+    Section("Peek") {
+        Toggle("Hold a link to Peek", s.peekOnLongPress, "Off shows the link menu instead") { v -> set { it.copy(peekOnLongPress = v) } }
+        Divider()
+        Toggle("Open cross-site links from pinned and saved tabs in Peek", s.peekCrossSiteFromPinned) { v -> set { it.copy(peekCrossSiteFromPinned = v) } }
+    }
+}
+
+@Composable
+private fun Spaces(app: StrataApp, session: SessionState) {
+    val spaces = session.orderedSpaces().filter { !it.isPrivate }
+    Section(null) {
+        spaces.forEachIndexed { i, sp ->
+            val parent = spaces.firstOrNull { it.id != sp.id && it.storageId == sp.storageId && it.storageId == it.id }
+            Row(Modifier.fillMaxWidth().padding(start = if (parent != null) 44.dp else 16.dp, end = 8.dp).height(54.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(sp.icon.ifBlank { "•" }, fontSize = 20.sp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(sp.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        listOfNotNull(
+                            parent?.let { "Sub-Space of ${it.name}" },
+                            "${session.tabsIn(sp.id).size} tabs",
+                            sp.settings.blocking?.let { "Blocking ${it.name.lowercase()}" },
+                        ).joinToString(" · "),
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (i > 0) TextButton(onClick = { app.store.moveSpace(sp.id, i - 1) }) { Text("↑") }
+                if (i < spaces.lastIndex) TextButton(onClick = { app.store.moveSpace(sp.id, i + 1) }) { Text("↓") }
+            }
+            if (i < spaces.lastIndex) Divider()
+        }
+    }
+    Note("Edit a Space's look, search engine, blocking level, cleanup schedule, Sub-Space sharing and lock from its “…” menu → Edit Space in the sidebar.")
+    if (!Profiles.supported) {
+        Note("⚠️ This Android System WebView can't isolate Spaces yet, so they share website data. Update Android System WebView to enable isolation.")
+    }
+}
+
+@Composable
+private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: ((AppSettings) -> AppSettings) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val spaces = session.orderedSpaces().filter { !it.isPrivate }
+    var spaceId by remember { mutableStateOf(spaces.firstOrNull()?.id) }
+    val space = session.space(spaceId) ?: return
+    var confirm by remember { mutableStateOf<String?>(null) }
+    var version by remember { mutableIntStateOf(0) }
+    Section("Space") {
+        Choice("Settings for", spaces.map { it.id to it.name }, space.id) { spaceId = it }
+    }
+    Section("Keep") {
+        Choice("History", listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever"), space.settings.retentionDays) { v ->
+            app.store.updateSpaceSettings(space.id) { it.copy(retentionDays = v) }
+        }
+    }
+    val perms = remember(space.storageId, version) { app.history.allSiteSettings(space.storageId) }
+    Section("Site permissions") {
+        if (perms.isEmpty()) Text("No saved permissions", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        for ((host, list) in perms.groupBy { it.host }) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(host, fontSize = 15.sp)
+                    Text(list.joinToString(" · ") { "${it.key}: ${it.value}" }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = { app.history.clearSiteSettings(space.storageId, host); version++ }) { Text("Remove") }
+            }
+        }
+    }
+    Section("Clear browsing data") {
+        ActionItem("Clear History…", "Other Spaces aren't affected.", danger = true) { confirm = "history" }
+        Divider()
+        ActionItem("Clear Cookies and Site Data…", "You'll be signed out of every site in this Space.", danger = true) { confirm = "cookies" }
+        Divider()
+        ActionItem("Clear Cached Images and Files", null) {
+            scope.launch {
+                withContext(Dispatchers.Main) {
+                    runCatching {
+                        WebView(context).apply { Profiles.apply(this, space) }.also { it.clearCache(true); it.destroy() }
+                    }
+                    app.favicons.clear()
+                }
+            }
+        }
+    }
+    Section("Protection") {
+        Toggle("Strip tracking parameters from links", s.stripTrackingParams) { v -> set { it.copy(stripTrackingParams = v) } }
+        Divider()
+        Toggle("Upgrade connections to HTTPS", s.httpsUpgrade) { v -> set { it.copy(httpsUpgrade = v) } }
+        Divider()
+        Toggle("Send Do Not Track and Global Privacy Control", s.doNotTrack) { v -> set { it.copy(doNotTrack = v) } }
+        Divider()
+        Toggle("Safe Browsing", s.safeBrowsing, "Warn about dangerous sites (Google Safe Browsing)") { v -> set { it.copy(safeBrowsing = v) } }
+        Divider()
+        Toggle("Allow third-party cookies", s.thirdPartyCookies, "Some sign-ins and embeds need them") { v -> set { it.copy(thirdPartyCookies = v) } }
+    }
+    confirm?.let { what ->
+        ConfirmDialog(
+            if (what == "history") "Clear history in ${space.name}?" else "Clear cookies and site data in ${space.name}?",
+            if (what == "history") "Completed visits in this Space (and its Sub-Spaces) are deleted." else "You'll be signed out of every site in this Space.",
+            confirm = "Clear", danger = true,
+            onConfirm = { if (what == "history") app.history.clearHistory(space.storageId) else Profiles.clearData(space) },
+            onDismiss = { confirm = null },
+        )
+    }
+}
+
+@Composable
+private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set: ((AppSettings) -> AppSettings) -> Unit) {
+    val blocked by app.blocker.blockedFlow.collectAsState()
+    var filters by remember { mutableStateOf(s.customFilters) }
+    val prefs = app.getSharedPreferences("strata_blocker", 0)
+    val updated = prefs.getLong("lists_updated_at", 0)
+    Section(null) {
+        Choice(
+            "Blocking", listOf(BlockingLevel.OFF to "Off", BlockingLevel.BALANCED to "Balanced", BlockingLevel.STRICT to "Strict"), s.blocking,
+            when (s.blocking) {
+                BlockingLevel.OFF -> "Strata doesn't block ads or trackers."
+                BlockingLevel.BALANCED -> "Blocks ads and trackers while keeping sites working."
+                BlockingLevel.STRICT -> "Also hides cookie notices and other annoyances. A few sites may not work."
+            },
+        ) { v -> set { it.copy(blocking = v) }; app.blocker.prepare(v) }
+        Divider()
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Shield, null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(10.dp))
+            Text("$blocked ads and trackers blocked so far", fontSize = 14.sp)
+        }
+    }
+    Section("Filter lists") {
+        for ((category, lists) in FilterLists.all.groupBy { it.category }) {
+            Text(category, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, top = 10.dp))
+            for (list in lists) {
+                val inLevel = s.blocking in list.levels
+                Toggle(
+                    list.name, inLevel || list.id in s.extraLists,
+                    if (inLevel) "${list.description} · included in ${s.blocking.name.lowercase()}" else list.description,
+                ) { on ->
+                    if (inLevel) return@Toggle
+                    set { it.copy(extraLists = if (on) it.extraLists + list.id else it.extraLists - list.id) }
+                    if (on) FilterUpdateWorker.runNow(app)
+                    app.blocker.rebuild()
+                }
+            }
+        }
+        Divider()
+        ActionItem("Update Now", if (updated > 0) "Updated ${DateUtils.getRelativeTimeSpanString(updated)}" else "Using the lists bundled with this version") {
+            FilterUpdateWorker.runNow(app)
+        }
+    }
+    Section("My filters") {
+        Column(Modifier.padding(12.dp)) {
+            OutlinedTextField(
+                filters, { filters = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                placeholder = { Text("example.com##.annoying-banner\n||tracker.example^") },
+            )
+            Row {
+                TextButton(onClick = { set { it.copy(customFilters = filters) }; app.blocker.rebuild() }) { Text("Save") }
+                TextButton(onClick = { filters = s.customFilters }) { Text("Revert") }
+            }
+        }
+    }
+    Note("One rule per line, as filter lists write them. Block Element adds its rules here.")
+    val off = remember(session) {
+        session.spaces.flatMap { sp -> app.history.allSiteSettings(sp.storageId).filter { it.key == "blocking" && it.value == "off" }.map { sp to it.host } }.distinctBy { it.second }
+    }
+    Section("Sites with blocking off") {
+        if (off.isEmpty()) Text("None", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        for ((sp, host) in off) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(host, Modifier.weight(1f))
+                TextButton(onClick = { app.history.setSiteSetting(sp.storageId, host, "blocking", null) }) { Text("Turn On") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Advanced(app: StrataApp, s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) {
+    val context = LocalContext.current
+    val json = remember { Json { prettyPrint = true; encodeDefaults = false; ignoreUnknownKeys = true } }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openOutputStream(uri)?.use {
+                it.write(json.encodeToString(SessionState.serializer(), app.store.current.copy(windows = emptyList())).toByteArray())
+            }
+        }
+    }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        runCatching {
+            val text = context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } ?: return@runCatching
+            val imported = json.decodeFromString(SessionState.serializer(), text)
+            app.store.update { cur ->
+                val ids = cur.spaces.map { it.id }.toSet()
+                cur.copy(
+                    spaces = cur.spaces + imported.spaces.filter { it.id !in ids && !it.isPrivate },
+                    tabs = cur.tabs + imported.tabs.filter { t -> cur.tab(t.id) == null && imported.space(t.spaceId)?.isPrivate == false },
+                    folders = cur.folders + imported.folders.filter { f -> cur.folder(f.id) == null },
+                )
+            }
+        }
+    }
+    Section("Pages") {
+        Choice("Desktop site", listOf(DesktopMode.AUTO to "Automatic", DesktopMode.ALWAYS to "Always", DesktopMode.NEVER to "Never"), s.desktopMode,
+            "Automatic requests desktop sites in wide windows and mobile sites in phone-sized windows.") { v -> set { it.copy(desktopMode = v) } }
+        Divider()
+        Toggle("Dark pages", s.forceDarkPages, "Darken pages that have no dark theme (when Strata is dark)") { v -> set { it.copy(forceDarkPages = v) } }
+        Divider()
+        Toggle("Autoplay media", s.autoplay) { v -> set { it.copy(autoplay = v) } }
+        Divider()
+        Toggle("Show link addresses on hover", s.linkStatus) { v -> set { it.copy(linkStatus = v) } }
+        Divider()
+        Toggle("JavaScript", s.javascript) { v -> set { it.copy(javascript = v) } }
+    }
+    Section("Trackpad and mouse") {
+        Toggle("Two-finger swipe to go back and forward", s.trackpadSwipeNavigation) { v -> set { it.copy(trackpadSwipeNavigation = v) } }
+    }
+    Section("Developer") {
+        Toggle("Remote debugging", s.remoteDebugging, "Inspect pages from desktop Chrome at chrome://inspect") { v ->
+            set { it.copy(remoteDebugging = v) }
+            WebView.setWebContentsDebuggingEnabled(v || BuildConfig.DEBUG)
+        }
+    }
+    Section("Import and export") {
+        ActionItem("Export Spaces and Tabs…", "Saves Spaces, pins, saved tabs, folders and open tabs as JSON") { exporter.launch("strata-spaces.json") }
+        Divider()
+        ActionItem("Import Spaces and Tabs…") { importer.launch(arrayOf("application/json")) }
+    }
+}
+
+@Composable
+private fun About(app: StrataApp) {
+    val context = LocalContext.current
+    val webview = remember { runCatching { WebViewCompat.getCurrentWebViewPackage(context) }.getOrNull() }
+    Section(null) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Strata", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Text("Engine: ${webview?.packageName ?: "Android System WebView"} ${webview?.versionName ?: ""}", fontSize = 13.sp)
+            Text("Space isolation: ${if (Profiles.supported) "available" else "needs a newer WebView"}", fontSize = 13.sp)
+            Text("Ad blocking: adblock-rust ${if (app.blocker.available) "loaded" else "unavailable"} · ${app.blocker.ready.value.joinToString { it.name.lowercase() }.ifBlank { "warming up" }}", fontSize = 13.sp)
+        }
+        Divider()
+        ActionItem("Source code and releases") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/MarsInsanity/Browser"))) }
+        Divider()
+        ActionItem("Update Android System WebView") {
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.webview"))) }
+        }
+    }
+    Note("Design and features follow Crest (MPL-2.0). Ad blocking uses Brave's adblock-rust (MPL-2.0) with EasyList, EasyPrivacy and uBlock Origin lists and resources (GPL-3.0). Reader uses Mozilla Readability (Apache-2.0).")
+}

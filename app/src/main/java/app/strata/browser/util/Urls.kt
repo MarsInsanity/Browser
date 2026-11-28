@@ -25,14 +25,18 @@ object Urls {
                 return text
             }
             // "localhost:3000" or "example.com:8080/path" look like a scheme to the regex.
-            if (hostLike.matches(text)) return "https://$text"
+            if (hostLike.matches(text)) return withScheme(text)
             return searchUrl(text, searchTemplate)
         }
-        if (hostLike.matches(text) || Patterns.WEB_URL.matcher(text).matches()) {
-            val local = text.startsWith("localhost") || text.startsWith("127.") || text.startsWith("192.168.") || text.startsWith("10.")
-            return (if (local) "http://" else "https://") + text
-        }
+        if (hostLike.matches(text) || Patterns.WEB_URL.matcher(text).matches()) return withScheme(text)
         return searchUrl(text, searchTemplate)
+    }
+
+    private fun withScheme(text: String): String {
+        val host = text.substringBefore('/').substringBefore(':').lowercase(Locale.ROOT)
+        val local = host == "localhost" || host.endsWith(".local") || host.startsWith("127.") || host.startsWith("192.168.") ||
+            host.startsWith("10.") || Regex("^172\\.(1[6-9]|2\\d|3[01])\\.").containsMatchIn(host)
+        return (if (local) "http://" else "https://") + text
     }
 
     fun searchUrl(query: String, template: String): String =

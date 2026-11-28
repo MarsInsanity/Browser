@@ -137,11 +137,18 @@ class BrowserActivity : ComponentActivity(), WindowHost {
             ACTION_NEW_TAB -> controller.newTab()
             ACTION_NEW_WINDOW -> openWindow(null)
             ACTION_PRIVATE -> if (!controller.isPrivate()) controller.togglePrivate()
+            ACTION_SYNC_SIGNIN -> controller.syncDialog = true
         }
     }
 
     /** Links from other apps: routed Space (by host rule), else the configured or current Space. */
     private fun openExternalLink(url: String) {
+        // "Connect another device" QR codes from Zen/Firefox open the pairing sign-in.
+        if (isPairingLink(url)) {
+            controller.syncPairingUrl = url
+            controller.syncDialog = true
+            return
+        }
         val s = app.store.current
         val host = Urls.host(url)
         val routed = host?.let { h -> s.spaces.firstOrNull { sp -> !sp.isPrivate && sp.settings.routedHosts.any { h == it || h.endsWith(".$it") } } }
@@ -311,6 +318,13 @@ class BrowserActivity : ComponentActivity(), WindowHost {
         const val ACTION_NEW_TAB = "app.strata.browser.NEW_TAB"
         const val ACTION_NEW_WINDOW = "app.strata.browser.NEW_WINDOW"
         const val ACTION_PRIVATE = "app.strata.browser.PRIVATE"
+        const val ACTION_SYNC_SIGNIN = "app.strata.browser.SYNC_SIGNIN"
+
+        fun isPairingLink(url: String): Boolean {
+            val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+            return uri.scheme == "https" && uri.host == "accounts.firefox.com" && uri.path?.startsWith("/pair") == true &&
+                uri.fragment?.contains("channel_id=") == true
+        }
 
         @Suppress("unused")
         private fun unusedIcon(context: Context) = Icon.createWithResource(context, R.mipmap.ic_launcher)

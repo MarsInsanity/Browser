@@ -1,6 +1,352 @@
 package app.strata.browser.sync
 
+import android.content.Context
+import android.os.Build
+import android.util.Log
+import android.widget.Toast
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import app.strata.browser.BuildConfig
 import app.strata.browser.StrataApp
+import app.strata.browser.model.Space
+import app.strata.browser.model.TabKind
+import app.strata.browser.ui.theme.Palettes
+import app.strata.browser.util.Urls
+import app.strata.sync.BookmarkNode
+import app.strata.sync.BookmarkType
+import app.strata.sync.ClientInfo
+import app.strata.sync.EngineStatus
+import app.strata.sync.FxaAccount
+import app.strata.sync.FxaAuth
+import app.strata.sync.LocalData
+import app.strata.sync.LocalTab
+import app.strata.sync.LocalVisit
+import app.strata.sync.OAuthFlow
+import app.strata.sync.RemoteClient
+import app.strata.sync.SyncClient
+import app.strata.sync.SyncException
+import app.strata.sync.SyncOptions
+import app.strata.sync.WebChannelBridge
+import app.strata.sync.ZenItem
+import app.strata.sync.ZenSpaces
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
-/** App-side owner of Firefox Sync (Zen Browser) state. Filled in by the sync integration. */
-class SyncController(private val app: StrataApp)
+data class SyncStatus(val running: Boolean = false, val lastSyncMs: Long = 0, val error: String? = null, val needsSignIn: Boolean = false)
+
+@Serializable
+data class SyncPrefs(
+    val engines: Set<String> = setOf("clients", "tabs", "history", "bookmarks", "spaces"),
+    /** Space whose history is uploaded and receives synced history; null = first Space. */
+    val historySpaceId: String? = null,
+    val deviceName: String? = null,
+    /** Zen space uuid → Strata Space id, so re-importing updates instead of duplicating. */
+    val importedSpaces: Map<String, String> = emptyMap(),
+)
+
+/**
+ * App side of Firefox Sync: keeps the Mozilla account, runs sync passes, polls for tabs sent
+ * from Zen, and imports Zen spaces and bookmarks into Strata.
+ */
+class SyncController(private val app: StrataApp) {
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+    val auth = FxaAuth(http)
+    private val client = SyncClient(http, auth)
+    private val secure = SecureStore(app, "fxa-account")
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutex = Mutex()
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val prefsFile = app.getSharedPreferences("strata_sync", Context.MODE_PRIVATE)
+
+    private val _account = MutableStateFlow(runCatching { secure.read()?.let { FxaAccount.fromJson(it) } }.getOrNull())
+    val account: StateFlow<FxaAccount?> = _account
+
+    private val _status = MutableStateFlow(SyncStatus(lastSyncMs = prefsFile.getLong("last_sync", 0)))
+    val status: StateFlow<SyncStatus> = _status
+
+    private val _clients = MutableStateFlow<List<RemoteClient>>(emptyList())
+    val remoteClients: StateFlow<List<RemoteClient>> = _clients
+
+    private val _zen = MutableStateFlow<ZenSpaces?>(null)
+    val zenSpaces: StateFlow<ZenSpaces?> = _zen
+
+    private val _bookmarks = MutableStateFlow<BookmarkNode?>(null)
+    val bookmarks: StateFlow<BookmarkNode?> = _bookmarks
+
+    private val _prefs = MutableStateFlow(
+        prefsFile.getString("prefs", null)?.let { runCatching { json.decodeFromString(SyncPrefs.serializer(), it) }.getOrNull() } ?: SyncPrefs(),
+    )
+    val prefs: StateFlow<SyncPrefs> = _prefs
+
+    val signedIn: Boolean get() = _account.value != null
+
+    fun updatePrefs(transform: (SyncPrefs) -> SyncPrefs) {
+        _prefs.value = transform(_prefs.value)
+        prefsFile.edit().putString("prefs", json.encodeToString(SyncPrefs.serializer(), _prefs.value)).apply()
+    }
+
+    private fun persist(account: FxaAccount?) {
+        _account.value = account
+        runCatching { secure.write(account?.toJson()) }.onFailure { Log.e(TAG, "Could not store account", it) }
+    }
+
+    val deviceName: String
+        get() = _prefs.value.deviceName ?: "Strata on ${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
+
+    // ---- Sign-in --------------------------------------------------------------------------
+
+    fun beginSignIn(pairingUrl: String? = null): OAuthFlow =
+        if (pairingUrl != null) auth.beginPairingFlow(pairingUrl) else auth.beginOAuthFlow(entrypoint = "strata", email = _account.value?.email)
+
+    fun bridgeFor(flow: OAuthFlow) = WebChannelBridge(flow, supportedEngines = listOf("tabs", "history", "bookmarks", "passwords"), signedInAccount = _account.value)
+
+    suspend fun completeSignIn(flow: OAuthFlow, outcome: WebChannelBridge.Outcome.OAuthCode): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            var acct = auth.completeOAuthFlow(flow, outcome)
+            persist(acct)
+            acct = runCatching { auth.registerOrUpdateDevice(acct, deviceName, "tablet") }.getOrElse { acct }
+            persist(acct)
+            updatePrefs { p -> p.copy(engines = p.engines - outcome.declinedEngines.toSet()) }
+            scheduleBackground()
+            syncNow(manual = true)
+        }
+    }
+
+    fun signOut() {
+        val acct = _account.value ?: return
+        scope.launch {
+            runCatching { client.signOut(acct) }
+            persist(null)
+            _clients.value = emptyList()
+            _zen.value = null
+            _bookmarks.value = null
+            _status.value = SyncStatus()
+            WorkManager.getInstance(app).cancelUniqueWork(WORK)
+        }
+    }
+
+    // ---- Sync -----------------------------------------------------------------------------
+
+    fun syncNow(manual: Boolean = false) {
+        if (_account.value == null) return
+        scope.launch { syncOnce(manual) }
+    }
+
+    suspend fun syncOnce(manual: Boolean) {
+        val acct = _account.value ?: return
+        if (!mutex.tryLock()) return
+        try {
+            _status.value = _status.value.copy(running = true, error = null)
+            val historySpace = historySpace()
+            val unsynced = historySpace?.let { app.history.unsyncedHistory(it.storageId, 400) }.orEmpty()
+            val local = LocalData(
+                deviceName = deviceName,
+                openTabs = localTabs(),
+                historyToUpload = unsynced.map { (item, visits) -> LocalVisit(item.id, item.url, item.title, visits) },
+                historySince = if (acct.sync.lastSyncedAtMs == 0L) System.currentTimeMillis() - 30L * 86_400_000 else null,
+                engines = _prefs.value.engines,
+                clientInfo = ClientInfo(appPackage = app.packageName, device = Build.MODEL, version = BuildConfig.VERSION_NAME),
+            )
+            val sync = SyncClient(http, auth, SyncOptions(ignoreBackoff = manual))
+            val result = sync.sync(acct, local)
+            persist(result.account)
+            _clients.value = result.remoteClients.filter { !it.isStale }
+            if (result.engineStatus["spaces"] != EngineStatus.UNCHANGED) result.zenSpaces?.let { _zen.value = it }
+            if (result.engineStatus["bookmarks"] != EngineStatus.UNCHANGED) result.bookmarks?.let { _bookmarks.value = it }
+            historySpace?.let { sp ->
+                for (v in result.remoteHistory) app.history.mergeRemoteVisit(sp.storageId, v.url, v.title, v.lastVisitMs)
+                app.history.markSynced(result.uploadedHistoryIds)
+            }
+            for (cmd in result.clientCommands) {
+                if (cmd.command == "logout") { persist(null); break }
+            }
+            val now = System.currentTimeMillis()
+            prefsFile.edit().putLong("last_sync", now).apply()
+            _status.value = SyncStatus(lastSyncMs = now, error = result.errors.firstOrNull())
+            pollCommands()
+        } catch (e: SyncException) {
+            e.account?.let { persist(it) }
+            _status.value = _status.value.copy(
+                running = false,
+                needsSignIn = e is SyncException.AuthRequired,
+                error = when (e) {
+                    is SyncException.AuthRequired -> "Sign in again to keep syncing."
+                    is SyncException.SetupRequired -> "Open Zen and turn on Sync to finish setting up."
+                    is SyncException.Backoff -> "The sync server asked to wait a while."
+                    is SyncException.Network -> "Couldn't reach the sync server."
+                    else -> e.message ?: "Sync failed"
+                },
+            )
+        } catch (t: Throwable) {
+            Log.e(TAG, "Sync failed", t)
+            _status.value = _status.value.copy(running = false, error = t.message ?: "Sync failed")
+        } finally {
+            _status.value = _status.value.copy(running = false)
+            mutex.unlock()
+        }
+    }
+
+    /** Opens tabs sent from Zen ("Send tab to device"). */
+    suspend fun pollCommands() {
+        val acct = _account.value ?: return
+        val (tabs, updated) = runCatching { auth.pollDeviceCommands(acct) }.getOrNull() ?: return
+        persist(updated)
+        if (tabs.isEmpty()) return
+        withContext(Dispatchers.Main) {
+            val space = historySpace() ?: app.store.current.orderedSpaces().firstOrNull { !it.isPrivate } ?: return@withContext
+            for (t in tabs) {
+                if (Urls.isHttp(t.url)) app.store.openTab(space.id, t.url, TabKind.TEMP, title = t.title, nextToOpener = false)
+            }
+            Toast.makeText(app, if (tabs.size == 1) "Tab received from another device" else "${tabs.size} tabs received", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun onForeground() {
+        if (_account.value == null) return
+        val last = _status.value.lastSyncMs
+        if (System.currentTimeMillis() - last > 10 * 60_000) syncNow() else scope.launch { pollCommands() }
+    }
+
+    private fun historySpace(): Space? {
+        val s = app.store.current
+        return s.space(_prefs.value.historySpaceId) ?: s.orderedSpaces().firstOrNull { !it.isPrivate }
+    }
+
+    private fun localTabs(): List<LocalTab> {
+        val s = app.store.current
+        val private = s.spaces.filter { it.isPrivate }.map { it.id }.toSet()
+        return s.tabs.asSequence()
+            .filter { it.spaceId !in private && Urls.isHttp(it.url) }
+            .sortedByDescending { it.lastActiveAt }
+            .take(200)
+            .map { LocalTab(title = it.displayTitle.take(200), urlHistory = listOf(it.url), icon = null, lastUsedMs = it.lastActiveAt, pinned = it.kind == TabKind.PIN) }
+            .toList()
+    }
+
+    fun scheduleBackground() {
+        val req = PeriodicWorkRequestBuilder<SyncWorker>(30, TimeUnit.MINUTES)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .build()
+        runCatching { WorkManager.getInstance(app).enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, req) }
+    }
+
+    // ---- Imports --------------------------------------------------------------------------
+
+    /**
+     * Mirrors Zen's spaces into Strata: each Zen space becomes a Space (spaces in the same Zen
+     * container share website data, like Sub-Spaces), pinned tabs become saved tabs (with folders
+     * and splits), and essentials become pins. Re-importing adds what's missing.
+     */
+    fun importZenSpaces(): Int {
+        val zen = _zen.value ?: return 0
+        val store = app.store
+        val order = zen.layout?.spaces.orEmpty()
+        val spaces = zen.spaces.sortedBy { order.indexOf(it.uuid).let { i -> if (i < 0) Int.MAX_VALUE else i } }
+        val containerStorage = mutableMapOf<String, String>()
+        var imported = 0
+        spaces.forEachIndexed { index, zs ->
+            val existingId = _prefs.value.importedSpaces[zs.uuid]?.takeIf { store.current.space(it) != null }
+            val space = existingId?.let { store.current.space(it) } ?: run {
+                val icon = zs.icon?.takeIf { it.isNotBlank() && !it.startsWith("chrome:") && !it.contains("/") } ?: "✦"
+                val sharedWith = zs.containerGuid?.let { containerStorage[it] }
+                store.createSpace(zs.name.ifBlank { "Zen Space" }, icon, Palettes.themeFor(Palettes.all[(index + 3) % Palettes.all.size]), shareStorageWith = sharedWith)
+                    .also { sp -> updatePrefs { p -> p.copy(importedSpaces = p.importedSpaces + (zs.uuid to sp.id)) } }
+            }
+            zs.containerGuid?.let { containerStorage.putIfAbsent(it, space.id) }
+            val existingUrls = store.current.tabsIn(space.id).map { it.url }.toMutableSet()
+            for (t in zen.essentials(zs.containerGuid)) {
+                if (Urls.isHttp(t.url) && existingUrls.add(t.url)) { store.openTab(space.id, t.url, TabKind.PIN, title = t.label); imported++ }
+            }
+            fun addItems(items: List<ZenItem>, folderId: String?) {
+                for (item in items) when (item) {
+                    is ZenItem.Tab -> if (Urls.isHttp(item.tab.url) && existingUrls.add(item.tab.url)) {
+                        store.openTab(space.id, item.tab.url, TabKind.SAVED, title = item.tab.label, folderId = folderId); imported++
+                    }
+                    is ZenItem.Folder -> {
+                        val f = store.current.folders.firstOrNull { it.spaceId == space.id && it.name == item.folder.name && it.parentId == folderId }
+                            ?: store.createFolder(space.id, item.folder.name.ifBlank { "Folder" }, folderId)
+                        addItems(zen.folderItems(item.folder.folderId), f.id)
+                    }
+                    is ZenItem.Split -> {
+                        val ids = item.split.tabs.mapNotNull { id -> zen.tabs.firstOrNull { it.tabId == id } }
+                            .filter { Urls.isHttp(it.url) && existingUrls.add(it.url) }
+                            .map { store.openTab(space.id, it.url, TabKind.SAVED, title = it.label, folderId = folderId).id }
+                        imported += ids.size
+                        if (ids.size >= 2) store.createSplit(ids)
+                    }
+                }
+            }
+            addItems(zen.pinnedItems(zs.uuid), null)
+            for (t in zen.normalTabs(zs.uuid)) {
+                if (Urls.isHttp(t.url) && existingUrls.add(t.url)) { store.openTab(space.id, t.url, TabKind.TEMP, title = t.label); imported++ }
+            }
+        }
+        return imported
+    }
+
+    /** Copies Zen/Firefox bookmarks into a saved "Zen Bookmarks" folder of [spaceId]. */
+    fun importBookmarks(spaceId: String): Int {
+        val root = _bookmarks.value ?: return 0
+        val store = app.store
+        var count = 0
+        val top = store.createFolder(spaceId, "Zen Bookmarks")
+        fun walk(node: BookmarkNode, folderId: String) {
+            for (child in node.children) {
+                if (count >= 2000) return
+                when (child.type) {
+                    BookmarkType.BOOKMARK -> child.url?.takeIf { Urls.isHttp(it) }?.let { url ->
+                        store.openTab(spaceId, url, TabKind.SAVED, title = child.title ?: url, folderId = folderId); count++
+                    }
+                    BookmarkType.FOLDER -> if (child.children.isNotEmpty()) {
+                        val f = store.createFolder(spaceId, child.title?.ifBlank { null } ?: folderName(child.guid), folderId)
+                        store.updateFolder(f.id) { it.copy(expanded = false) }
+                        walk(child, f.id)
+                    }
+                    else -> {}
+                }
+            }
+        }
+        walk(root, top.id)
+        return count
+    }
+
+    private fun folderName(guid: String) = when {
+        guid.startsWith("toolbar") -> "Bookmarks Toolbar"
+        guid.startsWith("menu") -> "Bookmarks Menu"
+        guid.startsWith("unfiled") -> "Other Bookmarks"
+        guid.startsWith("mobile") -> "Mobile Bookmarks"
+        else -> "Folder"
+    }
+
+    class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+        override suspend fun doWork(): Result {
+            val app = applicationContext as StrataApp
+            app.sync.syncOnce(manual = false)
+            return Result.success()
+        }
+    }
+
+    companion object {
+        private const val TAG = "StrataSync"
+        private const val WORK = "firefox-sync"
+    }
+}
