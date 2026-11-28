@@ -239,7 +239,8 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     val focused = c.focusedTabId()
     if (q.isEmpty()) {
         val recent = s.tabsIn(space.id).filter { it.id != focused && it.url != Urls.NEW_TAB }.sortedByDescending { it.lastActiveAt }.take(5)
-        val actions = paletteActions(c).filter { it.name in setOf("Reopen Closed Tab", "Show History", "Show Downloads", "New Window", "Show or Hide Sidebar") }
+        // The first three in the design's priority order (New Window, Reopen Closed Tab, Show History).
+        val actions = paletteActions(c).filter { it.name in setOf("Reopen Closed Tab", "Show History", "Show Downloads", "New Window", "Show or Hide Sidebar") }.take(3)
         return listOfNotNull(
             PaletteSection("Recent Tabs", recent.map { PaletteItem.SwitchTab(it, null) }).takeIf { recent.isNotEmpty() },
             PaletteSection("Actions", actions),

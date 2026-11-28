@@ -737,4 +737,11 @@ class ParityTest {
         compose.onAllNodesWithText("Turn On")[0].performScrollTo().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("video.test").fetchSemanticsNodes().size == 1 }
     }
+
+    @Test
+    fun beforeTypingThePaletteOffersThreeActions() {
+        val c = WindowController(app, "parity-resting-actions")
+        val actions = buildSections(c, "", emptyList(), emptyList()).single { it.title == "Actions" }.items
+        assertEquals(listOf("New Window", "Reopen Closed Tab", "Show History"), actions.map { (it as PaletteItem.Action).name })
+    }
 }
