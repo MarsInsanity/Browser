@@ -281,12 +281,15 @@
       hideSheet().set(hide.map(hideRule).filter(Boolean));
     }
     // The top frame (and same-origin frames) get scriptlets from the native per-navigation
-    // injection, which is not subject to the page's CSP. Cross-origin frames run them here.
+    // injection, which is not subject to the page's CSP. Cross-origin frames run them here. One
+    // whose origin also has a native registration (an embed of a site visited earlier) gets both:
+    // whichever copy runs first sets the flag (TabEngine.runOnce wraps the native one the same way).
     if (res.script && !sameOriginAsTop()) {
-      try { (0, Function)(res.script)(); } catch (e) {
+      const once = "(function(){if(window['__BRIDGE__sl'])return;Object.defineProperty(window,'__BRIDGE__sl',{value:1});\n" + res.script + '\n})();';
+      try { (0, Function)(once)(); } catch (e) {
         try {
           const s = document.createElement('script');
-          s.textContent = res.script;
+          s.textContent = once;
           whenRoot(() => { root().appendChild(s); s.remove(); });
         } catch (e2) {}
       }

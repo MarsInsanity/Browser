@@ -153,6 +153,18 @@ class BlockingTest {
     }
 
     @Test
+    fun scriptletsRunOnceInAFrameThatGetsBothCopies() {
+        // A cross-origin frame whose origin has a native registration also runs content.js's copy:
+        // both are wrapped in the same once-guard (checked in Chromium; here, that they match).
+        val wrapped = TabEngine.runOnce("CODE", "__BRIDGE__")
+        val (before, after) = wrapped.substringBefore("CODE") to wrapped.substringAfter("CODE")
+        val js = app.assets.open("js/content.js").bufferedReader().use { it.readText() }
+        val expected = "\"${before.replace("\n", "\\n")}\" + res.script + '${after.replace("\n", "\\n")}'"
+        org.junit.Assert.assertTrue("content.js wraps its copy as TabEngine.runOnce does: $expected", js.contains(expected))
+        org.junit.Assert.assertTrue(wrapped.startsWith("(function(){if(window['__BRIDGE__sl'])return;"))
+    }
+
+    @Test
     fun aNewDocumentIsMatchedAgainstItselfFromItsFirstRequest() {
         val (s, wv) = openPage("https://news.test/", "blocking-context")
         val client = shadowOf(wv).webViewClient

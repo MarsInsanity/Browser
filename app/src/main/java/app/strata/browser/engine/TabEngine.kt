@@ -568,7 +568,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             existing?.second?.let { runCatching { it.remove() } }
             // Labelled with the generation the bundle really came from (a list update may be installing).
             val (code, generation) = app.blocker.scriptletBundle(level, "$origin/")
-            val handler = if (code.isEmpty()) null else runCatching { WebViewCompat.addDocumentStartJavaScript(wv, code, setOf(origin)) }.getOrNull()
+            val handler = if (code.isEmpty()) null else runCatching { WebViewCompat.addDocumentStartJavaScript(wv, runOnce(code), setOf(origin)) }.getOrNull()
             if (code.isNotEmpty() && handler == null) continue // failed: try again on the next navigation
             s.scriptlets[origin] = "$level|$generation" to handler // an empty bundle is remembered too
             if (handler != null && origin == own) added = true
@@ -1347,7 +1347,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 // Old WebView: inject as early as we can (after commit).
                 view.evaluateJavascript(contentScript, null)
                 val code = app.blocker.scriptlets(s.levelCache, url)
-                if (code.isNotEmpty()) view.evaluateJavascript(code, null)
+                if (code.isNotEmpty()) view.evaluateJavascript(runOnce(code), null)
             }
             app.store.updateTab(s.tabId) { it.copy(url = url) }
         }
@@ -1679,6 +1679,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             if (stripped == host || !stripped.contains('.')) return url
             return uri.buildUpon().encodedAuthority(stripped + if (uri.port != -1) ":${uri.port}" else "").build().toString()
         }
+
+        /**
+         * A scriptlet bundle that runs at most once per frame. A cross-origin frame whose origin also
+         * has a native registration gets the bundle from it and from content.js's fallback, which
+         * wraps its copy the same way: whichever runs first sets the flag.
+         */
+        fun runOnce(code: String, name: String = JsBridge.NAME): String =
+            "(function(){if(window['${name}sl'])return;Object.defineProperty(window,'${name}sl',{value:1});\n$code\n})();"
 
         private const val MEDIA_GRACE_MS = 30_000L
         private const val BLOCKER_WAIT_MS = 4000L
