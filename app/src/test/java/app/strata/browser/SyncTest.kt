@@ -60,9 +60,24 @@ class SyncTest {
         store.openTab(space.id, "https://example.com/reset?token=secret", TabKind.TEMP, hidden = true)
         store.openTab(private.id, "https://example.com/private", TabKind.TEMP)
 
-        val urls = app.sync.localTabs().flatMap { it.urlHistory }
+        val urls = runBlocking { app.sync.localTabs() }.flatMap { it.urlHistory }
         assertTrue(urls.contains("https://example.com/open"))
         assertEquals(emptyList<String>(), urls.filter { "secret" in it || "private" in it })
+    }
+
+    @Test
+    fun theTabsRecordHasOpenTabsNotTheSavedLibrary() {
+        val store = app.store
+        val space = store.current.orderedSpaces().first { !it.isPrivate }
+        store.openTab(space.id, "https://example.com/open", TabKind.TEMP)
+        // An imported library (bookmarks, Zen pins) is newer than the open tab but was never opened here.
+        val bookmarks = (1..20).map { store.openTab(space.id, "https://example.com/bookmark$it", TabKind.SAVED) }
+        store.openTab(space.id, "https://example.com/pin", TabKind.PIN)
+        // A saved tab in use has left its home page.
+        store.updateTab(bookmarks[0].id) { it.copy(url = "https://example.com/bookmark1/article") }
+
+        val urls = runBlocking { app.sync.localTabs() }.flatMap { it.urlHistory }.toSet()
+        assertEquals(setOf("https://example.com/open", "https://example.com/bookmark1/article"), urls.filter { "example.com" in it }.toSet())
     }
 
     @Test

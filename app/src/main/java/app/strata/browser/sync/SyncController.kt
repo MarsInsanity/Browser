@@ -389,12 +389,17 @@ class SyncController(private val app: StrataApp) {
         return s.space(id)?.takeIf { !it.isPrivate }
     }
 
-    /** This tablet's tabs for the tabs record: never private Spaces or (hidden) Custom Tab pages. */
-    internal fun localTabs(): List<LocalTab> {
+    /**
+     * This tablet's open tabs for the tabs record: never private Spaces or (hidden) Custom Tab pages, and pins and
+     * saved tabs only while open (loaded, or away from their home page). An unopened saved tab is a bookmark, not an
+     * open tab, and imported bookmarks or Zen pins would otherwise push the real open tabs out of the record.
+     */
+    internal suspend fun localTabs(): List<LocalTab> = withContext(Dispatchers.Main.immediate) { // the engine is main-thread state
         val s = app.store.current
         val private = s.spaces.filter { it.isPrivate }.map { it.id }.toSet()
-        return s.tabs.asSequence()
+        s.tabs.asSequence()
             .filter { !it.hidden && it.spaceId !in private && Urls.isHttp(it.url) }
+            .filter { it.kind == TabKind.TEMP || it.url != (it.homeUrl ?: it.url) || app.engine.isLoaded(it.id) }
             .sortedByDescending { it.lastActiveAt }
             .take(200)
             .map { LocalTab(title = it.displayTitle.take(200), urlHistory = listOf(it.url), icon = null, lastUsedMs = it.lastActiveAt, pinned = it.kind == TabKind.PIN) }
