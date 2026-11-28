@@ -993,13 +993,9 @@ private fun BottomChrome(c: WindowController) {
     // Same fill and corner radius as the address field and the Space switcher.
     val capsule = Modifier.clip(RoundedCornerShape(m.rowCorner)).background(colors.content.copy(alpha = 0.09f)).padding(2.dp)
     Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(capsule) {
-            if (!c.compact) ChromeButton(Icons.AutoMirrored.Rounded.ViewSidebar, if (c.window().sidebarVisible) "Hide Sidebar" else "Dock Sidebar", { c.toggleSidebar(hint = true) })
-            var newMenu by remember { mutableStateOf(false) }
-            Box {
-                ChromeButton(Icons.Rounded.Add, "New Tab", { c.newTab() }, onLongPress = { newMenu = true })
-                NewMenu(c, newMenu) { newMenu = false }
-            }
+        // New tabs (and, held, new windows) come from the list's "+ New Tab" row.
+        if (!c.compact) Row(capsule) {
+            ChromeButton(Icons.AutoMirrored.Rounded.ViewSidebar, if (c.window().sidebarVisible) "Hide Sidebar" else "Dock Sidebar", { c.toggleSidebar(hint = true) })
         }
         Spacer(Modifier.weight(1f))
         Row(capsule) {

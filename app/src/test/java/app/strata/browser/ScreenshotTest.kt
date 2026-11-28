@@ -193,16 +193,16 @@ class ScreenshotTest {
     fun newTabButtonOffersNewWindows() {
         val c = seeded()
         compose.setContent { BrowserScreen(c) }
-        // The sidebar's "+ New Tab" row and the bottom bar's + button both offer the menu.
-        for (i in 0..1) {
-            compose.onAllNodesWithContentDescription("New Tab")[i].performTouchInput { longClick() }
-            compose.waitForIdle()
-            compose.onNodeWithText("New Window").assertExists()
-            compose.onNodeWithText("New Private Window").assertExists()
-            androidx.test.espresso.Espresso.pressBack()
-            compose.waitForIdle()
-            compose.onNodeWithText("New Private Window").assertDoesNotExist()
-        }
+        // The sidebar's "+ New Tab" row is the one New Tab control (no second + in the bottom bar),
+        // and holding it offers new windows.
+        compose.onAllNodesWithContentDescription("New Tab").assertCountEquals(1)
+        compose.onNodeWithContentDescription("New Tab").performTouchInput { longClick() }
+        compose.waitForIdle()
+        compose.onNodeWithText("New Window").assertExists()
+        compose.onNodeWithText("New Private Window").assertExists()
+        androidx.test.espresso.Espresso.pressBack()
+        compose.waitForIdle()
+        compose.onNodeWithText("New Private Window").assertDoesNotExist()
     }
 
     @Test
