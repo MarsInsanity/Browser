@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Lock
@@ -178,6 +180,11 @@ private fun Toolbar(c: WindowController, cfg: CustomTabConfig, session: app.stra
                     DropdownMenuItem(text = { Text(item.label) }, onClick = act { c.activity?.sendCustomTabAction(item, url) })
                 }
                 if (cfg.menuItems.isNotEmpty()) HorizontalDivider()
+                // The sheet otherwise only grows or shrinks by dragging its toolbar.
+                if (cfg.partial) {
+                    if (c.customTabExpanded) MenuEntry("Collapse", Icons.Rounded.CloseFullscreen, onClick = act { c.activity?.setCustomTabExpanded(false) })
+                    else MenuEntry("Expand", Icons.Rounded.OpenInFull, onClick = act { c.activity?.setCustomTabExpanded(true) })
+                }
                 MenuEntry("Open in Strata", Icons.Rounded.OpenInBrowser, onClick = act { c.openCustomTabInBrowser() })
                 MenuEntry("Copy Link", Icons.Rounded.ContentCopy, onClick = act { c.copyLink() })
                 if (!cfg.showShare) MenuEntry("Share…", Icons.Rounded.Share, onClick = act { c.share() })

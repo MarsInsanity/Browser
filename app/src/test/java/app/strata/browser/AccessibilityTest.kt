@@ -555,6 +555,28 @@ class AccessibilityTest {
     }
 
     @Test
+    fun aCustomTabSheetExpandsAndCollapsesFromItsMenu() {
+        val intent = androidx.browser.customtabs.CustomTabsIntent.Builder().setInitialActivityHeightPx(900).build().intent
+            .setData(android.net.Uri.parse("https://github.com/explore")).setPackage(app.packageName)
+        val built = org.robolectric.Robolectric.buildActivity(CustomTabActivity::class.java, intent).setup()
+        try {
+            val c = built.get().controller
+            org.junit.Assert.assertTrue(c.customTab!!.partial)
+            // Not only by dragging the toolbar: from More, for TalkBack, Switch Access and keyboards.
+            compose.onNodeWithContentDescription("More").performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithText("Expand").performClick()
+            compose.waitForIdle()
+            org.junit.Assert.assertTrue(c.customTabExpanded)
+            compose.onNodeWithContentDescription("More").performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithText("Collapse").performClick()
+            compose.waitForIdle()
+            org.junit.Assert.assertFalse(c.customTabExpanded)
+        } finally {
+            built.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun slidersSayWhatTheySetAndTheirValue() {
         compose.setContent { SettingsRoot(app, Page.APPEARANCE) {} }
         val width = app.settings.state.value.sidebarWidthDp
