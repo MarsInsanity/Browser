@@ -1156,6 +1156,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             if (!request.isRedirect) {
                 s.externalAllowedChain = request.hasGesture()
                 s.modeSwitchedInChain = false
+                s.upgradedInChain.clear()
+                s.strippedInChain.clear()
             }
             when (scheme) {
                 "http", "https" -> {
@@ -1163,14 +1165,23 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     val level = levelFor(s.tabId, url)
                     if (prefs.stripTrackingParams && level != BlockingLevel.OFF) {
                         val v = app.blocker.match(level, url, url, AdblockNative.TYPE_DOCUMENT)
-                        if (v != null && v.startsWith("W")) {
-                            view.loadUrl(v.substring(1))
+                        // Once per address in a navigation: a server that redirects back with the
+                        // parameter would otherwise loop forever.
+                        if (v != null && v.startsWith("W") && s.strippedInChain.add(v.substring(1))) {
+                            view.loadUrl(v.substring(1), extraHeaders())
                             return true
                         }
                     }
-                    if (prefs.httpsUpgrade && scheme == "http" && Urls.host(url)?.let { !it.endsWith(".local") && it != "localhost" && !it[0].isDigit() } == true) {
-                        view.loadUrl("https://" + url.removePrefix("http://"))
-                        return true
+                    val plainHost = Urls.host(url)
+                    if (prefs.httpsUpgrade && scheme == "http" && plainHost?.let { !it.endsWith(".local") && it != "localhost" && !it[0].isDigit() } == true) {
+                        // A site that sends https back to http has no working HTTPS: stay on http.
+                        if (request.isRedirect && plainHost in s.upgradedInChain) s.httpOnlyHosts += plainHost
+                        if (plainHost !in s.httpOnlyHosts) {
+                            s.upgradedInChain += plainHost
+                            s.upgradedFrom = url
+                            view.loadUrl("https://" + url.removePrefix("http://"), extraHeaders())
+                            return true
+                        }
                     }
                     // Cross-site links from pinned and saved tabs open in Peek.
                     val tab = app.store.current.tab(s.tabId)
@@ -1249,6 +1260,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
             s.freshPopup = null
+            s.upgradedFrom = null
             s.url = url
             s.pageUrlForBlocking = url
             s.canGoBack = view.canGoBack()
@@ -1267,11 +1279,32 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             if (!request.isForMainFrame) return
             val code = if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_RESOURCE_ERROR_GET_CODE)) error.errorCode else 0
             if (code == ERROR_UNSUPPORTED_SCHEME) return
+            if (fallBackToHttp(view, request.url.toString(), code)) return
             s.error = PageError.Network(code, error.description?.toString() ?: "", request.url.toString())
             s.loading = false
         }
 
+        /**
+         * An address Strata upgraded to https (not one the site or the user chose) failed over HTTPS:
+         * load the http:// original once, as Chrome's HTTPS-Upgrades does.
+         */
+        private fun fallBackToHttp(view: WebView, failed: String, code: Int): Boolean {
+            val original = s.upgradedFrom ?: return false
+            if (!failed.startsWith("https://") || Urls.host(failed) != Urls.host(original)) return false
+            if (code != Int.MIN_VALUE && code !in setOf(ERROR_CONNECT, ERROR_FAILED_SSL_HANDSHAKE, ERROR_TIMEOUT, ERROR_UNKNOWN)) return false
+            s.upgradedFrom = null
+            Urls.host(original)?.let { s.httpOnlyHosts += it }
+            main.post { view.loadUrl(original, extraHeaders()) }
+            return true
+        }
+
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            // An upgraded address whose certificate is bad: the site's http:// page, without a warning
+            // (the user never asked for https).
+            if (fallBackToHttp(view, error.url ?: "", Int.MIN_VALUE)) {
+                handler.cancel()
+                return
+            }
             s.prompt = PagePrompt.SslError(error.url ?: s.url, error.primaryError, error.certificate) { proceed ->
                 s.prompt = null
                 // The site loads, but it is no longer shown as secure (no lock).

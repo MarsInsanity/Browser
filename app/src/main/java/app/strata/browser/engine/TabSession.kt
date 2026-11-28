@@ -128,6 +128,13 @@ class TabSession(val tabId: String) {
     internal var freshPopup: Boolean? = null
     /** Downloads the current page started (the first goes through; more without a tap ask first). */
     internal var downloadsThisPage = 0
+    /** HTTPS upgrades and tracking-parameter strips made in the current navigation (loop guards). */
+    internal val upgradedInChain = HashSet<String>()
+    internal val strippedInChain = HashSet<String>()
+    /** The http:// address last upgraded to https, to fall back to when HTTPS doesn't work. */
+    internal var upgradedFrom: String? = null
+    /** Hosts without working HTTPS (they redirect back to http, or refuse it): never upgraded again. */
+    internal val httpOnlyHosts = HashSet<String>()
     /** JavaScript dialogs the current page showed, and whether the user stopped it from showing more. */
     internal var jsDialogs = 0
     internal var dialogsSuppressed = false

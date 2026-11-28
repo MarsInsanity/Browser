@@ -688,4 +688,27 @@ class SiteCompatTest {
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
     }
+
+    @Test
+    fun httpsUpgradesAndParameterStripsNeverLoop() {
+        app.settings.update { it.copy(httpsUpgrade = true) }
+        val host = TestHost("upgrade-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://example.com/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val wv = app.engine.session(tab.id).webView!!
+        val client = shadowOf(wv).webViewClient
+
+        // A link to http is upgraded.
+        assertEquals(true, client.shouldOverrideUrlLoading(wv, request("http://old.example/page", redirect = false, gesture = true)))
+        assertEquals("https://old.example/page", shadowOf(wv).lastLoadedUrl)
+        // The site redirects https back to http: it stays on http instead of looping.
+        assertEquals(false, client.shouldOverrideUrlLoading(wv, request("http://old.example/page", redirect = true, gesture = true)))
+        assertEquals("and later links aren't upgraded again", false, client.shouldOverrideUrlLoading(wv, request("http://old.example/other", redirect = false, gesture = true)))
+
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+        app.settings.update { it.copy(httpsUpgrade = false) }
+    }
 }
