@@ -204,6 +204,14 @@
     }
     if (!rules.length) return;
 
+    // A feed item's textContent is costly: computed once per pass, however many rules look at it.
+    let texts = new Map();
+    const textOf = (n) => {
+      let t = texts.get(n);
+      if (t === undefined) { t = n.textContent || ''; texts.set(n, t); }
+      return t;
+    };
+
     const textMatcher = (arg) => {
       if (arg.length > 2 && arg.startsWith('/') && arg.lastIndexOf('/') > 0) {
         const end = arg.lastIndexOf('/');
@@ -305,7 +313,7 @@
         }
         case 'has-text': {
           const m = textMatcher(op.arg);
-          for (const n of nodes || []) if (m(n.textContent || '')) out.add(n);
+          for (const n of nodes || []) if (m(textOf(n))) out.add(n);
           break;
         }
         case 'upward': {
@@ -322,7 +330,7 @@
         }
         case 'min-text-length': {
           const k = parseInt(op.arg, 10) || 0;
-          for (const n of nodes || []) if ((n.textContent || '').length >= k) out.add(n);
+          for (const n of nodes || []) if (textOf(n).length >= k) out.add(n);
           break;
         }
         case 'matches-css': case 'matches-css-before': case 'matches-css-after': {
@@ -351,6 +359,7 @@
     };
 
     const apply = () => {
+      texts = new Map();
       for (const rule of rules) {
         if (!Array.isArray(rule.selector)) continue;
         let nodes = null;
@@ -370,6 +379,7 @@
           else if (action.type === 'remove-class') n.classList.remove(action.arg);
         }
       }
+      texts = new Map();
     };
 
     let queued = false;
@@ -379,10 +389,15 @@
       queued = true;
       setTimeout(() => { queued = false; apply(); }, 120);
     };
-    document.addEventListener('DOMContentLoaded', () => {
+    const start = () => {
       apply();
-      new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
-    });
+      // Only additions can bring new matches; removals include our own :remove() actions.
+      new MutationObserver((records) => { if (records.some((r) => r.addedNodes.length)) schedule(); })
+        .observe(document.documentElement, { childList: true, subtree: true });
+    };
+    // content.js can also run after parsing (the evaluateJavascript fallback of old WebViews).
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+    else start();
   }
 
   function generic(exceptions) {
