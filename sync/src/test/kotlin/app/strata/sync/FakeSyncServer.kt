@@ -52,6 +52,8 @@ class FakeSyncServer : Dispatcher() {
     var tokenServerHits = 0
     var deviceRegistrations = mutableListOf<JsonObject>()
     var hawkFailures = 0
+    /** Paths (without the query) whose requests lose their connection, as on a network drop. */
+    var dropConnection: ((path: String) -> Boolean)? = null
 
     fun start(): FakeSyncServer {
         server.dispatcher = this
@@ -134,6 +136,7 @@ class FakeSyncServer : Dispatcher() {
         val path = request.path ?: "/"
         requests += Req(request.method ?: "", path, request.headers, body)
         val p = path.substringBefore('?')
+        if (dropConnection?.invoke(p) == true) return MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST)
         when {
             p == "/auth/v1/oauth/token" -> json(200, """{"access_token":"at-${tick()}","token_type":"bearer","expires_in":3600,"scope":"$OLDSYNC_SCOPE"}""")
             p == "/auth/v1/account/device" -> {

@@ -257,6 +257,19 @@ class SyncClientTest {
         assertEquals(emptyList<RemoteVisit>(), again.remoteHistory)
     }
 
+    @Test fun aNetworkDropMidPassEndsItAsANetworkError() = runBlocking {
+        populateZenAccount()
+        fake.dropConnection = { it.contains("/storage/history") }
+        try {
+            client.sync(fake.account(), localData())
+            fail("a pass that lost its connection must not report itself as synced")
+        } catch (e: SyncException.Network) {
+            // What the engines before it got is kept.
+            assertNotNull(e.account?.sync?.engines?.get("clients")?.lastSync)
+        }
+        assertTrue("no engine after it waits for its own timeout", fake.requests.none { it.path.contains("/storage/passwords") || it.path.contains("/storage/spaces") })
+    }
+
     @Test fun missingCryptoKeysRefusesWithoutWriting() = runBlocking {
         fake.setupMetaAndKeys(withKeys = false)
         fake.putRecord("clients", """{"id":"zenClient001","name":"Zen","type":"desktop","fxaDeviceId":"z","commands":[]}""")

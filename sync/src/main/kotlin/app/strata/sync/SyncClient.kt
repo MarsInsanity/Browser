@@ -293,6 +293,10 @@ private class SyncPass(
             throw e
         } catch (e: SyncException.UpgradeRequired) {
             throw e
+        } catch (e: java.io.IOException) {
+            // The connection dropped: end the pass (as a Network error, keeping what it got) rather than have every
+            // engine after this one wait out its own timeouts and the pass then report itself as synced.
+            throw e
         } catch (e: Exception) {
             status[name] = EngineStatus.FAILED
             errors += "$name: ${e.message ?: e.javaClass.simpleName}"
