@@ -122,6 +122,8 @@ class TabSession(val tabId: String) {
     internal var externalAllowedChain = false
     /** The current navigation already switched between the desktop and mobile site (redirects switch once). */
     internal var modeSwitchedInChain = false
+    /** The identity was made for a phone-sized window (phone, not tablet, when not desktop). */
+    internal var phoneIdentity = false
     /** JavaScript dialogs the current page showed, and whether the user stopped it from showing more. */
     internal var jsDialogs = 0
     internal var dialogsSuppressed = false

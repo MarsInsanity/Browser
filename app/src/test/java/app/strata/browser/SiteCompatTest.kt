@@ -488,4 +488,31 @@ class SiteCompatTest {
         controller.pause().stop().destroy()
         app.settings.update { it.copy(compactLayout = false) }
     }
+
+    @Test
+    fun mobileSitesFollowTheWindowBetweenPhoneAndTabletSizes() {
+        app.settings.update { it.copy(desktopMode = DesktopMode.NEVER) }
+        var phone = true
+        val host = object : TestHost("never-desktop-window") { override val isCompact get() = phone }
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://example.com/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val s = app.engine.session(tab.id)
+        val wv = s.webView!!
+        wv.loadUrl("https://example.com/")
+        s.url = "https://example.com/"
+        assertEquals(true, wv.settings.userAgentString.contains(" Mobile "))
+        // The floating window is maximised: the tablet identity, never desktop.
+        phone = false
+        app.engine.refreshDesktopModes(host)
+        assertEquals(false, s.desktop)
+        assertEquals(false, wv.settings.userAgentString.contains(" Mobile "))
+        phone = true
+        app.engine.refreshDesktopModes(host)
+        assertEquals(true, wv.settings.userAgentString.contains(" Mobile "))
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+        app.settings.update { it.copy(desktopMode = DesktopMode.AUTO) }
+    }
 }

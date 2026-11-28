@@ -411,7 +411,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         cookies.setAcceptThirdPartyCookies(wv, prefs.thirdPartyCookies && !isPrivate)
 
         s.desktop = desktopFor(s, host)
-        UserAgents.apply(wv, s.desktop, host?.isPhoneSized == true, s.compatIdentity)
+        applyIdentity(wv, s, host)
 
         wv.isFocusable = true
         wv.isFocusableInTouchMode = true
@@ -642,18 +642,24 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         if (s.compatIdentity) return false
         s.compatIdentity = true
         spaceOf(s.tabId)?.let { app.history.setSiteSetting(it.storageId, "accounts.google.com", "identity", "compat") }
-        UserAgents.apply(view, s.desktop, hostFor(s)?.isPhoneSized == true, true)
+        applyIdentity(view, s, hostFor(s), true)
         val next = uri.getQueryParameter("continue")?.takeIf { Urls.isHttp(it) }
         val retry = if (next != null) "https://accounts.google.com/ServiceLogin?continue=" + Uri.encode(next) else "https://accounts.google.com/"
         main.post { view.loadUrl(retry, extraHeaders()) }
         return true
     }
 
+    /** Applies the identity for the tab's mode and [host]'s window size (phone or tablet when not desktop). */
+    private fun applyIdentity(wv: WebView, s: TabSession, host: WindowHost?, compat: Boolean = s.compatIdentity) {
+        s.phoneIdentity = host?.isPhoneSized == true
+        UserAgents.apply(wv, s.desktop, s.phoneIdentity, compat)
+    }
+
     /** Re-applies identity after the Chrome version changed (takes effect on the next navigation). */
     fun refreshIdentity() {
         for (s in sessions.values) {
             val wv = s.webView ?: continue
-            UserAgents.apply(wv, s.desktop, hostFor(s)?.isPhoneSized == true, s.compatIdentity)
+            applyIdentity(wv, s, hostFor(s))
         }
     }
 
@@ -678,7 +684,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val desktop = desktopFor(s, host, url)
         if (desktop != s.desktop) {
             s.desktop = desktop
-            UserAgents.apply(wv, desktop, host?.isPhoneSized == true, s.compatIdentity)
+            applyIdentity(wv, s, host)
         }
         s.modeSwitchedInChain = false
         s.externalAllowedChain = true
@@ -826,9 +832,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun updateDesktopMode(s: TabSession, host: WindowHost) {
         val wv = s.webView ?: return
         val desktop = desktopFor(s, host)
-        if (desktop == s.desktop) return
+        // A mobile identity is a phone's or a tablet's, by window size: that changes it too.
+        if (desktop == s.desktop && (desktop || host.isPhoneSized == s.phoneIdentity)) return
         s.desktop = desktop
-        UserAgents.apply(wv, desktop, host.isPhoneSized, s.compatIdentity)
+        applyIdentity(wv, s, host)
         if (s.loading || !Urls.isHttp(s.url)) return
         reloadForMode(s, wv, desktop, automatic = true)
     }
@@ -859,7 +866,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val space = spaceOf(tabId)
         val host = desktopSiteKey(s.url)
         if (space != null && host != null) app.history.setSiteSetting(space.storageId, host, "desktop", if (s.desktop) "on" else "off")
-        UserAgents.apply(wv, s.desktop, hostFor(s)?.isPhoneSized == true, s.compatIdentity)
+        applyIdentity(wv, s, hostFor(s))
         if (Urls.isHttp(s.url)) reloadForMode(s, wv, s.desktop, automatic = false) else wv.reload()
     }
 
@@ -1144,7 +1151,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                         if (desktop != s.desktop) s.modeSwitchedInChain = true
                         s.compatIdentity = wantCompat
                         s.desktop = desktop
-                        UserAgents.apply(view as BrowserWebView, desktop, hostFor(s)?.isPhoneSized == true, wantCompat)
+                        applyIdentity(view, s, hostFor(s))
                         prepareScriptlets(s, target)
                         view.loadUrl(target, extraHeaders())
                         return true
@@ -1170,7 +1177,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             if (s.compatIdentity && !isSignInHost(url)) {
                 // Left the sign-in pages: back to the normal identity for everything else.
                 s.compatIdentity = false
-                UserAgents.apply(view, s.desktop, hostFor(s)?.isPhoneSized == true, false)
+                applyIdentity(view, s, hostFor(s))
             }
             s.resetForNavigation(url)
             s.automaticReload = false
