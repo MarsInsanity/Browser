@@ -770,6 +770,12 @@ private fun Advanced(app: StrataApp, s: AppSettings, set: ((AppSettings) -> AppS
             WebView.setWebContentsDebuggingEnabled(v || BuildConfig.DEBUG)
         }
     }
+    Section("Getting started") {
+        ActionItem(
+            "Show Getting Started Again",
+            if (s.gettingStartedShown) "Brings the tips card back to the Start Page" else "The tips card is on the Start Page",
+        ) { set { it.copy(gettingStartedShown = false) } }
+    }
     Section("Import and export") {
         ActionItem("Export Spaces and Tabs…", "Saves Spaces, pins, saved tabs, folders and open tabs as JSON") { exporter.launch("strata-spaces.json") }
         Divider()

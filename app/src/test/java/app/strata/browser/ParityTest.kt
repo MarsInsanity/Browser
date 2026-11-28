@@ -391,4 +391,13 @@ class ParityTest {
         app.history.awaitWrites()
         assertEquals(0, app.history.recent(primary.storageId).size)
     }
+
+    @Test
+    fun settingsCanBringBackGettingStarted() {
+        app.settings.update { it.copy(gettingStartedShown = true) }
+        compose.setContent { SettingsRoot(app, Page.ADVANCED) {} }
+        compose.onNodeWithText("Show Getting Started Again").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(false, app.settings.current.gettingStartedShown)
+    }
 }
