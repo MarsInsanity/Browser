@@ -188,17 +188,33 @@ class SyncController(private val app: StrataApp) {
 
     suspend fun completeSignIn(flow: OAuthFlow, outcome: WebChannelBridge.Outcome.OAuthCode): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            var acct = auth.completeOAuthFlow(flow, outcome)
+            val fresh = auth.completeOAuthFlow(flow, outcome)
             savedDownloads.join()
-            if (_account.value?.uid != acct.uid) forgetDownloads()
+            val old = _account.value
+            if (old?.uid != fresh.uid) forgetDownloads()
+            var acct = replacing(old, fresh)
             val gen = synchronized(accountLock) { persist(acct); generation.incrementAndGet() }
             acct = runCatching { auth.registerOrUpdateDevice(acct, deviceName, "tablet") }.getOrElse { acct }
             if (!persistIfCurrent(gen, acct)) return@runCatching // signed out meanwhile
+            // The sign-in this replaced (Sign In Again, or a pairing code scanned while signed in) would stay on the
+            // account as a second Strata device that sent tabs go to and nobody sees: remove its device and token,
+            // and its records when they are in another account (in this one, the first pass deletes them).
+            if (old != null && old.refreshToken != acct.refreshToken) {
+                scope.launch { runCatching { if (old.uid == acct.uid) auth.signOut(old) else client.signOut(old) } }
+            }
             updatePrefs { p -> p.copy(engines = p.engines - outcome.declinedEngines.toSet()) }
             scheduleBackground()
             syncNow(manual = true)
         }
     }
+
+    /**
+     * The account to keep when [fresh] replaces [old]. Same Mozilla account: keep our old record id, so the
+     * first pass deletes the clients and tabs records written under it (and hides them meanwhile) instead of
+     * listing this tablet's own old record as another device for a week.
+     */
+    internal fun replacing(old: FxaAccount?, fresh: FxaAccount): FxaAccount =
+        if (old != null && old.uid == fresh.uid && fresh.clientId == null) fresh.copy(clientId = old.clientId ?: old.deviceId) else fresh
 
     /**
      * Finishes a sign-in in the app's scope, so closing the sheet (or its window) while "Connecting…" can't

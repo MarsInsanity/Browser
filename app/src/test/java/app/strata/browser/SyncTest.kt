@@ -210,4 +210,17 @@ class SyncTest {
         assertTrue(result!!.isFailure)
         assertEquals(null, sync.account.value)
     }
+
+    @Test
+    fun signingInAgainKeepsTheOldRecordIdSoItsRecordsAreCleanedUp() {
+        val sync = app.sync
+        val old = signedInAccount().copy(deviceId = "olddevice", clientId = "olddevice")
+        val fresh = FxaAccount("uid1", "user@example.com", "rt2", ScopedKey("AAAA", "1-AAAA"))
+        // Same account: the first pass sees the old id as ours (deletes its records, never lists it as a device).
+        assertEquals("olddevice", sync.replacing(old, fresh).clientId)
+        assertEquals("olddevice", sync.replacing(old.copy(clientId = null), fresh).clientId)
+        // Another account, or no earlier sign-in: nothing carries over.
+        assertEquals(null, sync.replacing(old, fresh.copy(uid = "uid2")).clientId)
+        assertEquals(null, sync.replacing(null, fresh).clientId)
+    }
 }
