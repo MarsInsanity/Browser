@@ -412,8 +412,9 @@ class WindowController(val app: StrataApp, val windowId: String) {
             OpenIn.NEW_TAB -> openNew(url, space, select = true)
             OpenIn.BACKGROUND -> openNew(url, space, select = false)
             OpenIn.SPLIT -> {
-                val t = openNew(url, space, select = false)
-                current?.let { splitWith(it, t.id) } ?: select(t.id)
+                // Shown at once beside the current page: no "Opened in background" notice.
+                if (current == null || customTab != null) openNew(url, space, select = true)
+                else splitWith(current, store.openTab(space.id, url, TabKind.TEMP, atTop = app.settings.current.newTabsAtTop).id)
             }
             OpenIn.PEEK -> peekUrl(url, current?.let { engine.session(it) })
             OpenIn.NEW_WINDOW -> {

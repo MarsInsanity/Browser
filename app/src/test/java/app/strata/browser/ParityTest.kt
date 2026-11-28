@@ -24,6 +24,7 @@ import app.strata.browser.input.Shortcuts
 import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
+import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.SidebarItem
 import app.strata.browser.ui.Utility
@@ -625,5 +626,19 @@ class ParityTest {
         assertNull(next.get().controller.selectedTabId())
         assertTrue(store.current.tab(tab.id) != null)
         next.destroy()
+    }
+
+    @Test
+    fun openingInSplitViewSaysNothingAboutTheBackground() {
+        val store = app.store
+        val space = store.createSpace("Split open", "🪟", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-split-open")
+        c.switchSpace(space.id)
+        val a = store.openTab(space.id, "https://a.test/", TabKind.TEMP, title = "A")
+        c.select(a.id)
+        c.open("https://b.test/", OpenIn.SPLIT)
+        val group = store.current.split(store.current.tab(a.id)!!.splitGroupId)!!
+        assertEquals(2, group.tabIds.size)
+        assertNull(c.notice)
     }
 }
