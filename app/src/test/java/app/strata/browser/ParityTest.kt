@@ -744,4 +744,23 @@ class ParityTest {
         val actions = buildSections(c, "", emptyList(), emptyList()).single { it.title == "Actions" }.items
         assertEquals(listOf("New Window", "Reopen Closed Tab", "Show History"), actions.map { (it as PaletteItem.Action).name })
     }
+
+    @Test
+    fun aSplitCardsMenuMovesItLeftOrRight() {
+        val store = app.store
+        val space = store.createSpace("Split menu", "🪟", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-split-move")
+        c.switchSpace(space.id)
+        val a = store.openTab(space.id, "https://a.test/", TabKind.TEMP, title = "Left card")
+        val b = store.openTab(space.id, "https://b.test/", TabKind.TEMP, title = "Right card")
+        val group = store.createSplit(listOf(a.id, b.id))!!
+        c.select(a.id)
+        compose.setContent { BrowserScreen(c) }
+        compose.onAllNodesWithContentDescription("Right card").onFirst().performMouseInput { rightClick() }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Move Right").assertCountEquals(0)
+        compose.onNodeWithText("Move Left").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(b.id, a.id), store.current.split(group.id)!!.tabIds)
+    }
 }

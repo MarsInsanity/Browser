@@ -771,9 +771,10 @@ class WindowController(val app: StrataApp, val windowId: String) {
         store.focusInSplit(group.id, next)
     }
 
-    fun moveSplitCard(delta: Int) {
+    /** Moves a Split View card (the focused one by default) left or right. */
+    fun moveSplitCard(delta: Int, tabId: String? = focusedTabId()) {
         val s = store.current
-        val focused = focusedTabId() ?: return
+        val focused = tabId ?: return
         val group = s.split(s.tab(focused)?.splitGroupId) ?: return
         val ids = group.tabIds.toMutableList()
         val idx = ids.indexOf(focused)

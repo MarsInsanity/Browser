@@ -1034,6 +1034,9 @@ fun TabMenu(c: WindowController, tab: Tab, expanded: Boolean, onDismiss: () -> U
         if (state.spaces.count { !it.isPrivate } > 1) MenuEntry("Move to Space…", Icons.Rounded.SwapHoriz, onClick = { picker = "space" })
         val sel = c.selectedTabId()
         if (tab.splitGroupId != null) {
+            val cards = state.split(tab.splitGroupId)?.tabIds.orEmpty()
+            if (cards.indexOf(tab.id) > 0) MenuEntry("Move Left", Icons.AutoMirrored.Rounded.ArrowBack, onClick = act { c.moveSplitCard(-1, tab.id) })
+            if (cards.indexOf(tab.id) in 0 until cards.lastIndex) MenuEntry("Move Right", Icons.AutoMirrored.Rounded.ArrowForward, onClick = act { c.moveSplitCard(1, tab.id) })
             MenuEntry("Remove from Split", Icons.Rounded.VerticalSplit, onClick = act { c.store.removeFromSplit(tab.id) })
         } else if (sel != null && sel != tab.id) {
             MenuEntry("Split with Current Tab", Icons.Rounded.VerticalSplit, onClick = act { c.splitWith(sel, tab.id) })
