@@ -51,6 +51,16 @@ class SecurityUiTest {
     }
 
     @Test
+    fun thePrivateStartPageSaysWhenWebsiteDataGoes() {
+        // Private Spaces use a WebView profile on disk: it is deleted, not kept in memory only.
+        val c = WindowController(app, "private-start-page")
+        c.togglePrivate(openStartPage = false)
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithText("Website data is deleted when you use Close Private Tabs or Strata restarts.", substring = true).assertExists()
+        compose.onNodeWithText("in memory only", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun theKeyboardDoesntLearnWhatIsTypedInAPrivateWindow() {
         val c = WindowController(app, "keyboard-private")
         var view: android.view.View? = null
