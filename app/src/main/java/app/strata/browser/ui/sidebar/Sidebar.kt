@@ -828,14 +828,22 @@ private fun NewTabRow(c: WindowController) {
 private fun NowPlaying(c: WindowController, state: SessionState) {
     if (!LocalAppSettings.current.showNowPlaying) return
     val colors = LocalSpaceColors.current
-    val playing = state.tabs.firstOrNull { c.engine.peekSession(it.id)?.media?.playing == true } ?: return
+    // The last tab that played with sound, paused or not, until it is closed or the bar is dismissed.
+    val id = c.engine.nowPlayingTabId ?: return
+    val playing = state.tab(id)?.takeIf { !it.hidden }
+    if (playing == null) {
+        // Gone some other way (deleted with its Space, removed by sync, ...).
+        LaunchedEffect(id) { if (c.engine.nowPlayingTabId == id && c.store.current.tab(id) == null) c.engine.nowPlayingTabId = null }
+        return
+    }
     val session = c.engine.session(playing.id)
     Row(
         Modifier
             .padding(horizontal = 8.dp, vertical = 4.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.content.copy(alpha = 0.10f))
+            // Same fill and corners as the address field and the other sidebar controls.
+            .clip(RoundedCornerShape(LocalMetrics.current.rowCorner))
+            .background(colors.content.copy(alpha = 0.09f))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -845,11 +853,12 @@ private fun NowPlaying(c: WindowController, state: SessionState) {
         }))
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
-            Text(session.media.title.ifBlank { session.title }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(Urls.displayHost(session.url), fontSize = 11.sp, color = colors.contentSecondary, maxLines = 1)
+            Text(session.media.title.ifBlank { session.title.ifBlank { playing.displayTitle } }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(Urls.displayHost(session.url.ifEmpty { playing.url }), fontSize = 11.sp, color = colors.contentSecondary, maxLines = 1)
         }
-        ChromeButton(if (session.media.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play or pause", { c.engine.mediaCommand(playing.id, "toggle") }, size = 34.dp)
+        ChromeButton(if (session.media.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (session.media.playing) "Pause" else "Play", { c.engine.mediaCommand(playing.id, "toggle") }, size = 34.dp)
         ChromeButton(if (session.audioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Mute", { c.engine.setMuted(playing.id, !session.audioMuted) }, size = 34.dp)
+        ChromeButton(Icons.Rounded.Close, "Close media bar", { c.engine.dismissNowPlaying() }, size = 34.dp, iconSize = 18.dp)
     }
 }
 

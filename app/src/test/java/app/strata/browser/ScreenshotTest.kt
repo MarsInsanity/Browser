@@ -1058,6 +1058,33 @@ class ScreenshotTest {
     }
 
     @Test
+    fun mediaBarStaysUntilItsTabClosesAndCanBeDismissed() {
+        val c = seeded()
+        val tab = c.store.current.tabs.first { it.title == "The Verge" }
+        // The tab played with sound and has since been paused.
+        c.engine.session(tab.id).media = app.strata.browser.engine.MediaState(has = true, playing = false, muted = false, title = "Podcast episode")
+        c.engine.nowPlayingTabId = tab.id
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Podcast episode").assertExists()
+        compose.onAllNodesWithContentDescription("Play").onFirst().assertExists()
+        compose.onRoot().captureRoboImage("screenshots/wide-media-bar.png")
+        // Close button: the bar goes.
+        compose.onAllNodesWithContentDescription("Close media bar").onFirst().performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Podcast episode").assertCountEquals(0)
+        org.junit.Assert.assertNull(c.engine.nowPlayingTabId)
+        // Closing the tab also removes it.
+        compose.runOnUiThread { c.engine.nowPlayingTabId = tab.id }
+        compose.waitForIdle()
+        compose.onNodeWithText("Podcast episode").assertExists()
+        compose.runOnUiThread { c.close(tab.id) }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Podcast episode").assertCountEquals(0)
+        org.junit.Assert.assertNull(c.engine.nowPlayingTabId)
+    }
+
+    @Test
     fun compactPage() {
         RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
         val c = seeded()

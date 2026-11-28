@@ -1,5 +1,7 @@
 package app.strata.browser.engine
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
@@ -294,7 +296,21 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     }
 
     /** Media stopped: once the grace period has passed, the page goes back to normal hidden behaviour. */
+    /**
+     * The tab the sidebar's media bar shows: the last one that started playing with sound. It stays
+     * (playing or paused) until that tab is closed or the bar is dismissed.
+     */
+    var nowPlayingTabId by androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    /** The media bar's close button: pauses the tab if it's still playing and hides the bar. */
+    fun dismissNowPlaying() {
+        val id = nowPlayingTabId ?: return
+        if (sessions[id]?.media?.playing == true) mediaCommand(id, "pause")
+        nowPlayingTabId = null
+    }
+
     private fun onMediaStateChanged(s: TabSession, prev: MediaState) {
+        if (s.media.playing && !prev.playing && !s.audioMuted) nowPlayingTabId = s.tabId
         val wv = s.webView ?: return
         // The grace period counts from when playback stops: the next track starts a moment later.
         if (s.media.playing || prev.playing) s.lastPlayingAt = SystemClock.uptimeMillis()
@@ -1211,6 +1227,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     }
 
     fun close(tabId: String) {
+        if (nowPlayingTabId == tabId) nowPlayingTabId = null
         snapshots.remove(tabId)
         val s = sessions.remove(tabId) ?: return
         savedStates.remove(tabId)
