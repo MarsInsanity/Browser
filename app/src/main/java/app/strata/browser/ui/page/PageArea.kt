@@ -31,6 +31,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -388,7 +392,14 @@ private fun FindBar(c: WindowController, tabId: String, modifier: Modifier) {
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { c.engine.findNext(tabId, true) }),
-                modifier = Modifier.weight(1f).focusRequester(focus),
+                // Shift+Enter goes to the previous match (the Previous button isn't a keyboard stop).
+                modifier = Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent { e ->
+                    val enter = e.key == androidx.compose.ui.input.key.Key.Enter || e.key == androidx.compose.ui.input.key.Key.NumPadEnter
+                    if (enter && e.isShiftPressed) {
+                        if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) c.engine.findNext(tabId, false)
+                        true
+                    } else false
+                },
                 decorationBox = { inner -> if (query.isEmpty()) Text("Find in page", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp); inner() },
             )
             val f = session.find

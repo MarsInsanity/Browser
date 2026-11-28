@@ -117,6 +117,21 @@ class ShortcutsTest {
     }
 
     @Test
+    fun ctrlGStepsThroughFindMatches() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val c = WindowController(app, "find-window")
+        val tab = app.store.openTab(c.currentSpace().id, "https://find.test", TabKind.TEMP, title = "Find")
+        c.select(tab.id)
+        // Closed: Ctrl+G or Ctrl+Shift+G opens the find bar; open, they go to the next or previous match.
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_G, ctrl = true, shift = true)))
+        assertTrue(c.findOpen)
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_G, ctrl = true, shift = true)))
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_G, ctrl = true)))
+        assertTrue(c.findOpen)
+        assertTrue(Shortcuts.groups().flatMap { it.items }.any { it.label == "Find Previous" })
+    }
+
+    @Test
     fun escapeClosesStudioEvenWhileThePageLoads() {
         val app = ApplicationProvider.getApplicationContext<StrataApp>()
         val c = WindowController(app, "escape-window")

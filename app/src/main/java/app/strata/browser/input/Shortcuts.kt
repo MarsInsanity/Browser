@@ -52,6 +52,9 @@ object Shortcuts {
         Binding("Move Split Card Right", KeyEvent.KEYCODE_DPAD_RIGHT, shift = true, active = ::inSplit) { it.moveSplitCard(1) },
         Binding("Separate All Tabs", KeyEvent.KEYCODE_U, alt = true) { it.separateSplit() },
         Binding("Find in Page", KeyEvent.KEYCODE_F) { it.openFind() },
+        // As in Chrome: the next or previous match, opening the find bar if it's closed.
+        Binding("Find Next", KeyEvent.KEYCODE_G) { c -> if (!c.findOpen) c.openFind() else c.focusedTabId()?.let { c.engine.findNext(it, true) } },
+        Binding("Find Previous", KeyEvent.KEYCODE_G, shift = true) { c -> if (!c.findOpen) c.openFind() else c.focusedTabId()?.let { c.engine.findNext(it, false) } },
         Binding("Zoom In", KeyEvent.KEYCODE_EQUALS) { it.zoom(1) },
         Binding("Zoom In", KeyEvent.KEYCODE_PLUS) { it.zoom(1) },
         // Ctrl++ on most layouts is Ctrl+Shift+=.
