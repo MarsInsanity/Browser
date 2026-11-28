@@ -95,9 +95,25 @@ jobs:
             echo "SIGNING_NOTE=⚠️ Signed with the public development key (add the STRATA_KEYSTORE_* secrets to use a private key)." >> "$GITHUB_ENV"
           fi
 
-      - name: Build
+      - name: Tests
         # The whole app suite: the UI and gesture tests (drag to pins, sheet taps, tab swipe) guard a release too.
-        run: ./gradlew --no-daemon --stacktrace :sync:test :app:testDebugUnitTest :app:assembleRelease
+        # --continue: a sync failure still lets the app tests report.
+        run: ./gradlew --no-daemon --stacktrace --continue :sync:test :app:testDebugUnitTest
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-${{ github.run_number }}
+          path: |
+            app/build/reports/tests/
+            sync/build/reports/tests/
+            app/build/test-results/
+            sync/build/test-results/
+          if-no-files-found: ignore
+
+      - name: Build
+        run: ./gradlew --no-daemon --stacktrace :app:assembleRelease
 
       - name: Collect APK
         run: |

@@ -144,7 +144,16 @@ val buildRust by tasks.registering(Exec::class) {
 tasks.named("preBuild") { dependsOn(buildRust) }
 
 // A Compose test that never goes idle fails this task instead of using up the CI job's hour.
-tasks.withType<Test>().configureEach { timeout.set(Duration.ofMinutes(15)) }
+// Failures print the assertion message and cause chain, not just the exception class.
+tasks.withType<Test>().configureEach {
+    timeout.set(Duration.ofMinutes(15))
+    testLogging {
+        events("failed", "skipped")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showCauses = true
+        showStackTraces = true
+    }
+}
 
 dependencies {
     if (!project.hasProperty("noSync")) implementation(project(":sync"))
