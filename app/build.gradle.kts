@@ -137,7 +137,8 @@ val buildRust by tasks.registering(Exec::class) {
     outputs.dir(jniOut)
     val args = mutableListOf("cargo", "ndk")
     rustAbis.forEach { args += listOf("-t", it) }
-    args += listOf("-P", "26", "-o", jniOut.absolutePath, "build", "--release")
+    // --lib: the compile_lists tool is for the host; building it per ABI is another fat-LTO link.
+    args += listOf("-P", "26", "-o", jniOut.absolutePath, "build", "--release", "--lib")
     commandLine(args)
 }
 
