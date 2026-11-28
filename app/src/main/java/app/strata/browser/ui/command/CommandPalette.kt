@@ -360,11 +360,12 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
             is PaletteItem.SwitchTab -> {
                 if (where == OpenIn.SPLIT) c.selectedTabId()?.let { c.splitWith(it, item.tab.id) }
                 else {
+                    // An empty Start Page tab that was only used to search is discarded (read before switching).
+                    val blank = c.store.current.tab(c.selectedTabId())
+                        ?.takeIf { newTab && it.id != item.tab.id && it.url == Urls.NEW_TAB && it.kind == TabKind.TEMP && !c.engine.isLoaded(it.id) }
                     if (item.tab.spaceId != c.currentSpace().id) c.switchSpace(item.tab.spaceId)
                     c.select(item.tab.id)
-                    // An empty Start Page tab that was only used to search is discarded.
-                    val sel = c.store.current.tab(c.selectedTabId())
-                    if (newTab && sel != null && sel.id != item.tab.id && sel.url == Urls.NEW_TAB) c.app.closeTab(sel.id)
+                    blank?.let { c.app.closeTab(it.id) }
                 }
             }
             is PaletteItem.FromHistory -> if (newTab) c.openFromNewTab(item.item.url, where) else c.open(item.item.url, where)

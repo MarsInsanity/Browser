@@ -641,4 +641,28 @@ class ParityTest {
         assertEquals(2, group.tabIds.size)
         assertNull(c.notice)
     }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test
+    fun switchingToATabFromTheCompactNewTabPaletteDropsTheEmptyTab() {
+        val store = app.store
+        val space = store.createSpace("Compact", "📱", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-compact-switch")
+        c.switchSpace(space.id)
+        val other = store.openTab(space.id, "https://other.test/", TabKind.TEMP, title = "Other page")
+        app.settings.update { it.copy(compactLayout = true) }
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.runOnUiThread { c.newTab() }
+        compose.waitForIdle()
+        val blank = c.selectedTabId(space.id)!!
+        assertEquals(Urls.NEW_TAB, store.current.tab(blank)!!.url)
+        val field = compose.onNode(androidx.compose.ui.test.hasSetTextAction())
+        field.performTextInput("other")
+        compose.waitForIdle()
+        field.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
+        compose.waitForIdle()
+        assertEquals(other.id, c.selectedTabId(space.id))
+        assertNull("the empty Start Page tab is gone", store.current.tab(blank))
+    }
 }
