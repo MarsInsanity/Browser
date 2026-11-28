@@ -91,11 +91,14 @@ class BrowserActivity : ComponentActivity(), WindowHost {
         }
         windowId = savedInstanceState?.getString(EXTRA_WINDOW)
             ?: intent.getStringExtra(EXTRA_WINDOW)
-            ?: mainWindowId()
+            ?: launcherWindowId()
         val blank = intent.getBooleanExtra(EXTRA_BLANK, false)
         app.store.ensureWindow(windowId, isBlank = blank)
         controller = WindowController(app, windowId).also { it.activity = this }
         app.engine.registerHost(this)
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_PRIVATE, false) && !controller.isPrivate()) {
+            controller.togglePrivate()
+        }
 
         intent.getStringExtra(EXTRA_TAB)?.let { tabId ->
             app.store.current.tab(tabId)?.let { t ->
@@ -115,6 +118,22 @@ class BrowserActivity : ComponentActivity(), WindowHost {
         })
 
         setContent { BrowserScreen(controller) }
+    }
+
+    /**
+     * A launch without a window id is the main window, unless the main window is already open:
+     * then the system asked for another instance (the taskbar's or the window header's "New
+     * Window"), which gets a window of its own on the main window's Space.
+     */
+    private fun launcherWindowId(): String {
+        val main = mainWindowId()
+        val anotherInstance = intent.flags and (Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0 &&
+            intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK == 0
+        val open = (app.engine.host(main) as? BrowserActivity)?.takeIf { it !== this && !it.isFinishing && !it.isDestroyed }
+        if (!anotherInstance || open == null) return main
+        val id = newId()
+        app.store.ensureWindow(id, app.store.current.window(main)?.spaceId)
+        return id
     }
 
     private fun mainWindowId(): String {
@@ -177,18 +196,20 @@ class BrowserActivity : ComponentActivity(), WindowHost {
         controller.openNew(url, space, select = true)
     }
 
-    fun openWindow(tabId: String?, blank: Boolean = false) {
-        val id = newId()
+    /**
+     * Opens another window. On a tablet it opens beside this one (Android puts a full-screen app
+     * into split screen for an adjacent launch since 12L); in freeform and desktop windowing it
+     * opens as its own window.
+     */
+    fun openWindow(tabId: String?, blank: Boolean = false, privateWindow: Boolean = false) {
         val space = tabId?.let { app.store.current.tab(it)?.spaceId } ?: controller.currentSpace().id
-        app.store.ensureWindow(id, space, blank)
-        var flags = Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
-        if (isInMultiWindowMode) flags = flags or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
-        val intent = Intent(this, BrowserActivity::class.java)
-            .putExtra(EXTRA_WINDOW, id)
-            .putExtra(EXTRA_BLANK, blank)
-            .addFlags(flags)
-        tabId?.let { intent.putExtra(EXTRA_TAB, it) }
-        startActivity(intent)
+        val intent = windowIntent(this, app, space, tabId, blank, privateWindow)
+        val largeScreen = resources.configuration.smallestScreenWidthDp >= 600
+        if (isInMultiWindowMode || (Build.VERSION.SDK_INT >= 32 && largeScreen)) intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+        runCatching { startActivity(intent) }.onFailure {
+            app.store.removeWindow(intent.getStringExtra(EXTRA_WINDOW) ?: return@onFailure)
+            android.widget.Toast.makeText(this, "Couldn't open a new window", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun openSettings() {
@@ -369,10 +390,23 @@ class BrowserActivity : ComponentActivity(), WindowHost {
         const val EXTRA_WINDOW = "app.strata.browser.WINDOW"
         const val EXTRA_TAB = "app.strata.browser.TAB"
         const val EXTRA_BLANK = "app.strata.browser.BLANK"
+        const val EXTRA_PRIVATE = "app.strata.browser.PRIVATE_WINDOW"
         const val ACTION_NEW_TAB = "app.strata.browser.NEW_TAB"
         const val ACTION_NEW_WINDOW = "app.strata.browser.NEW_WINDOW"
         const val ACTION_PRIVATE = "app.strata.browser.PRIVATE"
         const val ACTION_SYNC_SIGNIN = "app.strata.browser.SYNC_SIGNIN"
+
+        /** An intent for a new window (its own document task) showing [spaceId], or [tabId]. */
+        fun windowIntent(context: Context, app: StrataApp, spaceId: String?, tabId: String? = null, blank: Boolean = false, privateWindow: Boolean = false): Intent {
+            val id = newId()
+            app.store.ensureWindow(id, spaceId, blank)
+            return Intent(context, BrowserActivity::class.java)
+                .putExtra(EXTRA_WINDOW, id)
+                .putExtra(EXTRA_BLANK, blank)
+                .putExtra(EXTRA_PRIVATE, privateWindow)
+                .apply { tabId?.let { putExtra(EXTRA_TAB, it) } }
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        }
 
         fun isPairingLink(url: String): Boolean {
             val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false

@@ -136,6 +136,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         hosts[host.windowId] = host
     }
 
+    fun host(windowId: String): WindowHost? = hosts[windowId]
+
     fun unregisterHost(host: WindowHost) {
         val owner = hosts[host.windowId] === host
         if (owner) hosts.remove(host.windowId)

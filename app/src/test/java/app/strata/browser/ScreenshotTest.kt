@@ -9,6 +9,11 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.rightClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.model.TabKind
@@ -148,6 +153,33 @@ class ScreenshotTest {
         compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(width - 20f, height - 20f)) }
         compose.waitForIdle()
         org.junit.Assert.assertNull(c.studioSpaceId)
+    }
+
+    @Test
+    fun newTabButtonOffersNewWindows() {
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        // The sidebar's "+ New Tab" row and the bottom bar's + button both offer the menu.
+        for (i in 0..1) {
+            compose.onAllNodesWithContentDescription("New Tab")[i].performTouchInput { longClick() }
+            compose.waitForIdle()
+            compose.onNodeWithText("New Window").assertExists()
+            compose.onNodeWithText("New Private Window").assertExists()
+            androidx.test.espresso.Espresso.pressBack()
+            compose.waitForIdle()
+            compose.onNodeWithText("New Private Window").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun compactTabsButtonOffersNewWindows() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        compose.onAllNodesWithContentDescription("Tabs").onFirst().performMouseInput { rightClick() }
+        compose.waitForIdle()
+        compose.onNodeWithText("New Window").assertExists()
+        org.junit.Assert.assertFalse("A right click opened the tab viewer", c.tabViewer)
     }
 
     @Test

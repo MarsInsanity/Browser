@@ -137,6 +137,12 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
     }
     Spacer(Modifier.height(10.dp))
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        ActionRow(Icons.Rounded.OpenInNew, "New Window") { c.siteControls = false; c.newWindow() }
+        ActionRow(Icons.Rounded.VisibilityOff, "New Private Window") { c.siteControls = false; c.newWindow(privateWindow = true) }
+        tab?.let { t -> ActionRow(Icons.Rounded.OpenInBrowser, "Open Tab in New Window") { c.siteControls = false; c.activity?.openWindow(t.id) } }
+    }
+    Spacer(Modifier.height(10.dp))
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         ActionRow(Icons.Rounded.Translate, "Translate Page (Google Translate)") { c.siteControls = false; c.translatePage() }
         ActionRow(Icons.Rounded.Code, "Copy Link as Markdown") { c.copyLink(markdown = true); c.siteControls = false }
         ActionRow(Icons.Rounded.Print, "Print or Save as PDF…") { c.siteControls = false; c.print() }

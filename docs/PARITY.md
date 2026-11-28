@@ -78,7 +78,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Multiple windows (Chrome-like) | ✅ | Document tasks; windows share Spaces/tabs with their own selection; a tab shown elsewhere offers "Show Here". |
+| Multiple windows (Chrome-like) | ✅ | Document tasks; windows share Spaces/tabs with their own selection; a tab shown elsewhere offers "Show Here". New Window: Ctrl+N, Space "…" menu, hold/right-click the + button or the compact Tabs button, page actions ("…"), the launcher shortcut, and the system taskbar/window-header "New Window" (multi-instance property). Opens adjacent (split screen) on tablets. |
 | Trackpad: two-finger scroll, swipe back/forward, right click, hover, pinch | ✅ | Android 14+ classified swipes, Android 13 legacy touchpad, wheel tilt. |
 | Keyboard shortcuts (Crest map, Meta+/ helper) | ✅ | |
 | Fullscreen video, Picture in Picture | ✅ | |

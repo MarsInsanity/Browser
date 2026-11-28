@@ -691,8 +691,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
         }
     }
 
-    fun newWindow(blank: Boolean = false) {
-        activity?.openWindow(null, blank)
+    fun newWindow(blank: Boolean = false, privateWindow: Boolean = false) {
+        activity?.openWindow(null, blank, privateWindow)
     }
 
     fun toggleSidebar() {

@@ -653,6 +653,7 @@ private fun NewTabRow(c: WindowController) {
     val colors = LocalSpaceColors.current
     val m = LocalMetrics.current
     val (hover, hovered) = rememberHover()
+    var menu by remember { mutableStateOf(false) }
     Row(
         Modifier
             .padding(horizontal = 8.dp)
@@ -661,13 +662,14 @@ private fun NewTabRow(c: WindowController) {
             .clip(RoundedCornerShape(m.rowCorner))
             .background(if (hovered) colors.content.copy(alpha = 0.08f) else Color.Transparent)
             .hoverable(hover)
-            .browserClickable({ c.newTab() }, label = "New Tab")
+            .browserClickable({ c.newTab() }, onContextMenu = { menu = true }, label = "New Tab")
             .padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Rounded.Add, null, Modifier.size(18.dp), tint = colors.contentSecondary)
         Spacer(Modifier.width(10.dp))
         Text("New Tab", fontSize = (15 * m.textScale).sp, color = colors.contentSecondary)
+        NewMenu(c, menu) { menu = false }
     }
 }
 
@@ -708,7 +710,11 @@ private fun BottomChrome(c: WindowController) {
     Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(capsule) {
             if (!c.compact) ChromeButton(Icons.AutoMirrored.Rounded.ViewSidebar, if (c.window().sidebarVisible) "Hide Sidebar" else "Dock Sidebar", { c.toggleSidebar() })
-            ChromeButton(Icons.Rounded.Add, "New Tab", { c.newTab() })
+            var newMenu by remember { mutableStateOf(false) }
+            Box {
+                ChromeButton(Icons.Rounded.Add, "New Tab", { c.newTab() }, onLongPress = { newMenu = true })
+                NewMenu(c, newMenu) { newMenu = false }
+            }
         }
         Spacer(Modifier.weight(1f))
         Row(capsule) {
@@ -843,6 +849,18 @@ fun FolderMenu(c: WindowController, folder: Folder, expanded: Boolean, onDismiss
             confirm = "Keep Tabs", secondary = "Delete Everything",
             onConfirm = { c.store.deleteFolder(folder.id) }, onSecondary = { c.store.deleteFolder(folder.id, deleteContents = true) },
             onDismiss = { confirmDelete = false; onDismiss() })
+    }
+}
+
+/** Hold or right-click a New Tab or Tabs button: new tabs and windows. */
+@Composable
+fun NewMenu(c: WindowController, expanded: Boolean, onDismiss: () -> Unit) {
+    if (!expanded) return
+    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
+        fun act(block: () -> Unit) = { onDismiss(); block() }
+        MenuEntry("New Tab", Icons.Rounded.Add, onClick = act { c.newTab() })
+        MenuEntry("New Window", Icons.Rounded.OpenInNew, onClick = act { c.newWindow() })
+        MenuEntry("New Private Window", Icons.Rounded.VisibilityOff, onClick = act { c.newWindow(privateWindow = true) })
     }
 }
 

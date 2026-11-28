@@ -41,6 +41,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,6 +58,7 @@ import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.ChromeButton
 import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.page.PageArea
+import app.strata.browser.ui.sidebar.NewMenu
 import app.strata.browser.ui.sidebar.Sidebar
 import app.strata.browser.ui.theme.LocalSpaceColors
 import app.strata.browser.ui.theme.backgroundBrush
@@ -189,11 +191,16 @@ private fun CompactToolbar(c: WindowController) {
             }
             Spacer(Modifier.width(10.dp))
             val count = state.tabsIn(c.currentSpace(state).id).count { it.kind == app.strata.browser.model.TabKind.TEMP }
+            var newMenu by remember { mutableStateOf(false) }
             Box(Modifier.clip(RoundedCornerShape(24.dp)).background(colors.content.copy(alpha = 0.10f)).padding(2.dp)) {
-                Box(Modifier.size(44.dp).browserClickable({ c.tabViewer = true }, label = "Tabs"), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(44.dp).browserClickable({ c.tabViewer = true }, onContextMenu = { newMenu = true }, label = "Tabs"),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(Icons.Rounded.CropSquare, null, Modifier.size(22.dp))
                     Text(if (count > 99) ":D" else "$count", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.offset(1.dp, (-1).dp))
                 }
+                NewMenu(c, newMenu) { newMenu = false }
             }
         }
     }

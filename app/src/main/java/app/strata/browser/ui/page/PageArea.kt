@@ -462,6 +462,7 @@ private fun TipsCard(onDismiss: () -> Unit) {
         Icons.Rounded.TouchApp to "Hold a link to Peek, or Alt-click it with a mouse. Hold a tab for its menu, or hold and drag it into a folder, the pins, or onto the page for Split View.",
         Icons.Rounded.Mouse to "Right-click or two-finger click anywhere for the page menu. Swipe two fingers sideways to go back and forward.",
         Icons.Rounded.Keyboard to "Ctrl+T searches and opens, Ctrl+S hides the sidebar, Alt+1…9 switches Spaces. Press Meta+/ for every shortcut.",
+        Icons.Rounded.OpenInNew to "For another window, hold or right-click the + button (the Tabs button on a narrow window), use New Window in the … menu, or press Ctrl+N. On a tablet it opens beside this one.",
         Icons.Rounded.Layers to "Spaces keep their own sign-ins and history. Pinned and saved tabs stay above the line; open tabs below it are archived when idle.",
     )
     var expanded by remember { mutableStateOf(true) }
