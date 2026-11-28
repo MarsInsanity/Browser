@@ -84,6 +84,8 @@ class TabSession(val tabId: String) {
     internal var lastLoadedAt: Long = 0
     internal var lastCrashAt: Long = 0
     @Volatile var lastJsMenuAt: Long = 0
+    /** The last address opened without its tracking parameters (a redirect that puts them back isn't stripped again). Main thread. */
+    internal var lastStrippedUrl: String? = null
     /** A site the lists block that the user chose to open anyway ("Continue once"), until the tab leaves it. */
     @Volatile var allowedDocumentHost: String? = null
     /** Using the sign-in compatibility identity (see TabEngine.handleSignInRejection). */

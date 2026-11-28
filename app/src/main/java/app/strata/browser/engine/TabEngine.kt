@@ -764,19 +764,28 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             app.store.updateTab(s.tabId) { it.copy(url = url) }
             return
         }
-        prepareScriptlets(s, url)
-        s.levelCache = levelFor(s.tabId, url)
         if (url.startsWith("javascript:")) {
             wv.evaluateJavascript(Uri.decode(url.removePrefix("javascript:")), null)
             return
         }
-        if (blocksDocument(s, url, documentVerdict(s.levelCache, url))) {
+        val level = levelFor(s.tabId, url)
+        val verdict = documentVerdict(level, url)
+        if (blocksDocument(s, url, verdict)) {
             s.error = PageError.Blocked(url)
             return
         }
-        if (Urls.isHttp(url)) s.pageUrlForBlocking = url
-        wv.loadUrl(url, extraHeaders())
+        // Links from other apps, Custom Tabs, shares, new and background tabs, Peek and typed
+        // addresses never pass through shouldOverrideUrlLoading: strip their tracking parameters here.
+        val target = strippedUrl(verdict)?.also { s.lastStrippedUrl = it } ?: url
+        prepareScriptlets(s, target)
+        s.levelCache = level
+        if (Urls.isHttp(target)) s.pageUrlForBlocking = target
+        wv.loadUrl(target, extraHeaders())
     }
+
+    /** The address without its tracking parameters, when the lists remove some and stripping is on. */
+    private fun strippedUrl(verdict: String?): String? =
+        if (verdict != null && verdict.startsWith("W") && app.settings.current.stripTrackingParams) verdict.substring(1) else null
 
     fun load(tabId: String, url: String) {
         val s = session(tabId)
