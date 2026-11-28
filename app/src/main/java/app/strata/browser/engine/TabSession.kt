@@ -152,6 +152,8 @@ class TabSession(val tabId: String) {
     /** JavaScript dialogs the current page showed, and whether the user stopped it from showing more. */
     internal var jsDialogs = 0
     internal var dialogsSuppressed = false
+    /** The page reported its theme colour and icon (content.js does once per document; main thread). */
+    internal var pageInfoTaken = false
 
     fun resetForNavigation(newUrl: String) {
         url = newUrl
@@ -171,5 +173,6 @@ class TabSession(val tabId: String) {
         jsDialogs = 0
         dialogsSuppressed = false
         downloadsThisPage = 0
+        pageInfoTaken = false
     }
 }

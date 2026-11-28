@@ -112,6 +112,11 @@ class LogicTest {
         assertTrue(page.hidden)
         assertTrue("its window is a Custom Tab", app.store.current.window(c.windowId)!!.customTab)
         org.junit.Assert.assertFalse("never listed in the sidebar", app.store.current.tabsIn(page.spaceId).any { it.id == page.id })
+        // The main window never shows or cycles to it, and Sync never uploads it.
+        val main = WindowController(app, "ct-main-window")
+        org.junit.Assert.assertFalse(main.sidebarItems(page.spaceId, app.store.current, false).any { it is SidebarItem.TabRow && it.tab.id == page.id })
+        org.junit.Assert.assertFalse(main.orderedTabs(page.spaceId).any { it.id == page.id })
+        org.junit.Assert.assertFalse(kotlinx.coroutines.runBlocking { app.sync.localTabs() }.any { page.url in it.urlHistory })
         // Closing leaves nothing behind.
         ct.get().finish()
         ct.pause().stop().destroy()
@@ -347,6 +352,16 @@ class LogicTest {
         assertEquals("about:blank", Urls.fixup("  ", ddg))
         assertEquals("[A \\[b\\]](https://x.test/a%29)", Urls.markdownLink("A [b]", "https://x.test/a)"))
         assertEquals("example.com", Urls.displayHost("https://www.example.com/a"))
+        // Internationalised names show in Unicode only when they can't pass for another site.
+        assertEquals("bücher.de", Urls.displayHost("https://xn--bcher-kva.de/"))
+        assertEquals("日本語.jp", Urls.displayHost("https://xn--wgv71a119e.jp/"))
+        assertEquals("президент.рф", Urls.displayHost("https://xn--d1abbgf6aiiy.xn--p1ai/"))
+        assertEquals("ελλάδα.gr", Urls.displayHost("https://xn--hxakic4aa.gr/"))
+        assertEquals("all-Cyrillic look-alike of apple.com", "xn--80ak6aa92e.com", Urls.displayHost("https://xn--80ak6aa92e.com/"))
+        assertEquals("Cyrillic а in a Latin name", "xn--pple-43d.com", Urls.displayHost("https://xn--pple-43d.com/login"))
+        assertEquals("a combining accent", "xn--i-9bb.com", Urls.displayHost("https://xn--i-9bb.com/"))
+        assertEquals("a zero-width joiner", "xn--paypal-uf0c.com", Urls.displayHost("https://xn--paypal-uf0c.com/"))
+        assertEquals("sub.xn--80ak6aa92e.com", Urls.displayHost("https://www.sub.xn--80ak6aa92e.com/"))
         assertEquals("bbc.co.uk", Urls.baseDomain("news.bbc.co.uk"))
         assertTrue(Urls.sameSite("https://a.github.com", "https://github.com/x"))
     }

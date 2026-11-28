@@ -1,5 +1,5 @@
 // Strata content script. Injected at document start into every frame by the native engine.
-// __BRIDGE__ is replaced with a per-process random name of the Java bridge object.
+// __BRIDGE__ is replaced with the random name of the Java bridge object (one per WebView).
 (function () {
   'use strict';
   const B = window['__BRIDGE__'];
@@ -7,6 +7,10 @@
   const FLAG = '__BRIDGE__init';
   if (window[FLAG]) return;
   try { Object.defineProperty(window, FLAG, { value: true }); } catch (e) { return; }
+  // Our globals stay out of Object.keys()/for-in, and the page can't swap the bridge for one of
+  // its own (our injected scripts pass it nonces) or replace the helpers below.
+  const hideGlobal = (k, v) => { try { Object.defineProperty(window, k, { value: v, enumerable: false, writable: false, configurable: false }); } catch (e) {} };
+  hideGlobal('__BRIDGE__', B);
 
   const isTop = window === window.top;
 
@@ -831,7 +835,7 @@
     }
     if (els.length) setTimeout(reportMedia, 50);
   };
-  window['__BRIDGE__media'] = function (cmd, target) { command(String(cmd), typeof target === 'string' ? target : ''); };
+  hideGlobal('__BRIDGE__media', function (cmd, target) { command(String(cmd), typeof target === 'string' ? target : ''); });
   if (!isTop) {
     window.addEventListener('message', (e) => {
       const d = e.data;
@@ -856,18 +860,17 @@
   }, true);
 
   // ---- Page zoom --------------------------------------------------------------------------
+  // The style element is kept here, not found by an id: the bridge name never goes into the DOM.
+  let zoomStyle = null;
   try {
     const z = B.zoom(location.href);
-    if (z && z !== 100) {
-      const st = addStyle('html{zoom:' + (z / 100) + ' !important}');
-      if (st) st.id = '__BRIDGE__zoom';
-    }
+    if (z && z !== 100) zoomStyle = addStyle('html{zoom:' + (z / 100) + ' !important}') || null;
   } catch (e) {}
-  window['__BRIDGE__setZoom'] = function (z) {
-    let st = document.getElementById('__BRIDGE__zoom');
-    if (!st) { st = document.createElement('style'); st.id = '__BRIDGE__zoom'; root().appendChild(st); }
+  hideGlobal('__BRIDGE__setZoom', function (z) {
+    let st = zoomStyle && zoomStyle.isConnected ? zoomStyle : null;
+    if (!st) { st = document.createElement('style'); root().appendChild(st); zoomStyle = st; }
     st.textContent = z === 100 ? '' : 'html{zoom:' + (z / 100) + ' !important}';
-  };
+  });
 
   // ---- Page info: theme color and best icon ---------------------------------------------
   const pageInfo = () => {

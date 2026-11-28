@@ -112,9 +112,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     private val docStartSupported by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }
     private val navListenerSupported by lazy { runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER) }.getOrDefault(false) }
-    private val contentScript: String by lazy {
-        app.assets.open("js/content.js").bufferedReader().use { it.readText() }.replace("__BRIDGE__", JsBridge.NAME)
+    /** content.js with `__BRIDGE__` still to fill in with each WebView's own bridge name ([contentScript]). */
+    private val contentTemplate: String by lazy {
+        app.assets.open("js/content.js").bufferedReader().use { it.readText() }
     }
+
+    private fun contentScript(bridge: JsBridge) = contentTemplate.replace("__BRIDGE__", bridge.name)
+
+    private fun bridgeOf(wv: WebView?) = wv?.getTag(BRIDGE_TAG) as? JsBridge
     private var swHeaderCleared = false
     private val transparentPoster: Bitmap by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
 
@@ -505,13 +510,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         wv.setBackgroundColor(android.graphics.Color.WHITE)
         wv.swipeEnabled = prefs.trackpadSwipeNavigation
+        wv.incognito = isPrivate
 
         val bridge = JsBridge(s, app.blocker, levelFor = { url -> levelFor(s.tabId, url) }, zoomFor = { s.zoom }, events = bridgeEvents,
             backgroundPlayback = { app.settings.current.backgroundPlayback })
-        wv.addJavascriptInterface(bridge, JsBridge.NAME)
+        wv.addJavascriptInterface(bridge, bridge.name)
         wv.setTag(BRIDGE_TAG, bridge)
         if (docStartSupported) {
-            runCatching { WebViewCompat.addDocumentStartJavaScript(wv, contentScript, setOf("*")) }
+            runCatching { WebViewCompat.addDocumentStartJavaScript(wv, contentScript(bridge), setOf("*")) }
         }
         if (navListenerSupported) {
             runCatching {
@@ -602,7 +608,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         override fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int) {
             session.themeColor = themeColor
             val private = spaceOf(session.tabId)?.isPrivate == true
-            if (iconUrl != null) app.favicons.fetchHighRes(session.url, iconUrl, iconSize, !private) {
+            // Fetched outside the page, so the lists never saw it: an icon they'd block isn't fetched.
+            val blocked = iconUrl != null && app.blocker.match(levelFor(session.tabId, session.url), iconUrl, session.url, AdblockNative.TYPE_IMAGE)
+                ?.let { it[0] == 'B' || it[0] == 'R' } == true
+            if (iconUrl != null && !blocked) app.favicons.fetchHighRes(session.url, iconUrl, iconSize, !private) {
                 app.favicons.get(session.url)?.let { session.favicon = it }
             }
         }
@@ -665,7 +674,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun levelIn(space: Space?, url: String?): BlockingLevel {
         val base = space?.settings?.blocking ?: app.settings.current.blocking
         if (base == BlockingLevel.OFF) return base
-        val host = Urls.host(url) ?: return base
+        // No real host is longer than 253 characters (a page's frames can pass any address).
+        val host = Urls.host(url)?.takeIf { it.length <= 253 } ?: return base
         val storage = space?.storageId ?: return base
         val site = app.history.siteSettings(storage, host)["blocking"]
         return if (site == "off") BlockingLevel.OFF else base
@@ -698,6 +708,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.scriptlets.clear()
             return false
         }
+        val bridge = bridgeOf(wv) ?: return false
         val own = Urls.originOf(url)
         var added = false
         for (origin in scriptletOrigins(url)) {
@@ -709,7 +720,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             existing?.second?.let { runCatching { it.remove() } }
             // Labelled with the generation the bundle really came from (a list update may be installing).
             val (code, generation) = app.blocker.scriptletBundle(level, "$origin/")
-            val handler = if (code.isEmpty()) null else runCatching { WebViewCompat.addDocumentStartJavaScript(wv, runOnce(code), setOf(origin)) }.getOrNull()
+            val handler = if (code.isEmpty()) null else runCatching { WebViewCompat.addDocumentStartJavaScript(wv, runOnce(code, bridge.name), setOf(origin)) }.getOrNull()
             if (code.isNotEmpty() && handler == null) continue // failed: try again on the next navigation
             s.scriptlets[origin] = "$level|$generation" to handler // an empty bundle is remembered too
             if (handler != null && origin == own) added = true
@@ -1100,8 +1111,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = s?.webView
         // Frames act on their own: decide "toggle" here, and send Play to the frame that played last.
         val action = if (cmd == "toggle") (if (s?.media?.playing == true) "pause" else "play") else cmd
-        val target = if (action == "play") (wv?.getTag(BRIDGE_TAG) as? JsBridge)?.mediaFrame.orEmpty() else ""
-        val script = "window['${JsBridge.NAME}media'] && window['${JsBridge.NAME}media']('$action', '$target')"
+        val bridge = bridgeOf(wv) ?: return
+        val target = if (action == "play") bridge.mediaFrame.orEmpty() else ""
+        val script = "window['${bridge.name}media'] && window['${bridge.name}media']('$action', '$target')"
         if (s != null && wv != null && action == "play" && app.settings.current.backgroundPlayback) {
             // Play from the notification while hidden: make the page visible first, or Chromium
             // pauses the video again straight away.
@@ -1133,7 +1145,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val s = session(tabId)
         s.zoom = percent.coerceIn(25, 500)
         app.store.updateTab(tabId) { it.copy(zoom = s.zoom.takeIf { z -> z != app.settings.current.defaultZoom }) }
-        evaluate(tabId, "window['${JsBridge.NAME}setZoom'] && window['${JsBridge.NAME}setZoom'](${s.zoom})")
+        val name = bridgeOf(s.webView)?.name ?: return
+        evaluate(tabId, "window['${name}setZoom'] && window['${name}setZoom'](${s.zoom})")
     }
 
     fun find(tabId: String, query: String?) {
@@ -1230,6 +1243,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         destroyWebView(s)
     }
 
+    /** Unloads a tab and forgets its back/forward history: shown again, it starts from its address. */
+    fun unloadAndForget(tabId: String) {
+        unload(tabId)
+        savedStates.remove(tabId)
+        snapshots.remove(tabId)
+        File(stateDir, "$tabId.bin").delete()
+    }
+
     fun close(tabId: String) {
         forgetNowPlaying(tabId)
         snapshots.remove(tabId)
@@ -1278,7 +1299,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             wv.input = null
             wv.webChromeClient = null
             wv.setDownloadListener(null)
-            wv.removeJavascriptInterface(JsBridge.NAME)
+            bridgeOf(wv)?.let { wv.removeJavascriptInterface(it.name) }
             wv.loadUrl("about:blank")
             wv.destroy()
         }
@@ -1586,9 +1607,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.certificate = null
             if (!docStartSupported) {
                 // Old WebView: inject as early as we can (after commit).
-                view.evaluateJavascript(contentScript, null)
+                val bridge = bridgeOf(view)
+                if (bridge != null) view.evaluateJavascript(contentScript(bridge), null)
                 val code = app.blocker.scriptlets(s.levelCache, url)
-                if (code.isNotEmpty()) view.evaluateJavascript(runOnce(code), null)
+                if (code.isNotEmpty() && bridge != null) view.evaluateJavascript(runOnce(code, bridge.name), null)
             }
             app.store.updateTab(s.tabId) { it.copy(url = url) }
         }
@@ -1958,6 +1980,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     private fun openExternal(s: TabSession, url: String, gesture: Boolean) {
         val intent = externalIntent(url) ?: return
+        // An intent: link back into Strata (its package, or a web address Strata itself opens) is
+        // just a link: it loads here, and the page's extras never reach the browser's windows.
+        val self = intent.`package` == app.packageName ||
+            runCatching { intent.resolveActivity(app.packageManager)?.packageName }.getOrNull() == app.packageName
+        if (self) {
+            intent.dataString?.takeIf { Urls.isHttp(it) }?.let { load(s, it) }
+            return
+        }
         val fallback = intent.getStringExtra("browser_fallback_url")?.takeIf { Urls.isHttp(it) }
         if (!gesture) {
             fallback?.let { load(s, it) }
@@ -1992,9 +2022,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         bridge.blobNonces += nonce
         val name = android.webkit.URLUtil.guessFileName(url, contentDisposition, mime)
         val q = org.json.JSONObject::quote
-        val b = "window[${q(JsBridge.NAME)}]"
+        val b = "window[${q(bridge.name)}]"
         val js = """
-            (function(){const n=${q(nonce)},u=${q(url)};const f=window[${q(JsBridge.NAME + "dlname")}];const named=(f&&f(u))||'';
+            (function(){const n=${q(nonce)},u=${q(url)};const f=window[${q(bridge.name + "dlname")}];const named=(f&&f(u))||'';
             fetch(u).then(r=>r.blob()).then(b=>{if(b.size>$MAX_BLOB_BYTES){$b.blobFailed(n,'large');return;}const fr=new FileReader();
             fr.onloadend=()=>{if(fr.error){$b.blobFailed(n,'');return;}const d=String(fr.result);$b.blob(n,d.substring(d.indexOf(',')+1),b.type||${q(mime ?: "")},named||${q(name)});};
             fr.readAsDataURL(b);}).catch(()=>$b.blobFailed(n,''));})();
@@ -2009,7 +2039,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val nonce = JsBridge.token("p")
         bridge.pickerNonce = nonce
         val script = app.assets.open("js/picker.js").bufferedReader().use { it.readText() }
-            .replace("__BRIDGE__", JsBridge.NAME).replace("__NONCE__", nonce)
+            .replace("__BRIDGE__", bridge.name).replace("__NONCE__", nonce)
         wv.evaluateJavascript(script, null)
     }
 
@@ -2058,7 +2088,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
          * wraps its copy the same way: whichever runs first sets the flag. uBO's scriptlets expect the
          * `scriptletGlobals` its injector declares (safeSelf() reads it).
          */
-        fun runOnce(code: String, name: String = JsBridge.NAME): String =
+        fun runOnce(code: String, name: String): String =
             "(function(){if(window['${name}sl'])return;Object.defineProperty(window,'${name}sl',{value:1});var scriptletGlobals={};\n$code\n})();"
 
         /** Where a site's Desktop/Mobile choice is kept: m.youtube.com, www.youtube.com and youtube.com share one. */

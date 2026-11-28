@@ -36,6 +36,7 @@ import app.strata.browser.input.Shortcuts
 import app.strata.browser.model.TabKind
 import app.strata.browser.model.newId
 import app.strata.browser.ui.BrowserScreen
+import app.strata.browser.ui.NoKeyboardLearningWhenPrivate
 import app.strata.browser.ui.Notice
 import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
@@ -45,6 +46,10 @@ import app.strata.browser.ui.customtab.SheetMode
 import app.strata.browser.model.Space
 import app.strata.browser.ui.settings.SettingsActivity
 import app.strata.browser.util.Urls
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * One browser window. Additional windows are separate document tasks, so Android's multitasking
@@ -89,6 +94,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        dropWindowExtrasFromOtherApps(intent)
         if (this is CustomTabActivity) { createCustomTab(savedInstanceState); return }
         if (savedInstanceState == null && CustomTabConfig.isCustomTab(intent)) {
             // Another app opened a link as a Custom Tab: show the compact view in that app's task
@@ -103,17 +109,23 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         // Shares, text selections and links can launch us inside another app's task (or above
         // Settings). Hand those to the existing main window instead of creating a duplicate.
         if (!isTaskRoot && intent.getStringExtra(EXTRA_WINDOW) == null && savedInstanceState == null) {
-            startActivity(
-                Intent(intent).setClass(this, BrowserActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            )
+            startActivity(toMainWindow(intent))
             finish()
             return
         }
         if (savedInstanceState == null && isAnotherLauncherInstance()) {
             // Its task would share the main window's affinity, and Recents drops one of two such
             // tasks whenever the other comes to the front: open it as a WindowActivity instead.
-            runCatching { startActivity(windowIntent(this, app, app.store.current.window(mainWindowId())?.spaceId).putExtra(EXTRA_NEW, true)) }
+            // A link or share that only came with those flags (apps still add CLEAR_WHEN_TASK_RESET,
+            // the same bit as NEW_DOCUMENT) is for the main window, not an empty new one.
+            if (intent.data == null && (intent.action == null || intent.action == Intent.ACTION_MAIN)) {
+                // With every window open, the main window says so instead (as for New Window in the app).
+                val next = if (windowSlot(this, app) == null) toMainWindow(Intent(ACTION_NEW_WINDOW))
+                else windowIntent(this, app, app.store.current.window(mainWindowId())?.spaceId).putExtra(EXTRA_NEW, true)
+                runCatching { startActivity(next) }
+            } else {
+                runCatching { startActivity(toMainWindow(intent)) }
+            }
             finishAndRemoveTask()
             return
         }
@@ -154,10 +166,27 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
             }
         })
 
-        setContent { BrowserScreen(controller) }
+        setContent { NoKeyboardLearningWhenPrivate(controller) { BrowserScreen(controller) } }
         findViewById<android.view.ViewGroup>(android.R.id.content)?.addView(
             holder, 0, android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT),
         )
+        // The system keeps a screenshot of each task for Recents, on disk: none of a private or locked Space.
+        lifecycleScope.launch {
+            app.store.state.map { s -> controller.currentSpace(s).let { it.isPrivate || it.settings.lockWithBiometrics } }
+                .distinctUntilChanged().collect { hideFromRecents(it) }
+        }
+    }
+
+    /** Whether this window is kept out of Recents screenshots (it shows a private or locked Space). */
+    var hiddenFromRecents = false
+        private set
+
+    private fun hideFromRecents(hide: Boolean) {
+        hiddenFromRecents = hide
+        if (Build.VERSION.SDK_INT >= 33) runCatching { setRecentsScreenshotEnabled(!hide) }
+        // Older systems leave a window out of Recents only by keeping it out of every capture.
+        else if (hide) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     // ---- Custom Tabs ----------------------------------------------------------------------
@@ -188,7 +217,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
                 if (!controller.handleBack()) finish()
             }
         })
-        setContent { BrowserScreen(controller) }
+        setContent { NoKeyboardLearningWhenPrivate(controller) { BrowserScreen(controller) } }
         findViewById<android.view.ViewGroup>(android.R.id.content)?.addView(
             holder, 0, android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT),
         )
@@ -262,8 +291,11 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         val routed = host?.let { h -> s.spaces.firstOrNull { sp -> !sp.isPrivate && sp.settings.routedHosts.any { h == it || h.endsWith(".$it") } } }
         val mainSpace = mainWindowIdOrNull()?.let { s.window(it) }?.spaceId?.let { s.space(it) }
         val current = if (::controller.isInitialized && controller.customTab == null) controller.currentSpace() else mainSpace
-        return routed ?: app.settings.current.openExternalInSpace?.let { s.space(it) } ?: current?.takeIf { !it.isPrivate }
-            ?: s.orderedSpaces().first { !it.isPrivate }
+        // Not a Space locked with biometrics either, unless the user routes links there: another app's
+        // link would ask to unlock, then load with that Space's cookies and go into its history.
+        val open = { sp: Space -> !sp.isPrivate && !sp.settings.lockWithBiometrics }
+        return routed ?: app.settings.current.openExternalInSpace?.let { s.space(it) } ?: current?.takeIf(open)
+            ?: s.orderedSpaces().firstOrNull(open) ?: s.orderedSpaces().first { !it.isPrivate }
     }
 
     private val holder by lazy { MediaHolder(this) }
@@ -280,6 +312,13 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         val open = (app.engine.host(mainWindowId()) as? BrowserActivity)?.takeIf { it !== this && !it.isFinishing && !it.isDestroyed }
         return multi && open != null
     }
+
+    /**
+     * [intent] handed to the open main window. With the caller's own task flags dropped: a
+     * MULTIPLE_TASK or NEW_DOCUMENT would start another task instead, which then showed an empty window.
+     */
+    private fun toMainWindow(intent: Intent): Intent = Intent(intent).setClass(this, BrowserActivity::class.java)
+        .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP or (intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION))
 
     /** A launch without a window id is the main window (a WindowActivity always gets one). */
     private fun launcherWindowId(): String = if (this is WindowActivity) newId() else mainWindowId()
@@ -365,12 +404,29 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        dropWindowExtrasFromOtherApps(intent)
+        // A copy that handed its launch to the main window in onCreate (and is finishing): the system
+        // can route that hand-off back to it, as its own task matches first. Pass it on again.
+        if (!::controller.isInitialized) {
+            if (isFinishing) runCatching { startActivity(toMainWindow(intent)) }
+            return
+        }
         val target = intent.getStringExtra(EXTRA_WINDOW)
         if (target != null && ::windowId.isInitialized && target != windowId) {
             onMisdeliveredWindow(intent, target)
             return
         }
         handleIntent(intent)
+    }
+
+    /**
+     * The main window's activity is exported (links, shares, the launcher), but Strata only ever
+     * sends window extras to its own window activities, which aren't. From another app or a page's
+     * intent: link they would open a whole browser window inside that app's task, or another window.
+     */
+    private fun dropWindowExtrasFromOtherApps(intent: Intent) {
+        if (javaClass != BrowserActivity::class.java) return
+        runCatching { listOf(EXTRA_WINDOW, EXTRA_BLANK, EXTRA_PRIVATE, EXTRA_NEW, EXTRA_RETRY).forEach { intent.removeExtra(it) } }
     }
 
     private fun handleIntent(intent: Intent?) {
@@ -387,7 +443,9 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
                 if (shownIn != null) switchToWindow(shownIn)
                 else app.store.current.tab(id)?.let { t -> controller.switchSpace(t.spaceId); controller.select(id) }
             }
-            Intent.ACTION_VIEW -> intent.dataString?.takeIf { it.startsWith("http") || it.startsWith("file") || it.startsWith("content") }?.let { openExternalLink(it) }
+            // Web addresses only, as the intent filters say: an app's own content:// page or a file:// one
+            // has no business in a tab (with the page bridge and a Space's cookies).
+            Intent.ACTION_VIEW -> intent.dataString?.takeIf { Urls.isHttp(it) }?.let { openExternalLink(it) }
             Intent.ACTION_WEB_SEARCH -> intent.getStringExtra("query")?.let { controller.open(it, OpenIn.NEW_TAB) }
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
                 val url = Regex("https?://\\S+").find(text)?.value
@@ -454,6 +512,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
                 .setAction(ACTION_NEW_WINDOW)
                 .putExtras(intent)
                 .putExtra(EXTRA_RETRY, true)
+                .putExtra(EXTRA_TOKEN, TOKEN)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
             if (runCatching { startActivity(retry) }.isSuccess) return
         }
@@ -468,6 +527,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     }
 
     fun addToHomeScreen(session: TabSession) {
+        if (app.engine.isPrivate(session.tabId)) return
         val icon = session.favicon?.let { IconCompat.createWithBitmap(it) } ?: IconCompat.createWithResource(this, R.mipmap.ic_launcher)
         val info = ShortcutInfoCompat.Builder(this, "site-" + session.url.hashCode())
             .setShortLabel(session.title.ifBlank { Urls.displayHost(session.url) }.take(24))
@@ -552,7 +612,8 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
                 val chooser = Intent.createChooser(intent, null)
                 val capture = if (granted) runCatching {
                     val video = types.any { it.startsWith("video/") } && types.none { it.startsWith("image/") }
-                    val dir = java.io.File(cacheDir, "captures").apply { mkdirs() }
+                    // A private window's go with its session (StrataApp.closePrivateTabs).
+                    val dir = java.io.File(cacheDir, if (controller.isPrivate()) "captures/private" else "captures").apply { mkdirs() }
                     val file = java.io.File(dir, "capture-${System.currentTimeMillis()}.${if (video) "mp4" else "jpg"}")
                     val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
                     captureUri = uri
@@ -712,6 +773,9 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         const val EXTRA_NEW = "app.strata.browser.NEW_WINDOW_OPENED"
         const val EXTRA_RETRY = "app.strata.browser.WINDOW_RETRY"
         const val ACTION_SHOW_TAB = "app.strata.browser.SHOW_TAB"
+        /** With [TOKEN]: an intent this process sent itself ([ShortcutActivity] is exported). */
+        const val EXTRA_TOKEN = "app.strata.browser.TOKEN"
+        val TOKEN: String = app.strata.browser.engine.JsBridge.token("w")
         private const val EXTRA_CT_STACK = "app.strata.browser.CUSTOM_TAB_STACK"
         private const val EXTRA_CT_EXPANDED = "app.strata.browser.CUSTOM_TAB_EXPANDED"
         private const val MAX_CLOSED_WINDOWS = 8

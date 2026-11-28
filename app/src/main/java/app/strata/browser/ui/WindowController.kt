@@ -155,11 +155,12 @@ class WindowController(val app: StrataApp, val windowId: String) {
     fun searchTemplate(space: Space = currentSpace()) = app.settings.searchEngineFor(space).template
 
     fun pins(spaceId: String, s: SessionState = store.current) =
-        s.tabs.filter { it.spaceId == spaceId && it.kind == TabKind.PIN }.sortedBy { it.order }
+        s.tabs.filter { it.spaceId == spaceId && it.kind == TabKind.PIN && !it.hidden }.sortedBy { it.order }
 
     fun sidebarItems(spaceId: String, s: SessionState, savedCollapsed: Boolean): List<SidebarItem> {
         val out = mutableListOf<SidebarItem>()
-        val tabs = s.tabs.filter { it.spaceId == spaceId && it.kind != TabKind.PIN }
+        // Custom Tab pages (hidden) belong to the other app's sheet: never listed, never cycled to.
+        val tabs = s.tabs.filter { it.spaceId == spaceId && it.kind != TabKind.PIN && !it.hidden }
         val folders = s.folders.filter { it.spaceId == spaceId }
         val emittedSplits = mutableSetOf<String>()
 
@@ -643,8 +644,10 @@ class WindowController(val app: StrataApp, val windowId: String) {
         val target = store.current.space(spaceId) ?: return
         val sourceSpace = store.current.space(tab.spaceId)
         val wasSelected = selectedTabId(tab.spaceId) == tabId
-        // A different storage partition means the page must reload in the new profile.
-        if (sourceSpace?.storageId != target.storageId) engine.unload(tabId)
+        // A different storage partition means the page must reload in the new profile. In or out of
+        // Private, without its history: private pages never join a normal tab (or the disk).
+        if (sourceSpace?.isPrivate == true || target.isPrivate) engine.unloadAndForget(tabId)
+        else if (sourceSpace?.storageId != target.storageId) engine.unload(tabId)
         store.moveTab(tabId, if (tab.kind == TabKind.PIN) TabKind.PIN else tab.kind, null, spaceId = spaceId)
         if (wasSelected) {
             store.clearSelection(windowId, tab.spaceId)
@@ -678,7 +681,18 @@ class WindowController(val app: StrataApp, val windowId: String) {
         store.update { s -> s.copy(folders = s.folders.map { if (it.spaceId == spaceId) it.copy(expanded = false) else it }) }
     }
 
-    fun splitWith(a: String, b: String) {
+    fun splitWith(a: String, other: String) {
+        val space = store.current.space(store.current.tab(a)?.spaceId)
+        val tabB = store.current.tab(other) ?: return
+        // A tab from another Space joins this one (reloading in its profile when they differ, as Move
+        // to Space does). Into or out of Private a copy of its page opens instead: a normal tab is
+        // never made private (and lost at the next start), and its page never keeps other cookies.
+        val b = when {
+            space == null || tabB.spaceId == space.id -> other
+            space.isPrivate || store.current.space(tabB.spaceId)?.isPrivate == true ->
+                store.openTab(space.id, tabB.url, TabKind.TEMP, title = tabB.title, openerId = a).id
+            else -> other.also { moveToSpace(it, space.id) }
+        }
         val s = store.current
         val existing = s.split(s.tab(a)?.splitGroupId)
         val group = if (existing != null && existing.tabIds.size < 4) {

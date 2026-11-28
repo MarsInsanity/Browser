@@ -226,6 +226,8 @@ class SyncController(private val app: StrataApp) {
             val fresh = auth.completeOAuthFlow(flow, outcome)
             savedDownloads.join()
             val old = _account.value
+            // Signing in again (an expired session) keeps the account; another one never replaces it.
+            if (old != null) check(old.uid == fresh.uid) { "That's a different Mozilla account. Sign out in Settings > Sync first." }
             if (old?.uid != fresh.uid) forgetDownloads()
             var acct = replacing(old, fresh)
             val gen = synchronized(accountLock) { persist(acct); generation.incrementAndGet() }

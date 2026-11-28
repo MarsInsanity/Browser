@@ -6,11 +6,14 @@ import android.os.Looper
 import android.webkit.JavascriptInterface
 import app.strata.browser.adblock.ContentBlocker
 import app.strata.browser.model.BlockingLevel
+import app.strata.browser.util.Urls
 import org.json.JSONObject
 import java.security.SecureRandom
 
 /**
- * The object exposed to page JavaScript under a random per-process name. Every method is safe
+ * The object exposed to page JavaScript under a random name, one per WebView ([name]): pages can
+ * read it, so a shared one would let them recognise the same browser across Spaces, Private
+ * browsing and tabs. Every method is safe
  * to call from hostile pages: it only answers cosmetic-filter lookups or reports display state.
  * Anything with side effects (Block Element, blob downloads) requires a one-time nonce that
  * only our own injected scripts know.
@@ -22,6 +25,8 @@ class JsBridge(
     private val zoomFor: (String) -> Int,
     private val events: Events,
     private val backgroundPlayback: () -> Boolean = { true },
+    /** The bridge's global in this WebView's pages (and the prefix of content.js's helpers). */
+    val name: String = token("_s"),
 ) {
     interface Events {
         fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int)
@@ -42,10 +47,11 @@ class JsBridge(
     /** Cosmetic resources for a frame at [url], at the blocking level of the top-level page [top]. */
     @JavascriptInterface
     fun cosmetic(url: String?, top: String?): String? {
-        url ?: return null
-        val level = levelFor(top?.takeIf { it.startsWith("http") } ?: session.pageUrlForBlocking.ifEmpty { url })
+        // Pages call this too, with any strings: the rules depend only on the start of an address.
+        val frame = url?.take(MAX_URL) ?: return null
+        val level = levelFor(top?.takeIf { it.startsWith("http") }?.take(MAX_URL) ?: session.pageUrlForBlocking.ifEmpty { frame })
         if (level == BlockingLevel.OFF) return null
-        return blocker.cosmetic(level, url)
+        return blocker.cosmetic(level, frame)
     }
 
     @JavascriptInterface
@@ -120,17 +126,31 @@ class JsBridge(
     fun pageInfo(json: String?) {
         val o = runCatching { JSONObject(json ?: return) }.getOrNull() ?: return
         val color = o.optString("themeColor").takeIf { it.isNotBlank() }?.let { runCatching { Color.parseColor(it.trim()) }.getOrNull() }
-        val icon = o.optString("icon").takeIf { it.startsWith("http") }
-        val size = o.optInt("iconSize", -1)
-        main.post { events.onPageInfo(session, color, icon, size) }
+        val icon = o.optString("icon").takeIf { it.startsWith("http") }?.take(MAX_URL)
+        // content.js caps the sizes it reports at 512: a bigger claim would always beat the stored icon.
+        val size = o.optInt("iconSize", -1).coerceIn(-1, 512)
+        main.post {
+            // Once per document (content.js reports from the top frame when it is parsed): a frame
+            // calling it over and over can't make the browser fetch address after address.
+            if (session.pageInfoTaken) return@post
+            session.pageInfoTaken = true
+            events.onPageInfo(session, color, icon, size)
+        }
     }
 
-    /** Right-click menu for the page. Only honoured right after a real secondary click. */
+    @Volatile private var menuForSecondaryAt = 0L
+
+    /**
+     * Right-click menu for the page. Only honoured right after a real secondary click, and once per
+     * click: a frame calling it over and over can't replace the menu, or open it again once closed.
+     */
     @JavascriptInterface
     fun menu(json: String?) {
         val wv = session.webView ?: return
-        if (android.os.SystemClock.uptimeMillis() - wv.lastSecondaryAt > 2000) return
+        val at = wv.lastSecondaryAt
+        if (at == 0L || at == menuForSecondaryAt || android.os.SystemClock.uptimeMillis() - at > 2000) return
         val o = runCatching { JSONObject(json ?: return) }.getOrNull() ?: return
+        menuForSecondaryAt = at
         fun str(k: String) = o.optString(k).takeIf { it.isNotBlank() && it != "null" }?.take(4096)
         val link = str("link")?.takeIf { it.startsWith("http") }
         val image = str("image")?.takeIf { it.startsWith("http") || it.startsWith("data:") }
@@ -152,21 +172,36 @@ class JsBridge(
         main.post { events.onPrintRequest(session) }
     }
 
-    /** Modifier clicks on links (Alt/Shift = Peek, Ctrl = background tab, middle click). */
+    @Volatile private var linkedForInputAt = 0L
+
+    /**
+     * Modifier clicks on links (Alt/Shift = Peek, Ctrl = background tab, middle click). One link
+     * per tap or click, right after it: a script can't open tabs or Peeks by itself, or a burst
+     * of them from one touch.
+     */
     @JavascriptInterface
     fun link(action: String?, url: String?) {
         val wv = session.webView ?: return
-        if (android.os.SystemClock.uptimeMillis() - wv.lastInputAt > 2000) return
+        val at = wv.lastInputAt
+        if (at == 0L || at == linkedForInputAt || android.os.SystemClock.uptimeMillis() - at > 2000) return
         if (url == null || !(url.startsWith("http://") || url.startsWith("https://")) || url.length > 8192) return
         val a = action?.takeIf { it in setOf("peek", "background", "foreground") } ?: return
+        linkedForInputAt = at
         main.post { events.onLinkAction(session, a, url) }
     }
 
+    /**
+     * Block Element's choice. The picker runs among the page's scripts, which can tamper with what
+     * it builds (CSS.escape is theirs): the rule's host is the tab's own, never the one passed in,
+     * and a selector that would add further filter lines or rule types is refused.
+     */
+    @Suppress("UNUSED_PARAMETER")
     @JavascriptInterface
     fun picked(nonce: String?, selector: String?, host: String?) {
-        if (nonce == null || nonce != pickerNonce || selector.isNullOrBlank() || host.isNullOrBlank()) return
+        if (nonce == null || nonce != pickerNonce || selector == null || !isPlainSelector(selector)) return
+        val site = Urls.host(session.url)?.takeIf { it.isNotBlank() } ?: return
         pickerNonce = null
-        main.post { events.onElementPicked(session, selector.take(1000), host) }
+        main.post { events.onElementPicked(session, selector, site) }
     }
 
     @JavascriptInterface
@@ -186,8 +221,15 @@ class JsBridge(
 
     companion object {
         private const val MAX_INPUT = 200_000
+        private const val MAX_URL = 8192
         private const val MAX_FRAMES = 32
         private val FRAME_ID = Regex("[a-z0-9]{1,16}")
+        /** What only filter syntax uses, never a selector the picker builds: rule separators, scriptlets, line breaks. */
+        private val FILTER_SYNTAX = Regex("""[\u0000-\u001f\u007f\u2028\u2029{}]|#[@?$%]?#|\+js\(""")
+
+        /** A CSS selector Block Element may store as `host##selector`. */
+        internal fun isPlainSelector(selector: String): Boolean =
+            selector.isNotBlank() && selector.length <= 1000 && !FILTER_SYNTAX.containsMatchIn(selector)
         private val random = SecureRandom()
 
         /** Random identifier used for the bridge name and nonces. */
@@ -195,7 +237,5 @@ class JsBridge(
             val chars = "abcdefghijklmnopqrstuvwxyz"
             return prefix + (1..12).map { chars[random.nextInt(chars.length)] }.joinToString("")
         }
-
-        val NAME: String = token("_s")
     }
 }

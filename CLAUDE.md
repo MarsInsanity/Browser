@@ -72,6 +72,7 @@ Version = `0.1.<run number>`.
 - `TabSession` fields are Compose state: write them on the main thread (post from WebView/JS threads).
 - Gate every `WebViewCompat`/`WebSettingsCompat` call with `WebViewFeature.isFeatureSupported`.
 - Anything callable from page JavaScript must be harmless; side effects need a nonce (see `JsBridge`).
+  Pages can read the bridge's name, so it is per WebView (`bridge.name`), never one shared value.
 - Keep the main thread free of disk/network work (favicons, history queries, list builds are async).
 - Page WebViews live in a `PageContainer` (`ui/page`): while the page area keeps resizing (sidebar or
   Split View drag, sidebar slide, keyboard animation, window resize) it holds the WebView's size,
@@ -89,6 +90,8 @@ Version = `0.1.<run number>`.
   keeps telling WebView its window is visible (`syncMediaVisibility`) and `TabEngine.detach` parks a
   playing tab in the window's `mediaHolder` instead of removing it. Don't call `onPause()` on those.
 - Never rely on `resolveActivity` for external links (Android 11+ package visibility); try and catch.
+- Window extras (`EXTRA_WINDOW`, `EXTRA_PRIVATE`, …) go only to the non-exported `WindowActivity` slots: the
+  exported `BrowserActivity` drops them, and `ShortcutActivity` reopens a named window only with `BrowserActivity.TOKEN`.
 - Motion: overlays use `OverlayTransition` (backdrop fades; sheets slide up in compact, spring from their
   anchor in wide; `rememberLast` keeps content while leaving). The compact tab swipe (`TabSwipe`) slides
   page + address with the neighbour's snapshot (`TabEngine.snapshot`, captured on detach in compact

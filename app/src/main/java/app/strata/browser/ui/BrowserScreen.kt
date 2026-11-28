@@ -90,6 +90,27 @@ import app.strata.browser.ui.theme.SystemBars
 import app.strata.browser.ui.theme.backgroundBrush
 import kotlinx.coroutines.delay
 
+/**
+ * In a private window the keyboard doesn't learn what is typed in the browser's own fields
+ * (addresses, searches, find), as in Chrome's Incognito. Pages: [app.strata.browser.engine.BrowserWebView.incognito].
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+fun NoKeyboardLearningWhenPrivate(c: WindowController, content: @Composable () -> Unit) {
+    androidx.compose.ui.platform.InterceptPlatformTextInput(
+        interceptor = { request, next ->
+            if (!c.isPrivate()) next.startInputMethod(request)
+            else next.startInputMethod(object : androidx.compose.ui.platform.PlatformTextInputMethodRequest by request {
+                override fun createInputConnection(outAttributes: android.view.inputmethod.EditorInfo) =
+                    request.createInputConnection(outAttributes).also {
+                        outAttributes.imeOptions = outAttributes.imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                    }
+            })
+        },
+        content = content,
+    )
+}
+
 @Composable
 fun BrowserScreen(c: WindowController) {
     val settings by c.app.settings.state.collectAsState()

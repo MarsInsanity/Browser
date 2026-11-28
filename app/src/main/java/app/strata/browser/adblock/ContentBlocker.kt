@@ -115,7 +115,8 @@ class ContentBlocker(private val context: Context, private val settings: Setting
             texts += if (list.trusted) "$TRUSTED_MARKER\n$text" else text
         }
         val custom = settings.current.customFilters
-        if (custom.isNotBlank()) texts += custom
+        // Never taken for a trusted list, whatever its first line says.
+        if (custom.isNotBlank()) texts += "! custom filters\n$custom"
         if (texts.isEmpty()) return 0L
         val handle = AdblockNative.nativeCreate(texts.toTypedArray())
         if (handle == 0L) return 0L
@@ -219,6 +220,8 @@ class ContentBlocker(private val context: Context, private val settings: Setting
 
     /** Adds a user filter (e.g. from Block Element) and rebuilds. */
     fun addCustomFilter(rule: String) {
+        // One rule: a line break would add others.
+        if (rule.any { it == '\n' || it == '\r' || it == '\u2028' || it == '\u2029' }) return
         settings.update { s ->
             val lines = s.customFilters.lines().filter { it.isNotBlank() }
             if (rule in lines) s else s.copy(customFilters = (lines + rule).joinToString("\n"))

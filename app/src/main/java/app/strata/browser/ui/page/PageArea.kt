@@ -436,7 +436,7 @@ fun StartPage(c: WindowController, modifier: Modifier = Modifier) {
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (space.isPrivate) "Strata doesn't save this session. Website data stays in memory only." else space.name,
+                    if (space.isPrivate) "Strata doesn't save this session. Website data is deleted when you use Close Private Tabs or Strata restarts." else space.name,
                     color = scheme.onSurfaceVariant, fontSize = 15.sp, textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(if (compact) 24.dp else 32.dp))
