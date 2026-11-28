@@ -144,4 +144,23 @@ class MediaTest {
         assertFalse(s.media.has)
         app.engine.unregisterHost(host)
     }
+
+    @Test
+    fun commandsAreExplicitAndPlayGoesToTheFrameThatPlayed() {
+        val container = android.widget.FrameLayout(app)
+        val host = host(android.widget.FrameLayout(app))
+        app.engine.registerHost(host)
+        val s = loadedTab(host, container)
+        val wv = s.webView!!
+        fun lastScript() = org.robolectric.Shadows.shadowOf(wv).lastEvaluatedJavascript
+        report(s, has = true, playing = true, frame = "embed")
+        report(s, has = true, playing = false, frame = "top")
+        app.engine.mediaCommand(s.tabId, "toggle")
+        assertTrue(lastScript(), lastScript().endsWith("('pause', '')"))
+        report(s, has = true, playing = false, frame = "embed")
+        app.engine.mediaCommand(s.tabId, "toggle")
+        ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS)
+        assertTrue(lastScript(), lastScript().endsWith("('play', 'embed')"))
+        app.engine.unregisterHost(host)
+    }
 }

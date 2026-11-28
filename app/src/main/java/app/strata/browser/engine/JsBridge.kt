@@ -54,6 +54,10 @@ class JsBridge(
     /** Each frame's last media report, by frame id (main thread only). The session shows them merged. */
     private val mediaFrames = LinkedHashMap<String, MediaState>()
 
+    /** The frame that last started playing (main thread only): Play goes to it. */
+    var mediaFrame: String? = null
+        private set
+
     @JavascriptInterface
     fun media(json: String?) {
         val o = runCatching { JSONObject(json ?: return) }.getOrNull() ?: return
@@ -65,8 +69,11 @@ class JsBridge(
         )
         main.post {
             // Frames report independently: one frame's report never replaces another's.
+            val before = mediaFrames[frame]
             if (gone || !state.has) mediaFrames.remove(frame)
             else if (frame in mediaFrames || mediaFrames.size < MAX_FRAMES) mediaFrames[frame] = state
+            if (state.playing && before?.playing != true && frame in mediaFrames) mediaFrame = frame
+            if (mediaFrame != null && mediaFrame !in mediaFrames) mediaFrame = mediaFrames.entries.lastOrNull { it.value.playing }?.key
             val prev = session.media
             val next = mergedMedia()
             if (next != prev) {
@@ -79,6 +86,7 @@ class JsBridge(
     /** A new document: the frames that reported before are gone (main thread). */
     fun resetMedia() {
         mediaFrames.clear()
+        mediaFrame = null
     }
 
     private fun mergedMedia(): MediaState {

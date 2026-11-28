@@ -427,24 +427,61 @@
     try { B.media(JSON.stringify({ frame: frameId, gone: true })); } catch (e) {}
   }, true);
   window.addEventListener('pageshow', (e) => { if (e.persisted && mediaReported) reportMedia(); }, true);
+  // The element that last played with sound: what Play resumes.
+  let lastAudible = null;
   const onMedia = (e) => {
     if (!isMedia(e.target)) return;
+    if (audible(e.target)) lastAudible = e.target;
     if (!mediaTimer) mediaTimer = setTimeout(reportMedia, 150);
   };
   ['play', 'pause', 'ended', 'volumechange', 'emptied'].forEach((ev) => document.addEventListener(ev, onMedia, true));
   onPlayedElementEvent.push(() => { if (!mediaTimer) mediaTimer = setTimeout(reportMedia, 150); });
 
-  window['__BRIDGE__media'] = function (cmd) {
+  // Commands from the notification, headset buttons and Now Playing. evaluateJavascript reaches
+  // only the top document, so every frame passes them on to its own frames. Play acts only in
+  // `target`, the frame that last played (any frame if unknown), so frames never act at odds.
+  const CMD = '__BRIDGE__cmd';
+  let pausedByCommand = [];
+  const play = (m) => { try { const p = m.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {} };
+  const command = (cmd, target) => {
     const els = mediaElements().filter((m) => m.currentSrc || m.src);
-    const active = els.find((m) => !m.paused) || els[0];
-    if (!active) return;
-    if (cmd === 'toggle') { if (active.paused) active.play(); else active.pause(); }
-    else if (cmd === 'pause') els.forEach((m) => m.pause());
-    else if (cmd === 'mute') els.forEach((m) => { m.muted = true; });
+    const sounding = els.filter(audible);
+    if (cmd === 'toggle') cmd = sounding.length ? 'pause' : 'play';
+    if (cmd === 'pause') {
+      // Only what can be heard: a muted hero or feed video before the player is left alone.
+      if (sounding.length) pausedByCommand = sounding;
+      sounding.forEach((m) => m.pause());
+    } else if (cmd === 'play') {
+      if (!sounding.length && (!target || target === frameId)) {
+        let resume = pausedByCommand.filter((m) => m.paused);
+        if (!resume.length && lastAudible && lastAudible.paused) resume = [lastAudible];
+        if (!resume.length && (target === frameId || isTop)) {
+          const first = els.find((m) => !m.muted && m.volume > 0) || els[0];
+          if (first) resume = [first];
+        }
+        resume.forEach(play);
+      }
+      pausedByCommand = [];
+    } else if (cmd === 'mute') els.forEach((m) => { m.muted = true; });
     else if (cmd === 'unmute') els.forEach((m) => { m.muted = false; });
-    else if (cmd === 'pip' && document.pictureInPictureEnabled && active.tagName === 'VIDEO') active.requestPictureInPicture();
-    setTimeout(reportMedia, 50);
+    else if (cmd === 'pip' && isTop) {
+      const v = els.find((m) => m.tagName === 'VIDEO' && !m.paused) || els.find((m) => m.tagName === 'VIDEO');
+      if (v && document.pictureInPictureEnabled) v.requestPictureInPicture().catch(() => {});
+    }
+    for (let i = 0; i < window.frames.length; i++) {
+      try { window.frames[i].postMessage({ [CMD]: cmd, target }, '*'); } catch (e) {}
+    }
+    if (els.length) setTimeout(reportMedia, 50);
   };
+  window['__BRIDGE__media'] = function (cmd, target) { command(String(cmd), typeof target === 'string' ? target : ''); };
+  if (!isTop) {
+    window.addEventListener('message', (e) => {
+      const d = e.data;
+      if (e.source !== window.parent || !d || typeof d !== 'object' || typeof d[CMD] !== 'string') return;
+      e.stopImmediatePropagation();
+      if (['play', 'pause', 'mute', 'unmute'].includes(d[CMD])) command(d[CMD], typeof d.target === 'string' ? d.target : '');
+    }, true);
+  }
 
   if (!isTop) return;
 

@@ -40,7 +40,8 @@ class MediaService : Service() {
         }
         session = MediaSessionCompat(this, "StrataMedia").apply {
             setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() = command("toggle")
+                // Cars, earbuds and the system controls send an explicit Play: never a toggle.
+                override fun onPlay() = command("play")
                 override fun onPause() = command("pause")
                 override fun onStop() = command("pause")
             })

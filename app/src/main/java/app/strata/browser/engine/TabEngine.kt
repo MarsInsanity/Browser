@@ -738,10 +738,15 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.evaluateJavascript(script) { callback?.invoke(it) }
     }
 
+    /** play, pause, toggle, mute or unmute the tab's media, in every frame (see content.js). */
     fun mediaCommand(tabId: String, cmd: String) {
         val s = sessions[tabId]
         val wv = s?.webView
-        if (s != null && wv != null && cmd == "toggle" && !s.media.playing && app.settings.current.backgroundPlayback) {
+        // Frames act on their own: decide "toggle" here, and send Play to the frame that played last.
+        val action = if (cmd == "toggle") (if (s?.media?.playing == true) "pause" else "play") else cmd
+        val target = if (action == "play") (wv?.getTag(BRIDGE_TAG) as? JsBridge)?.mediaFrame.orEmpty() else ""
+        val script = "window['${JsBridge.NAME}media'] && window['${JsBridge.NAME}media']('$action', '$target')"
+        if (s != null && wv != null && action == "play" && app.settings.current.backgroundPlayback) {
             // Play from the notification while hidden: make the page visible first, or Chromium
             // pauses the video again straight away.
             s.lastPlayingAt = SystemClock.uptimeMillis()
@@ -749,12 +754,12 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             // A hidden tab was paused, and WebView keeps a paused page hidden whatever the window says.
             wv.onResume()
             wv.syncMediaVisibility()
-            main.postDelayed({ evaluate(tabId, "window['${JsBridge.NAME}media'] && window['${JsBridge.NAME}media']('$cmd')") }, 120)
+            main.postDelayed({ evaluate(tabId, script) }, 120)
             // If nothing starts playing, the page doesn't stay parked and visible.
             scheduleMediaRelease(s)
             return
         }
-        evaluate(tabId, "window['${JsBridge.NAME}media'] && window['${JsBridge.NAME}media']('$cmd')")
+        evaluate(tabId, script)
     }
 
     /** Mutes a tab's audio. Remembered for the session, so a tab muted while unloaded stays muted when it loads. */
