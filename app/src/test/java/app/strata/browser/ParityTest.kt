@@ -569,4 +569,21 @@ class ParityTest {
         val opened = store.current.tab(c.selectedTabId(space.id))!!
         assertTrue(opened.url, opened.url.contains("news") && !opened.url.contains("newsweek"))
     }
+
+    @Test
+    fun showLinkAddressesOnHoverCanBeTurnedOff() {
+        val store = app.store
+        val space = store.createSpace("Hover", "🖱", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-link-status")
+        c.switchSpace(space.id)
+        val tab = store.openTab(space.id, "https://page.test/", TabKind.TEMP, title = "Page")
+        c.select(tab.id)
+        app.settings.update { it.copy(linkStatus = false) }
+        c.engine.session(tab.id).hoverUrl = "https://hover.test/link"
+        compose.setContent { BrowserScreen(c) }
+        compose.onAllNodesWithText("https://hover.test/link").assertCountEquals(0)
+        compose.runOnUiThread { app.settings.update { it.copy(linkStatus = true) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("https://hover.test/link").assertExists()
+    }
 }

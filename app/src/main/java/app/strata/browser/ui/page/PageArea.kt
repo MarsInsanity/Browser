@@ -170,7 +170,7 @@ fun PageSlot(c: WindowController, tabId: String, focused: Boolean, modifier: Mod
         }
         SwipeIndicator(session.swipeProgress)
         PullIndicator(session.pullProgress, session.pullRefreshing)
-        LinkStatus(session.hoverUrl, Modifier.align(Alignment.BottomStart))
+        LinkStatus(session.hoverUrl.takeIf { settings.linkStatus }, Modifier.align(Alignment.BottomStart))
         AnimatedVisibility(
             focused && c.findOpen, Modifier.align(Alignment.TopCenter),
             enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 600f)) { -it } + fadeIn(),
