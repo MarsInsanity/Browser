@@ -61,18 +61,19 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var captureUri: Uri? = null
+    private var captureFile: java.io.File? = null
     private var permissionCallback: ((Boolean) -> Unit)? = null
     private val pendingPermissions = ArrayDeque<Pair<Array<String>, (Boolean) -> Unit>>()
     private var immersive = false
 
     private val fileChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        var picked = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
-        // A camera capture writes to the file we provided and returns no data.
-        val capture = captureUri
-        if (picked == null && result.resultCode == RESULT_OK && capture != null) picked = arrayOf(capture)
+        val picked = pickedFiles(result.resultCode, result.data, captureUri, captureFile)
+        // An unused capture file (the camera wasn't chosen, or wrote nothing) isn't kept.
+        captureFile?.takeIf { f -> picked?.contains(captureUri) != true && f.length() == 0L }?.delete()
         fileCallback?.onReceiveValue(picked)
         fileCallback = null
         captureUri = null
+        captureFile = null
     }
 
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
@@ -543,6 +544,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
                     val file = java.io.File(dir, "capture-${System.currentTimeMillis()}.${if (video) "mp4" else "jpg"}")
                     val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
                     captureUri = uri
+                    captureFile = file
                     val capture = Intent(if (video) android.provider.MediaStore.ACTION_VIDEO_CAPTURE else android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
                         .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
                         .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -747,6 +749,23 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
                 .putExtra(EXTRA_PRIVATE, privateWindow)
                 .apply { tabId?.let { putExtra(EXTRA_TAB, it) } }
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        }
+
+        /**
+         * The files a picker or the camera returned. Several picked files come back only as ClipData
+         * (WebView's FileChooserParams.parseResult reads just the data URI); a camera capture writes to
+         * the file we provided and returns no data, so it counts only once something was written.
+         */
+        fun pickedFiles(resultCode: Int, data: Intent?, captureUri: Uri?, captureFile: java.io.File?): Array<Uri>? {
+            if (resultCode != android.app.Activity.RESULT_OK) return null
+            val uris = buildList {
+                val clip = data?.clipData
+                if (clip != null) for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { add(it) }
+                if (isEmpty()) data?.data?.let { add(it) }
+            }
+            if (uris.isNotEmpty()) return uris.toTypedArray()
+            if (captureUri != null && captureFile != null && captureFile.length() > 0) return arrayOf(captureUri)
+            return null
         }
 
         fun isPairingLink(url: String): Boolean {

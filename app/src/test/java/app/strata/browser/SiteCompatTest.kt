@@ -1,0 +1,83 @@
+package app.strata.browser
+
+import android.content.ClipData
+import android.content.Intent
+import android.net.Uri
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.engine.ContextInfo
+import app.strata.browser.engine.TabSession
+import app.strata.browser.engine.WindowHost
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** Site compatibility: uploads, permissions, pop-ups, reloads and other things pages ask the browser for. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35])
+class SiteCompatTest {
+    private val app get() = ApplicationProvider.getApplicationContext<StrataApp>()
+
+    private open inner class TestHost(override val windowId: String) : WindowHost {
+        override val activityContext: android.content.Context get() = app
+        override val isCompact = false
+        override fun showContextMenu(session: TabSession, info: ContextInfo) {}
+        override fun showFileChooser(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams) = false
+        override fun onTabOpenedFromPage(tabId: String, background: Boolean) {}
+        override fun peek(url: String, source: TabSession) {}
+        override fun requestAndroidPermissions(permissions: Array<String>, onResult: (Boolean) -> Unit) = onResult(false)
+        override fun onSwipeNavigate(session: TabSession, back: Boolean) {}
+        override fun onElementPicked(session: TabSession, selector: String, host: String) {}
+        override fun openLinkFromPage(session: TabSession, url: String, background: Boolean) {}
+    }
+
+    private fun params(accept: Array<String>, multiple: Boolean, capture: Boolean = false) = object : WebChromeClient.FileChooserParams() {
+        override fun getMode() = if (multiple) MODE_OPEN_MULTIPLE else MODE_OPEN
+        override fun getAcceptTypes() = accept
+        override fun isCaptureEnabled() = capture
+        override fun getTitle(): CharSequence? = null
+        override fun getFilenameHint(): String? = null
+        override fun createIntent() = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType(accept.firstOrNull() ?: "*/*")
+    }
+
+    @Test
+    fun severalPickedFilesAllReachThePage() {
+        val a = Uri.parse("content://media/picker/0/1")
+        val b = Uri.parse("content://media/picker/0/2")
+        val clip = ClipData.newRawUri(null, a).apply { addItem(ClipData.Item(b)) }
+        // Several files come back only as ClipData, with no data URI.
+        val result = Intent().apply { clipData = clip }
+        assertArrayEquals(arrayOf(a, b), BrowserActivity.pickedFiles(android.app.Activity.RESULT_OK, result, null, null))
+        assertArrayEquals(arrayOf(a), BrowserActivity.pickedFiles(android.app.Activity.RESULT_OK, Intent().setData(a), null, null))
+        assertNull(BrowserActivity.pickedFiles(android.app.Activity.RESULT_CANCELED, result, null, null))
+
+        // The camera's file counts only once it was written.
+        val dir = java.io.File(app.cacheDir, "captures").apply { mkdirs() }
+        val file = java.io.File(dir, "capture-test.jpg").apply { delete() }
+        val captured = Uri.parse("content://app.strata.browser.files/captures/capture-test.jpg")
+        assertNull(BrowserActivity.pickedFiles(android.app.Activity.RESULT_OK, null, captured, file))
+        file.writeBytes(byteArrayOf(1, 2, 3))
+        assertArrayEquals(arrayOf(captured), BrowserActivity.pickedFiles(android.app.Activity.RESULT_OK, null, captured, file))
+        // Files picked next to an offered camera win over the (unused) capture file.
+        assertArrayEquals(arrayOf(a, b), BrowserActivity.pickedFiles(android.app.Activity.RESULT_OK, result, captured, file))
+        file.delete()
+
+        // Through the window: a multi-select upload field gets both files.
+        val controller = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        val activity = controller.get()
+        var received: Array<Uri>? = null
+        activity.showFileChooser({ received = it }, params(arrayOf("application/pdf"), multiple = true))
+        val started = shadowOf(activity).nextStartedActivityForResult
+        shadowOf(activity).receiveResult(started.intent, android.app.Activity.RESULT_OK, result)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertArrayEquals(arrayOf(a, b), received)
+        controller.pause().stop().destroy()
+    }
+}
