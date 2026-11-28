@@ -105,9 +105,10 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
     var confirmClear by remember { mutableStateOf(false) }
     val dark = isDark(LocalAppSettings.current)
     val resolved = SpaceThemes.resolve(space.theme, dark = dark)
-    // A Material You theme shows (and edits from) the colors it has right now.
+    // A Material You theme shows (and edits from) the colors it has right now, without the fade drawn over them.
+    val raw = if (space.theme.readabilityFade > 0f) SpaceThemes.resolve(space.theme.copy(readabilityFade = 0f), dark = dark) else resolved
     val theme = if (space.theme.paletteId != Palettes.MATERIAL_ID) space.theme else space.theme.copy(
-        background = resolved.background.map { it.toArgb().toLong() and 0xFFFFFFFFL },
+        background = raw.background.map { it.toArgb().toLong() and 0xFFFFFFFFL },
         accent = listOf(resolved.accent.toArgb().toLong() and 0xFFFFFFFFL),
     )
     // Undo steps back through edits; a slider drag (changes less than 600 ms apart) counts as one.

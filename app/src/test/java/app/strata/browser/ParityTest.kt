@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.graphics.luminance
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.data.PinLayout
@@ -34,6 +35,8 @@ import app.strata.browser.ui.command.buildSections
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.settings.Page
 import app.strata.browser.ui.settings.SettingsRoot
+import app.strata.browser.ui.theme.SpaceColors
+import app.strata.browser.ui.theme.SpaceThemes
 import app.strata.browser.util.Urls
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -762,5 +765,20 @@ class ParityTest {
         compose.onNodeWithText("Move Left").performClick()
         compose.waitForIdle()
         assertEquals(listOf(b.id, a.id), store.current.split(group.id)!!.tabIds)
+    }
+
+    @Test
+    fun theReadabilityFadeIsDrawnUnderTheSidebarText() {
+        val themes = SpaceThemes
+        // Sunset: dark text at fade 0; at full fade the text turns light and the colors behind it darken.
+        val sunset = app.store.current.spaces.first().theme.copy(background = listOf(0xFFF6886C, 0xFFF3AE58), paletteId = null, lightText = null)
+        val plain = themes.resolve(sunset)
+        assertEquals(sunset.background.map { androidx.compose.ui.graphics.Color(it) }, plain.background)
+        val faded = themes.resolve(sunset.copy(readabilityFade = 1f))
+        assertTrue(faded.lightContent)
+        faded.background.zip(plain.background).forEach { (f, p) -> assertTrue("darker", f.luminance() < p.luminance()) }
+        // The text is at least as readable on what is drawn as it was without the fade.
+        val worst = { colors: SpaceColors -> colors.background.minOf { themes.contrast(colors.content, it) } }
+        assertTrue("${worst(faded)} vs ${worst(plain)}", worst(faded) >= worst(plain))
     }
 }

@@ -145,7 +145,11 @@ object SpaceThemes {
         }
         val accent = Color(customAccent ?: themeAccent ?: 0xFF2B6CC4)
         val light = theme.lightText ?: prefersLightText(bg, theme.readabilityFade)
-        return SpaceColors(bg, accent, theme.angle, theme.texture, light, theme.readabilityFade)
+        // The readability fade is drawn over the Space's colors (black under light text, white under
+        // dark text), so everything that paints the background shows it.
+        val o = min(theme.readabilityFade * 0.55f, 0.7f)
+        val painted = if (o > 0f) bg.map { mix(it, if (light) Color.Black else Color.White, o) } else bg
+        return SpaceColors(painted, accent, theme.angle, theme.texture, light, theme.readabilityFade)
     }
 
     /**
