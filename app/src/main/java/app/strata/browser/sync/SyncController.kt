@@ -54,6 +54,7 @@ import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 data class SyncStatus(val running: Boolean = false, val lastSyncMs: Long = 0, val error: String? = null, val needsSignIn: Boolean = false)
 
@@ -127,6 +128,20 @@ class SyncController(private val app: StrataApp) {
         runCatching { secure.write(account?.toJson()) }.onFailure { Log.e(TAG, "Could not store account", it) }
     }
 
+    // Bumped (under [accountLock]) whenever the account is signed out or replaced, so a pass or poll that
+    // started before can't save its older copy over it and sign the user back in.
+    private val accountLock = Any()
+    private val generation = AtomicInteger()
+
+    private fun currentAccount(): Pair<Int, FxaAccount?> = synchronized(accountLock) { generation.get() to _account.value }
+
+    /** Saves [account] from work that started at [gen]; false (and nothing saved) if the account changed since. */
+    private fun persistIfCurrent(gen: Int, account: FxaAccount): Boolean = synchronized(accountLock) {
+        if (generation.get() != gen) return false
+        persist(account)
+        true
+    }
+
     private fun read(file: AtomicFile): String? = runCatching { if (file.baseFile.exists()) String(file.readFully()) else null }.getOrNull()
 
     private fun write(file: AtomicFile, text: String?) {
@@ -175,24 +190,33 @@ class SyncController(private val app: StrataApp) {
             var acct = auth.completeOAuthFlow(flow, outcome)
             savedDownloads.join()
             if (_account.value?.uid != acct.uid) forgetDownloads()
-            persist(acct)
+            val gen = synchronized(accountLock) { persist(acct); generation.incrementAndGet() }
             acct = runCatching { auth.registerOrUpdateDevice(acct, deviceName, "tablet") }.getOrElse { acct }
-            persist(acct)
+            if (!persistIfCurrent(gen, acct)) return@runCatching // signed out meanwhile
             updatePrefs { p -> p.copy(engines = p.engines - outcome.declinedEngines.toSet()) }
             scheduleBackground()
             syncNow(manual = true)
         }
     }
 
+    /** Signs out here at once; removing our records and device from the account follows in the background. */
     fun signOut() {
         val acct = _account.value ?: return
+        val gen = synchronized(accountLock) { persist(null); generation.incrementAndGet() }
+        _clients.value = emptyList()
+        _status.value = SyncStatus()
         scope.launch {
+            // Wait for a pass or poll still running: it drops what it got, and can't upload our records again
+            // after they are deleted.
+            mutex.withLock {
+                if (generation.get() == gen) {
+                    _clients.value = emptyList()
+                    forgetDownloads()
+                    _status.value = SyncStatus()
+                    runCatching { WorkManager.getInstance(app).cancelUniqueWork(WORK) }
+                }
+            }
             runCatching { client.signOut(acct) }
-            persist(null)
-            _clients.value = emptyList()
-            forgetDownloads()
-            _status.value = SyncStatus()
-            WorkManager.getInstance(app).cancelUniqueWork(WORK)
         }
     }
 
@@ -204,10 +228,11 @@ class SyncController(private val app: StrataApp) {
     }
 
     suspend fun syncOnce(manual: Boolean) {
-        val acct = _account.value ?: return
-        if (!mutex.tryLock()) return
+        if (_account.value == null || !mutex.tryLock()) return
         try {
-            runPass(acct, manual)
+            val (gen, acct) = currentAccount()
+            if (acct == null) return
+            runPass(acct, gen, manual)
             // Sent tabs come from the account server, not Sync storage: a failed pass (backoff, storage
             // errors, setup) must not stop them. Only a dead sign-in does.
             if (!_status.value.needsSignIn) pollCommands()
@@ -216,7 +241,7 @@ class SyncController(private val app: StrataApp) {
         }
     }
 
-    private suspend fun runPass(acct: FxaAccount, manual: Boolean) {
+    private suspend fun runPass(acct: FxaAccount, gen: Int, manual: Boolean) {
         try {
             _status.value = _status.value.copy(running = true, error = null)
             savedDownloads.join()
@@ -237,7 +262,7 @@ class SyncController(private val app: StrataApp) {
             )
             val sync = SyncClient(http, auth, SyncOptions(ignoreBackoff = manual))
             val result = sync.sync(acct, local)
-            persist(result.account)
+            if (!persistIfCurrent(gen, result.account)) return // signed out (or in again) during the pass: drop it
             _clients.value = result.remoteClients.filter { !it.isStale }
             if (result.engineStatus["spaces"] != EngineStatus.UNCHANGED) result.zenSpaces?.let { keepZenSpaces(it) }
             if (result.engineStatus["bookmarks"] != EngineStatus.UNCHANGED) result.bookmarks?.let { keepBookmarks(it) }
@@ -246,13 +271,13 @@ class SyncController(private val app: StrataApp) {
                 app.history.markSynced(result.uploadedHistoryIds)
             }
             for (cmd in result.clientCommands) {
-                if (cmd.command == "logout") { persist(null); break }
+                if (cmd.command == "logout") { signOut(); return } // disconnected from another device
             }
             val now = System.currentTimeMillis()
             prefsFile.edit().putLong("last_sync", now).apply()
             _status.value = SyncStatus(lastSyncMs = now, error = result.errors.firstOrNull())
         } catch (e: SyncException) {
-            e.account?.let { persist(it) }
+            if (e.account?.let { persistIfCurrent(gen, it) } == false) return
             _status.value = _status.value.copy(
                 running = false,
                 needsSignIn = e is SyncException.AuthRequired,
@@ -277,9 +302,10 @@ class SyncController(private val app: StrataApp) {
      * pass that saves an older copy of the account, would otherwise handle the same command twice.
      */
     private suspend fun pollCommands() {
-        val acct = _account.value ?: return
+        val (gen, acct) = currentAccount()
+        if (acct == null) return
         val (tabs, updated) = runCatching { auth.pollDeviceCommands(acct) }.getOrNull() ?: return
-        persist(updated)
+        if (!persistIfCurrent(gen, updated)) return
         if (tabs.isEmpty()) return
         withContext(Dispatchers.Main) {
             val space = historySpace() ?: app.store.current.orderedSpaces().firstOrNull { !it.isPrivate } ?: return@withContext

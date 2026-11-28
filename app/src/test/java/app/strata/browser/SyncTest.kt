@@ -20,6 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -119,5 +120,25 @@ class SyncTest {
         sync.onBackground()
         assertTrue(second.isCancelled)
         assertEquals(null, polls())
+    }
+
+    @Test
+    fun signingOutDuringASyncSignsOutAtOnceAndForGood() {
+        val sync = SyncController(app)
+        fun field(name: String) = SyncController::class.java.getDeclaredField(name).apply { isAccessible = true }.get(sync)
+        sync.state<FxaAccount?>("_account").value = signedInAccount()
+        // A pass is running (it holds the lock, so the remote clean-up waits and nothing here goes online).
+        val passStartedAt = (field("generation") as java.util.concurrent.atomic.AtomicInteger).get()
+        runBlocking { (field("mutex") as Mutex).lock() }
+
+        sync.signOut()
+        assertEquals("signed out without waiting for the network", null, sync.account.value)
+        assertEquals(false, sync.signedIn)
+
+        // The pass ends and tries to save its copy of the account: it must not sign the user back in.
+        val save = SyncController::class.java.getDeclaredMethod("persistIfCurrent", Int::class.javaPrimitiveType, FxaAccount::class.java)
+            .apply { isAccessible = true }
+        assertEquals(false, save.invoke(sync, passStartedAt, signedInAccount()))
+        assertEquals(null, sync.account.value)
     }
 }
