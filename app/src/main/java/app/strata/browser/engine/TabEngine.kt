@@ -527,10 +527,15 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      * added once a navigation is under way can miss the new document. Registrations are therefore
      * made before navigations start and kept per origin (each one only runs on its own origin);
      * one is replaced when the blocking level or the blocker changes.
+     *
+     * Returns true when [url]'s own origin got scriptlets it didn't have: a navigation already
+     * under way (a redirect) would start its document without them.
      */
-    private fun prepareScriptlets(s: TabSession, url: String?) {
-        if (!docStartSupported || url == null || !Urls.isHttp(url)) return
-        val wv = s.webView ?: return
+    private fun prepareScriptlets(s: TabSession, url: String?): Boolean {
+        if (!docStartSupported || url == null || !Urls.isHttp(url)) return false
+        val wv = s.webView ?: return false
+        val own = Urls.originOf(url)
+        var added = false
         for (origin in scriptletOrigins(url)) {
             val level = levelFor(s.tabId, "$origin/")
             if (!app.blocker.isReady(level)) continue
@@ -542,11 +547,13 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val handler = if (code.isEmpty()) null else runCatching { WebViewCompat.addDocumentStartJavaScript(wv, code, setOf(origin)) }.getOrNull()
             if (code.isNotEmpty() && handler == null) continue // failed: try again on the next navigation
             s.scriptlets[origin] = key to handler // an empty bundle is remembered too
+            if (handler != null && origin == own) added = true
         }
         while (s.scriptlets.size > MAX_SCRIPTLET_ORIGINS) {
             val oldest = s.scriptlets.keys.first()
             s.scriptlets.remove(oldest)?.second?.let { runCatching { it.remove() } }
         }
+        return added
     }
 
     /**
@@ -1215,7 +1222,13 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                         view.loadUrl(url, extraHeaders())
                         return true
                     }
-                    prepareScriptlets(s, url)
+                    // A redirect to a site whose scriptlets weren't registered yet (youtu.be to YouTube, a
+                    // link shortener, http to https) would create its document without them: restart it
+                    // as a new navigation now that they are. At most once per origin, so it can't loop.
+                    if (prepareScriptlets(s, url) && request.isRedirect && request.method.equals("GET", ignoreCase = true)) {
+                        view.loadUrl(url, extraHeaders())
+                        return true
+                    }
                     // A redirect is not intercepted as a new main-frame request: switch the blocking context here.
                     if (request.isRedirect) beginDocument(s, url, resetCount = false)
                     return false
@@ -1584,16 +1597,28 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         /** Stands in for a blocked page that was requested anyway (the Blocked notice covers it). */
         private val BLOCKED_PAGE = "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><title>Blocked</title>".toByteArray()
 
-        /** The origins whose scriptlets a navigation to [url] may need: its own, plus www./m. siblings. */
+        /**
+         * The origins whose scriptlets a navigation to [url] may need, its usual redirect targets
+         * included: its own, its www./m. siblings (or the mobile or desktop host of a deeper one, as
+         * en.wikipedia.org and en.m.wikipedia.org), and for an http:// address the https:// ones.
+         */
         fun scriptletOrigins(url: String): List<String> {
             val origin = Urls.originOf(url) ?: return emptyList()
             val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return listOf(origin)
             val host = uri.host ?: return listOf(origin)
             val base = Urls.baseDomain(host) ?: return listOf(origin)
-            if (host != base && host != "www.$base" && host != "m.$base") return listOf(origin)
             val scheme = uri.scheme ?: return listOf(origin)
+            val hosts = linkedSetOf(host)
+            if (host == base || host == "www.$base" || host == "m.$base") {
+                hosts += listOf(base, "www.$base", "m.$base")
+            } else {
+                val desktop = Uri.parse(desktopAddress("https://$host/")).host ?: host
+                if (desktop != host) hosts += desktop
+                else if (host.count { it == '.' } == base.count { it == '.' } + 1) hosts += host.removeSuffix(".$base") + ".m.$base"
+            }
             val port = if (uri.port != -1) ":${uri.port}" else ""
-            return listOf(origin) + listOf(base, "www.$base", "m.$base").filter { it != host }.map { "$scheme://$it$port" }
+            val schemes = if (scheme.equals("http", ignoreCase = true)) listOf(scheme, "https") else listOf(scheme)
+            return schemes.flatMap { sc -> hosts.map { "$sc://$it$port" } }
         }
 
         private const val TAG = "TabEngine"
