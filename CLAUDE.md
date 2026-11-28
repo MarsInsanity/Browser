@@ -14,11 +14,11 @@ or brand assets.
 ./gradlew :app:testDebugUnitTest                              # Robolectric logic + UI tests
 ./gradlew :app:recordRoborazziDebug                           # renders the real UI to app/screenshots/*.png
 (cd rust/adblock-jni && cargo test --release --lib)           # adblock-rust bridge
+(cd rust/adblock-jni && cargo build --release --lib)          # host library: NativeBlockingTest is skipped without it
 ```
 
 Needs JDK 21, Android SDK 36, NDK 28.2 (`ANDROID_NDK_HOME`), Rust with Android targets + `cargo-ndk`, Node 22.
-`-PskipRust` skips the cargo build when `app/src/main/jniLibs` is already populated; `-PnoSync` builds the
-app without the `:sync` module.
+`-PskipRust` skips the cargo build when `app/src/main/jniLibs` is already populated.
 
 There is no emulator in the cloud container: verify UI changes with the Roborazzi screenshots
 (`app/src/test/.../ScreenshotTest.kt`) and read the PNGs. Add a screenshot or a Compose UI test for new UI.

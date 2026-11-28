@@ -167,6 +167,14 @@ walk(redirectAst, (n) => {
   }
 });
 
+const redirectCount = out.length - scriptletCount;
+// resources.json only ever comes from the APK: if uBO changes how it registers scriptlets or
+// redirects, writing an empty file would strip +js() fixes (YouTube etc.) from every user.
+if (scriptletCount < 100 || redirectCount < 20) {
+  console.error(`error: found only ${scriptletCount} scriptlets and ${redirectCount} redirect resources in ${uboDir}; ${outPath} not written`);
+  process.exit(1);
+}
+
 if (bravePath && existsSync(bravePath)) {
   for (const r of JSON.parse(readFileSync(bravePath, 'utf8'))) add(r);
 }

@@ -151,10 +151,13 @@ class ContentBlocker(private val context: Context, private val settings: Setting
             ?: if (runCatching { context.assets.open("filters/$id.txt").close() }.isSuccess) 0L to -1L else null
     }
 
-    private fun cacheKey(level: BlockingLevel): String {
+    internal fun cacheKey(level: BlockingLevel): String {
         val md = MessageDigest.getInstance("SHA-256")
         md.update(BuildConfig.VERSION_CODE.toString().toByteArray())
         md.update(BuildConfig.VERSION_NAME.toByteArray())
+        // Changes on every install: local builds are all version 1, and a reinstalled one must not
+        // keep an engine compiled by other native code or from other bundled lists.
+        md.update(runCatching { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime }.getOrDefault(0L).toString().toByteArray())
         for (list in FilterLists.forLevel(level, settings.current.extraLists)) {
             val f = File(listDir, "${list.id}.txt")
             md.update(list.id.toByteArray())

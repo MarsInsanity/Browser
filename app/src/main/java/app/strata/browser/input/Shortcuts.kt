@@ -12,9 +12,13 @@ import app.strata.browser.ui.WindowController
  * because Ctrl+1…9 selects tabs.
  */
 object Shortcuts {
-    private data class Binding(val label: String, val key: Int, val ctrl: Boolean = true, val shift: Boolean = false, val alt: Boolean = false, val run: (WindowController) -> Unit)
+    /** [active]: whether the shortcut applies right now; when it doesn't, the key goes on to the focused view. */
+    internal data class Binding(val label: String, val key: Int, val ctrl: Boolean = true, val shift: Boolean = false, val alt: Boolean = false, val active: (WindowController) -> Boolean = { true }, val run: (WindowController) -> Unit)
 
-    private val bindings = listOf(
+    /** Split View keys share Ctrl+Shift+←/→ with word selection in text fields: only taken in a split. */
+    private fun inSplit(c: WindowController): Boolean = c.store.current.let { s -> s.split(s.tab(c.selectedTabId())?.splitGroupId) != null }
+
+    internal val bindings = listOf(
         Binding("New Tab", KeyEvent.KEYCODE_T) { it.newTab() },
         Binding("New Window", KeyEvent.KEYCODE_N) { it.newWindow() },
         Binding("Private Browsing", KeyEvent.KEYCODE_N, shift = true) { it.togglePrivate() },
@@ -42,15 +46,19 @@ object Shortcuts {
         Binding("Previous Tab", KeyEvent.KEYCODE_PAGE_UP) { it.cycleTab(-1) },
         Binding("Previous Space", KeyEvent.KEYCODE_DPAD_LEFT, alt = true) { it.cycleSpace(-1) },
         Binding("Next Space", KeyEvent.KEYCODE_DPAD_RIGHT, alt = true) { it.cycleSpace(1) },
-        Binding("Focus Previous Split Card", KeyEvent.KEYCODE_DPAD_LEFT, shift = true, alt = true) { it.focusSplitCard(-1) },
-        Binding("Focus Next Split Card", KeyEvent.KEYCODE_DPAD_RIGHT, shift = true, alt = true) { it.focusSplitCard(1) },
-        Binding("Move Split Card Left", KeyEvent.KEYCODE_DPAD_LEFT, shift = true) { it.moveSplitCard(-1) },
-        Binding("Move Split Card Right", KeyEvent.KEYCODE_DPAD_RIGHT, shift = true) { it.moveSplitCard(1) },
+        Binding("Focus Previous Split Card", KeyEvent.KEYCODE_DPAD_LEFT, shift = true, alt = true, active = ::inSplit) { it.focusSplitCard(-1) },
+        Binding("Focus Next Split Card", KeyEvent.KEYCODE_DPAD_RIGHT, shift = true, alt = true, active = ::inSplit) { it.focusSplitCard(1) },
+        Binding("Move Split Card Left", KeyEvent.KEYCODE_DPAD_LEFT, shift = true, active = ::inSplit) { it.moveSplitCard(-1) },
+        Binding("Move Split Card Right", KeyEvent.KEYCODE_DPAD_RIGHT, shift = true, active = ::inSplit) { it.moveSplitCard(1) },
         Binding("Separate All Tabs", KeyEvent.KEYCODE_U, alt = true) { it.separateSplit() },
         Binding("Find in Page", KeyEvent.KEYCODE_F) { it.openFind() },
         Binding("Zoom In", KeyEvent.KEYCODE_EQUALS) { it.zoom(1) },
         Binding("Zoom In", KeyEvent.KEYCODE_PLUS) { it.zoom(1) },
+        // Ctrl++ on most layouts is Ctrl+Shift+=.
+        Binding("Zoom In", KeyEvent.KEYCODE_EQUALS, shift = true) { it.zoom(1) },
+        Binding("Zoom In", KeyEvent.KEYCODE_NUMPAD_ADD) { it.zoom(1) },
         Binding("Zoom Out", KeyEvent.KEYCODE_MINUS) { it.zoom(-1) },
+        Binding("Zoom Out", KeyEvent.KEYCODE_NUMPAD_SUBTRACT) { it.zoom(-1) },
         Binding("Actual Size", KeyEvent.KEYCODE_0) { it.zoom(0) },
         Binding("Copy Page Link", KeyEvent.KEYCODE_C, shift = true) { it.copyLink() },
         Binding("Copy Link as Markdown", KeyEvent.KEYCODE_C, shift = true, alt = true) { it.copyLink(markdown = true) },
@@ -60,7 +68,7 @@ object Shortcuts {
         Binding("Show Downloads", KeyEvent.KEYCODE_J, shift = true) { it.utility = Utility.DOWNLOADS },
         Binding("Show or Hide Reader", KeyEvent.KEYCODE_R, alt = true) { it.toggleReader() },
         Binding("Settings", KeyEvent.KEYCODE_COMMA) { it.activity?.openSettings() },
-        Binding("Open Peek as Tab", KeyEvent.KEYCODE_O) { if (it.peek != null) it.promotePeek() },
+        Binding("Open Peek as Tab", KeyEvent.KEYCODE_O, active = { it.peek != null }) { it.promotePeek() },
     )
 
     fun handle(c: WindowController, e: KeyEvent): Boolean {
@@ -91,6 +99,7 @@ object Shortcuts {
         }
         if (!ctrl && !alt) return false
         val match = bindings.firstOrNull { it.key == e.keyCode && it.ctrl == ctrl && it.shift == shift && it.alt == alt } ?: return false
+        if (!match.active(c)) return false
         match.run(c)
         return true
     }

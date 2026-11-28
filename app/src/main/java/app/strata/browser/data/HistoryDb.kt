@@ -34,6 +34,10 @@ data class SitePermission(val host: String, val key: String, val value: String)
  */
 class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null, 4) {
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "strata-db").apply { priority = Thread.MIN_PRIORITY } }
+
+    /** Waits for the writes queued so far (tests). */
+    @androidx.annotation.VisibleForTesting
+    fun awaitWrites() { writer.submit {}.get() }
     private val json = Json { ignoreUnknownKeys = true }
 
     /** Bumped on every archive write so screens can refresh. */

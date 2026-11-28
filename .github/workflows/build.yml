@@ -10,33 +10,41 @@ on:
     # Weekly rebuild so bundled filter lists stay fresh even without code changes.
     - cron: '17 6 * * 1'
 
+# Only the release job can write; nothing that runs build tools or dependencies gets a write token.
 permissions:
-  contents: write
-
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  contents: read
 
 env:
   # Pushes to these branches publish a GitHub Release (what Obtainium installs).
   RELEASE_BRANCHES: 'main claude/zealous-pasteur-a2pnzh'
   NDK_VERSION: '28.2.13676358'
+  # The unattended weekly release builds with these, not whatever is newest; bump them on purpose.
+  RUST_TOOLCHAIN: '1.97.0'
+  CARGO_NDK_VERSION: '4.1.2'
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # A newer push cancels this build, but never a release that is being published (its own job).
+    concurrency:
+      group: build-${{ github.ref }}
+      cancel-in-progress: true
+    outputs:
+      release: ${{ steps.gate.outputs.release }}
+      version: ${{ steps.version.outputs.name }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 30
+          persist-credentials: false
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
       - name: Install Android NDK
         run: |
@@ -46,15 +54,16 @@ jobs:
 
       - name: Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust/adblock-jni
 
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked || cargo install cargo-ndk
+        run: cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
 
       - uses: actions/setup-node@v4
         with:
@@ -63,6 +72,11 @@ jobs:
       - name: Rust tests
         working-directory: rust/adblock-jni
         run: cargo test --release --lib
+
+      - name: Host build of the blocker
+        # NativeBlockingTest runs the Kotlin side of blocking against a real engine (and fails in CI without it).
+        working-directory: rust/adblock-jni
+        run: cargo build --release --lib
 
       - name: Fetch filter lists and uBlock resources
         run: ./scripts/fetch-filters.sh
@@ -74,54 +88,90 @@ jobs:
           echo "VERSION_CODE=$(( 1000 + ${{ github.run_number }} ))" >> "$GITHUB_ENV"
           echo "name=0.1.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
-      - name: Signing key
+      # Robolectric fetches its Android framework jar (~200 MB) from Maven Central into ~/.m2 while the
+      # tests run; setup-gradle only caches ~/.gradle.
+      - name: Cache Robolectric framework jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+
+      - name: Tests
+        # The whole app suite: the UI and gesture tests (drag to pins, sheet taps, tab swipe) guard a release too.
+        # --continue: a sync failure still lets the app tests report.
+        run: ./gradlew --no-daemon --stacktrace --continue :sync:test :app:testDebugUnitTest
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-${{ github.run_number }}
+          path: |
+            app/build/reports/tests/
+            sync/build/reports/tests/
+            app/build/test-results/
+            sync/build/test-results/
+          if-no-files-found: ignore
+
+      - name: Build
+        # The signing secrets exist only in this step's environment, and the keystore only while it runs.
         env:
           KEYSTORE_B64: ${{ secrets.STRATA_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.STRATA_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.STRATA_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.STRATA_KEY_PASSWORD }}
+          STRATA_KEYSTORE_PASSWORD: ${{ secrets.STRATA_KEYSTORE_PASSWORD }}
+          STRATA_KEY_ALIAS: ${{ secrets.STRATA_KEY_ALIAS }}
+          STRATA_KEY_PASSWORD: ${{ secrets.STRATA_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
+            trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            {
-              echo "STRATA_KEYSTORE=$RUNNER_TEMP/release.jks"
-              echo "STRATA_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
-              echo "STRATA_KEY_ALIAS=$KEY_ALIAS"
-              echo "STRATA_KEY_PASSWORD=$KEY_PASSWORD"
-            } >> "$GITHUB_ENV"
+            export STRATA_KEYSTORE="$RUNNER_TEMP/release.jks"
             echo "SIGNING_NOTE=Signed with the project's private release key." >> "$GITHUB_ENV"
           else
             echo "::warning::STRATA_KEYSTORE_* secrets are not set; signing with the public development key."
             echo "SIGNING_NOTE=⚠️ Signed with the public development key (add the STRATA_KEYSTORE_* secrets to use a private key)." >> "$GITHUB_ENV"
           fi
-
-      - name: Build
-        run: ./gradlew --no-daemon --stacktrace :sync:test :app:testDebugUnitTest --tests 'app.strata.browser.LogicTest' :app:assembleRelease
+          ./gradlew --no-daemon --stacktrace :app:assembleRelease
 
       - name: Collect APK
         run: |
+          set -euo pipefail
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/strata-${VERSION_NAME}.apk"
+          # The blocker and its bundled lists must be packaged (BundledFiltersTest checks the lists themselves).
+          CONTENTS=$(unzip -l "dist/strata-${VERSION_NAME}.apk")
+          for f in lib/arm64-v8a/libstrata_adblock.so lib/armeabi-v7a/libstrata_adblock.so lib/x86_64/libstrata_adblock.so \
+                   assets/filters/resources.json assets/filters/easylist.txt assets/filters/ubo-filters.txt; do
+            grep -q " $f\$" <<< "$CONTENTS" || { echo "::error::$f is missing from the APK"; exit 1; }
+          done
           sha256sum dist/*.apk > dist/SHA256SUMS
           # Record which key signed the APK so updates can be checked against it.
           CERT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "dist/strata-${VERSION_NAME}.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)
+          if [ -z "$CERT" ]; then echo "::error::could not read the APK's signing certificate"; exit 1; fi
           echo "SIGNING_CERT=${CERT}" >> "$GITHUB_ENV"
           echo "Signing certificate SHA-256: ${CERT}"
           ls -la dist
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: strata-${{ steps.version.outputs.name }}
-          path: dist/
-
       - name: Decide whether to release
         id: gate
+        env:
+          # Repository variable: the SHA-256 digest of the key installed copies were signed with. A
+          # release signed with another key (secrets added, lost or renamed) can't update them.
+          EXPECTED_CERT: ${{ vars.STRATA_SIGNING_CERT_SHA256 }}
         run: |
           release=false
           if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "schedule" ]; then
             for b in $RELEASE_BRANCHES; do
               if [ "${GITHUB_REF_NAME}" = "$b" ]; then release=true; fi
             done
+          fi
+          if [ "$release" = true ]; then
+            norm() { echo "$1" | tr -d ': ' | tr 'A-F' 'a-f'; }
+            if [ -z "$EXPECTED_CERT" ]; then
+              echo "::warning::Set the repository variable STRATA_SIGNING_CERT_SHA256 to ${SIGNING_CERT} so a change of signing key stops the release."
+            elif [ "$(norm "$SIGNING_CERT")" != "$(norm "$EXPECTED_CERT")" ]; then
+              echo "::error::APK signed with ${SIGNING_CERT}, expected ${EXPECTED_CERT}: installed copies would refuse this update. Check the STRATA_KEYSTORE_* secrets, or change STRATA_SIGNING_CERT_SHA256 on purpose (with a migration note)."
+              exit 1
+            fi
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
 
@@ -139,15 +189,35 @@ jobs:
             git log -n 15 --pretty='- %s' 2>/dev/null || true
           } > dist/NOTES.md
 
-      - name: Publish GitHub release
-        if: steps.gate.outputs.release == 'true'
-        uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v4
         with:
-          tag_name: v${{ steps.version.outputs.name }}
-          name: Strata ${{ steps.version.outputs.name }}
-          body_path: dist/NOTES.md
-          target_commitish: ${{ github.sha }}
-          make_latest: true
-          files: |
-            dist/strata-${{ steps.version.outputs.name }}.apk
-            dist/SHA256SUMS
+          name: strata-${{ steps.version.outputs.name }}
+          path: dist/
+
+  # Publishing gets the write token but no signing secrets, and is never cancelled halfway: a
+  # cancelled publish could leave the latest release without its APK for Obtainium.
+  release:
+    needs: build
+    if: needs.build.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: strata-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        # gh keeps the release a draft until the files are uploaded, then publishes it as latest.
+        run: |
+          gh release create "v${VERSION}" "dist/strata-${VERSION}.apk" dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Strata ${VERSION}" --notes-file dist/NOTES.md --latest

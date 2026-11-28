@@ -447,6 +447,8 @@ class LogicTest {
         c.close(d.id)
         assertNull(store.current.tab(d.id))
         assertNull(store.current.tab(b.id)!!.splitGroupId)
+        app.history.awaitWrites()
+        assertEquals(d.url, app.history.archived(space.id).first().url)
 
         // Closing a saved tab keeps it in the sidebar.
         c.close(a.id)

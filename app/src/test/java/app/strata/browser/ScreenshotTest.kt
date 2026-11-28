@@ -38,6 +38,8 @@ import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.WindowController
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +53,18 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w1280dp-h800dp-land-mdpi")
 class ScreenshotTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val zone = java.util.TimeZone.getDefault()
+
+    /** The start page greets by the hour: always morning, so the images don't change with the time of day. */
+    @Before
+    fun morning() {
+        val offset = ((9 - java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC).hour) % 24 + 24) % 24
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(java.time.ZoneOffset.ofHours(if (offset > 14) offset - 24 else offset)))
+    }
+
+    @After
+    fun restoreZone() = java.util.TimeZone.setDefault(zone)
 
     private fun seeded(): WindowController {
         val app = ApplicationProvider.getApplicationContext<StrataApp>()
@@ -262,9 +276,15 @@ class ScreenshotTest {
         com.github.takahirom.roborazzi.captureScreenRoboImage("screenshots/wide-windows.png")
         compose.onNodeWithText("The Verge").assertExists()
         compose.onAllNodesWithText("This window", substring = true).onFirst().assertExists()
-        // Forgetting a closed window removes it.
-        compose.onAllNodesWithContentDescription("Close window").onFirst().assertExists()
-        c.store.removeWindow("other"); c.store.removeWindow("closed")
+        // Forgetting a closed window removes it: the close button at the end of its row.
+        compose.onAllNodesWithContentDescription("Close window").assertCountEquals(2)
+        compose.onNode(androidx.compose.ui.test.hasText("Closed", substring = true)).performTouchInput {
+            click(centerRight - androidx.compose.ui.geometry.Offset(32f, 0f))
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertNull(c.store.current.window("closed"))
+        org.junit.Assert.assertNotNull(c.store.current.window("other"))
+        compose.onNodeWithText("RECENTLY CLOSED").assertDoesNotExist()
     }
 
     @Test
@@ -274,10 +294,14 @@ class ScreenshotTest {
             .setDefaultColorSchemeParams(androidx.browser.customtabs.CustomTabColorSchemeParams.Builder().setToolbarColor(0xFF1F6FEB.toInt()).build())
             .setShowTitle(true)
             .build().intent.setData(android.net.Uri.parse("https://github.com/explore")).setPackage(app.packageName)
-        val activity = org.robolectric.Robolectric.buildActivity(CustomTabActivity::class.java, intent).setup().get()
+        val built = org.robolectric.Robolectric.buildActivity(CustomTabActivity::class.java, intent).setup()
+        val activity = built.get()
         app.engine.session(activity.controller.customTabStack.single()).title = "Explore GitHub"
-        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        // The activity recomposes on the compose rule's clock, which only the rule advances.
+        compose.waitForIdle()
+        compose.onNodeWithText("Explore GitHub").assertExists()
         activity.window.decorView.captureRoboImage("screenshots/custom-tab.png")
+        built.pause().stop().destroy()
     }
 
     @Test
@@ -438,12 +462,79 @@ class ScreenshotTest {
         compose.onRoot().captureRoboImage("screenshots/wide-site-controls.png")
     }
 
+    private fun selectTheVerge(c: WindowController): app.strata.browser.engine.TabSession {
+        val tab = c.store.current.tabs.first { it.title == "The Verge" }
+        compose.runOnUiThread { c.select(tab.id) }
+        return c.engine.session(tab.id).also { it.url = tab.url }
+    }
+
+    @Test
+    fun thePageCardIsDrawnWithoutAWindow() {
+        // No activity here, so no WebView: the selected page's card is still drawn (white, not the
+        // window's gradient), so the images show the page area and what draws over it.
+        val c = seeded()
+        selectTheVerge(c)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val root = compose.activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0)
+        val image = android.graphics.Bitmap.createBitmap(root.width, root.height, android.graphics.Bitmap.Config.ARGB_8888)
+        compose.runOnUiThread { root.draw(android.graphics.Canvas(image)) }
+        org.junit.Assert.assertEquals(android.graphics.Color.WHITE, image.getPixel(image.width * 7 / 10, image.height / 2))
+    }
+
+    @Test
+    fun findBar() {
+        val c = seeded()
+        selectTheVerge(c)
+        c.findOpen = true
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Find in page").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/wide-find.png")
+        compose.onAllNodesWithContentDescription("Done").onFirst().performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertFalse(c.findOpen)
+        compose.onNodeWithText("Find in page").assertDoesNotExist()
+    }
+
+    @Test
+    fun pageError() {
+        val c = seeded()
+        val s = selectTheVerge(c)
+        s.error = app.strata.browser.engine.PageError.Network(-2, "net::ERR_NAME_NOT_RESOLVED", s.url)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Can't open this page").assertExists()
+        compose.onNodeWithText("Reload").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/wide-page-error.png")
+    }
+
+    @Test
+    fun permissionPrompt() {
+        val c = seeded()
+        val s = selectTheVerge(c)
+        var answer: Pair<Boolean, Boolean>? = null
+        s.prompt = app.strata.browser.engine.PagePrompt.Permission("https://www.theverge.com", listOf("camera")) { allow, remember ->
+            answer = allow to remember
+            s.prompt = null
+        }
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Use your camera?").assertExists()
+        com.github.takahirom.roborazzi.captureScreenRoboImage("screenshots/wide-permission.png")
+        compose.onNodeWithText("Allow").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(true to true, answer)
+        compose.onNodeWithText("Use your camera?").assertDoesNotExist()
+    }
+
     @Test
     fun darkStartPage() {
         RuntimeEnvironment.setQualifiers("+night")
         val c = seeded()
         compose.setContent { BrowserScreen(c) }
         compose.onRoot().captureRoboImage("screenshots/wide-start-dark.png")
+        compose.onNodeWithText("Good morning").assertExists()
     }
 
     @Test

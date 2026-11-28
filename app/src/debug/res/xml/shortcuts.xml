@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The debug build is app.strata.browser.debug: a copy of main/res/xml/shortcuts.xml with that targetPackage
+     (resource XML can't use placeholders). LauncherShortcutsTest keeps the two in step. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="new_tab" android:enabled="true" android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutShortLabel="@string/new_tab">
+        <intent android:action="app.strata.browser.NEW_TAB"
+            android:targetPackage="app.strata.browser.debug" android:targetClass="app.strata.browser.ShortcutActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="new_window" android:enabled="true" android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutShortLabel="@string/new_window">
+        <intent android:action="app.strata.browser.NEW_WINDOW"
+            android:targetPackage="app.strata.browser.debug" android:targetClass="app.strata.browser.ShortcutActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="private" android:enabled="true" android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutShortLabel="@string/private_browsing">
+        <intent android:action="app.strata.browser.PRIVATE"
+            android:targetPackage="app.strata.browser.debug" android:targetClass="app.strata.browser.ShortcutActivity" />
+    </shortcut>
+</shortcuts>
