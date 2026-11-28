@@ -1,0 +1,447 @@
+package app.strata.browser.data
+
+import android.content.Context
+import android.util.AtomicFile
+import android.util.Log
+import app.strata.browser.model.BlockingLevel
+import app.strata.browser.model.Folder
+import app.strata.browser.model.SessionState
+import app.strata.browser.model.Space
+import app.strata.browser.model.SpaceSettings
+import app.strata.browser.model.SpaceTheme
+import app.strata.browser.model.SplitGroup
+import app.strata.browser.model.Tab
+import app.strata.browser.model.TabKind
+import app.strata.browser.model.WindowState
+import app.strata.browser.model.newId
+import app.strata.browser.ui.theme.Palettes
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import java.io.File
+
+/**
+ * Single source of truth for Spaces, tabs, folders, Split View groups and windows.
+ *
+ * State is held in memory as an immutable [SessionState] and written to disk (debounced,
+ * atomically) whenever it changes, so the UI never waits on storage. Private Space tabs are
+ * never written.
+ */
+class BrowserStore(private val context: Context, private val archive: HistoryDb) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+    private val file = AtomicFile(File(context.filesDir, "session.json"))
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var saveJob: Job? = null
+
+    private val _state = MutableStateFlow(load())
+    val state: StateFlow<SessionState> = _state.asStateFlow()
+    val current: SessionState get() = _state.value
+
+    private fun load(): SessionState {
+        val loaded = runCatching {
+            if (!file.baseFile.exists()) null
+            else json.decodeFromString(SessionState.serializer(), file.readFully().decodeToString())
+        }.onFailure { Log.w(TAG, "Session restore failed", it) }.getOrNull()
+        val state = loaded ?: SessionState()
+        return if (state.spaces.isEmpty()) seed(state) else sanitize(state)
+    }
+
+    private fun seed(state: SessionState): SessionState {
+        val personal = Space(name = "Personal", icon = "🏠", theme = Palettes.themeFor(Palettes.all[0]), order = 0.0)
+        val work = Space(name = "Work", icon = "💼", theme = Palettes.themeFor(Palettes.all[3]), order = 1.0)
+        return state.copy(spaces = listOf(personal, work))
+    }
+
+    /** Drops references that no longer resolve, e.g. after a crash mid-edit. */
+    private fun sanitize(s: SessionState): SessionState {
+        val spaceIds = s.spaces.map { it.id }.toSet()
+        val tabs = s.tabs.filter { it.spaceId in spaceIds }
+        val tabIds = tabs.map { it.id }.toSet()
+        val folders = s.folders.filter { it.spaceId in spaceIds }
+        val folderIds = folders.map { it.id }.toSet()
+        val splits = s.splits.mapNotNull { g ->
+            val ids = g.tabIds.filter { it in tabIds }
+            if (ids.size < 2) null else g.copy(tabIds = ids, weights = List(ids.size) { i -> g.weights.getOrElse(i) { 1f } })
+        }
+        val splitIds = splits.map { it.id }.toSet()
+        return s.copy(
+            tabs = tabs.map {
+                var t = it
+                if (t.folderId != null && t.folderId !in folderIds) t = t.copy(folderId = null)
+                if (t.splitGroupId != null && t.splitGroupId !in splitIds) t = t.copy(splitGroupId = null)
+                t
+            },
+            folders = folders.map { if (it.parentId != null && it.parentId !in folderIds) it.copy(parentId = null) else it },
+            splits = splits,
+        )
+    }
+
+    fun update(transform: (SessionState) -> SessionState) {
+        _state.update(transform)
+        scheduleSave()
+    }
+
+    private fun scheduleSave() {
+        saveJob?.cancel()
+        saveJob = scope.launch {
+            delay(400)
+            writeNow()
+        }
+    }
+
+    fun flush() {
+        saveJob?.cancel()
+        scope.launch { writeNow() }
+    }
+
+    @Synchronized
+    private fun writeNow() {
+        val s = _state.value
+        val privateSpaces = s.spaces.filter { it.isPrivate }.map { it.id }.toSet()
+        val persistable = if (privateSpaces.isEmpty()) s else s.copy(
+            tabs = s.tabs.filter { it.spaceId !in privateSpaces },
+            folders = s.folders.filter { it.spaceId !in privateSpaces },
+            splits = s.splits.filter { it.spaceId !in privateSpaces },
+        )
+        val out = file.startWrite()
+        try {
+            out.write(json.encodeToString(SessionState.serializer(), persistable).encodeToByteArray())
+            file.finishWrite(out)
+        } catch (t: Throwable) {
+            file.failWrite(out)
+            Log.e(TAG, "Session save failed", t)
+        }
+    }
+
+    // ---- Spaces ---------------------------------------------------------------------------
+
+    fun createSpace(name: String, icon: String, theme: SpaceTheme, isPrivate: Boolean = false, shareStorageWith: String? = null): Space {
+        val max = current.spaces.maxOfOrNull { it.order } ?: 0.0
+        val id = newId()
+        val storage = shareStorageWith?.let { current.space(it)?.storageId } ?: if (isPrivate) "private-$id" else id
+        val space = Space(id = id, name = name, icon = icon, theme = theme, storageId = storage, isPrivate = isPrivate, order = max + 1)
+        update { it.copy(spaces = it.spaces + space) }
+        return space
+    }
+
+    fun updateSpace(id: String, transform: (Space) -> Space) = update { s ->
+        s.copy(spaces = s.spaces.map { if (it.id == id) transform(it) else it })
+    }
+
+    fun updateSpaceSettings(id: String, transform: (SpaceSettings) -> SpaceSettings) =
+        updateSpace(id) { it.copy(settings = transform(it.settings)) }
+
+    fun setSpaceBlocking(id: String, level: BlockingLevel?) = updateSpaceSettings(id) { it.copy(blocking = level) }
+
+    fun deleteSpace(id: String) {
+        if (current.spaces.size <= 1) return
+        update { s ->
+            val fallback = s.orderedSpaces().firstOrNull { it.id != id }?.id
+            s.copy(
+                spaces = s.spaces.filter { it.id != id },
+                tabs = s.tabs.filter { it.spaceId != id },
+                folders = s.folders.filter { it.spaceId != id },
+                splits = s.splits.filter { it.spaceId != id },
+                windows = s.windows.map { w -> if (w.spaceId == id) w.copy(spaceId = fallback) else w },
+            )
+        }
+    }
+
+    fun moveSpace(id: String, toIndex: Int) = update { s ->
+        val ordered = s.orderedSpaces().toMutableList()
+        val idx = ordered.indexOfFirst { it.id == id }
+        if (idx < 0) return@update s
+        val item = ordered.removeAt(idx)
+        ordered.add(toIndex.coerceIn(0, ordered.size), item)
+        val reordered = ordered.mapIndexed { i, sp -> sp.copy(order = i.toDouble()) }.associateBy { it.id }
+        s.copy(spaces = s.spaces.map { reordered[it.id] ?: it })
+    }
+
+    /** Makes [id] share website storage with [withId] (a Sub-Space), or gives it its own again. */
+    fun setSharedStorage(id: String, withId: String?) = updateSpace(id) { sp ->
+        val target = withId?.let { current.space(it)?.storageId } ?: sp.id
+        sp.copy(storageId = target)
+    }
+
+    // ---- Tabs -----------------------------------------------------------------------------
+
+    fun openTab(
+        spaceId: String,
+        url: String,
+        kind: TabKind = TabKind.TEMP,
+        title: String = "",
+        openerId: String? = null,
+        folderId: String? = null,
+        nextToOpener: Boolean = true,
+    ): Tab {
+        val s = current
+        val siblings = s.tabs.filter { it.spaceId == spaceId && it.kind == kind && it.folderId == folderId }
+        val opener = s.tab(openerId)
+        val order = if (nextToOpener && opener != null && opener.kind == kind && opener.folderId == folderId) {
+            val next = siblings.filter { it.order > opener.order }.minOfOrNull { it.order }
+            if (next == null) opener.order + 1 else (opener.order + next) / 2
+        } else if (kind == TabKind.TEMP) {
+            (siblings.minOfOrNull { it.order } ?: 0.0) - 1
+        } else {
+            (siblings.maxOfOrNull { it.order } ?: 0.0) + 1
+        }
+        val tab = Tab(
+            spaceId = spaceId, kind = kind, url = url, title = title, openerId = openerId, folderId = folderId,
+            order = order, homeUrl = if (kind != TabKind.TEMP) url else null,
+        )
+        update { it.copy(tabs = it.tabs + tab) }
+        return tab
+    }
+
+    /** Adds a tab whose id was chosen beforehand (a promoted Peek keeps its live page). */
+    fun addTabWithId(id: String, spaceId: String, url: String, title: String): Tab {
+        val siblings = current.tabs.filter { it.spaceId == spaceId && it.kind == TabKind.TEMP && it.folderId == null }
+        val tab = Tab(id = id, spaceId = spaceId, url = url, title = title, order = (siblings.minOfOrNull { it.order } ?: 0.0) - 1)
+        update { it.copy(tabs = it.tabs + tab) }
+        return tab
+    }
+
+    fun updateTab(id: String, transform: (Tab) -> Tab) = update { s ->
+        var changed = false
+        val tabs = s.tabs.map { if (it.id == id) transform(it).also { n -> changed = n != it } else it }
+        if (changed) s.copy(tabs = tabs) else s
+    }
+
+    fun touchTab(id: String) = updateTab(id) { it.copy(lastActiveAt = System.currentTimeMillis()) }
+
+    /**
+     * Closes a tab. Current tabs go to the Archive; pins and saved tabs stay in the sidebar and
+     * return to their home URL (the engine unloads them).
+     * @return the id of the tab that should be selected next in its Space, if any.
+     */
+    fun closeTab(id: String, archiveIt: Boolean = true): Tab? {
+        val s = current
+        val tab = s.tab(id) ?: return null
+        val space = s.space(tab.spaceId)
+        if (tab.kind != TabKind.TEMP) {
+            updateTab(id) { it.copy(url = it.homeUrl ?: it.url) }
+            return tab
+        }
+        if (archiveIt && space?.isPrivate != true) archive.archiveTab(tab, space?.storageId ?: tab.spaceId)
+        removeTabs(setOf(id))
+        return tab
+    }
+
+    /** Removes a tab from the sidebar entirely (pins and saved tabs included). */
+    fun deleteTab(id: String) {
+        val tab = current.tab(id) ?: return
+        val space = current.space(tab.spaceId)
+        if (space?.isPrivate != true) archive.archiveTab(tab, space?.storageId ?: tab.spaceId)
+        removeTabs(setOf(id))
+    }
+
+    fun removeTabs(ids: Set<String>) = update { s ->
+        val splits = s.splits.mapNotNull { g ->
+            val left = g.tabIds.filter { it !in ids }
+            if (left.size < 2) null else g.copy(tabIds = left, weights = g.weights.filterIndexed { i, _ -> g.tabIds[i] !in ids })
+        }
+        val splitIds = splits.map { it.id }.toSet()
+        s.copy(
+            tabs = s.tabs.filter { it.id !in ids }.map { if (it.splitGroupId != null && it.splitGroupId !in splitIds) it.copy(splitGroupId = null) else it },
+            splits = splits,
+            windows = s.windows.map { w -> w.copy(selectedTabs = w.selectedTabs.filterValues { it !in ids }) },
+        )
+    }
+
+    /** Moves a tab between kinds/folders/Spaces, placing it before [beforeId] (or at the end). */
+    fun moveTab(id: String, kind: TabKind, folderId: String?, beforeId: String? = null, spaceId: String? = null) = update { s ->
+        val tab = s.tab(id) ?: return@update s
+        val targetSpace = spaceId ?: tab.spaceId
+        val siblings = s.tabs.filter { it.spaceId == targetSpace && it.kind == kind && it.folderId == folderId && it.id != id }.sortedBy { it.order }
+        val order = orderBefore(siblings.map { it.id to it.order }, beforeId)
+        val moved = tab.copy(
+            kind = kind, folderId = if (kind == TabKind.PIN) null else folderId, order = order, spaceId = targetSpace,
+            homeUrl = if (kind == TabKind.TEMP) null else (tab.homeUrl ?: tab.url),
+            splitGroupId = if (targetSpace != tab.spaceId) null else tab.splitGroupId,
+        )
+        s.copy(tabs = s.tabs.map { if (it.id == id) moved else it })
+    }
+
+    fun setHomeUrl(id: String, url: String) = updateTab(id) { it.copy(homeUrl = url) }
+    fun renameTab(id: String, title: String?) = updateTab(id) { it.copy(customTitle = title?.takeIf { t -> t.isNotBlank() }) }
+    fun setKeepLoaded(id: String, keep: Boolean) = updateTab(id) { it.copy(keepLoaded = keep) }
+
+    fun duplicateTab(id: String): Tab? {
+        val tab = current.tab(id) ?: return null
+        return openTab(tab.spaceId, tab.url, TabKind.TEMP, tab.title, openerId = null)
+    }
+
+    /** Archives current tabs that have not been active for [maxAgeMs], skipping visible ones. */
+    fun cleanupInactive(maxAgeMs: Long, protectedIds: Set<String>): Int {
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        val stale = current.tabs.filter {
+            it.kind == TabKind.TEMP && it.lastActiveAt < cutoff && it.id !in protectedIds && !it.keepLoaded && it.splitGroupId == null
+        }
+        stale.forEach { t -> current.space(t.spaceId)?.takeIf { !it.isPrivate }?.let { archive.archiveTab(t, it.storageId) } }
+        if (stale.isNotEmpty()) removeTabs(stale.map { it.id }.toSet())
+        return stale.size
+    }
+
+    // ---- Folders --------------------------------------------------------------------------
+
+    fun createFolder(spaceId: String, name: String, parentId: String? = null): Folder {
+        val max = current.folders.filter { it.spaceId == spaceId && it.parentId == parentId }.maxOfOrNull { it.order } ?: 0.0
+        val folder = Folder(spaceId = spaceId, parentId = parentId, name = name, order = max + 1)
+        update { it.copy(folders = it.folders + folder) }
+        return folder
+    }
+
+    fun updateFolder(id: String, transform: (Folder) -> Folder) = update { s ->
+        s.copy(folders = s.folders.map { if (it.id == id) transform(it) else it })
+    }
+
+    fun toggleFolder(id: String) = updateFolder(id) { it.copy(expanded = !it.expanded) }
+
+    /** Deletes a folder; its contents move up to the parent folder. */
+    fun deleteFolder(id: String, deleteContents: Boolean = false) {
+        val folder = current.folder(id) ?: return
+        if (deleteContents) {
+            val all = descendantFolders(id) + id
+            val tabIds = current.tabs.filter { it.folderId in all }.map { it.id }.toSet()
+            tabIds.forEach { deleteTab(it) }
+            update { s -> s.copy(folders = s.folders.filter { it.id !in all }) }
+        } else {
+            update { s ->
+                s.copy(
+                    folders = s.folders.filter { it.id != id }.map { if (it.parentId == id) it.copy(parentId = folder.parentId) else it },
+                    tabs = s.tabs.map { if (it.folderId == id) it.copy(folderId = folder.parentId) else it },
+                )
+            }
+        }
+    }
+
+    fun moveFolder(id: String, parentId: String?, beforeId: String? = null) = update { s ->
+        if (parentId != null && (parentId == id || parentId in descendantFolders(id, s))) return@update s
+        val siblings = s.folders.filter { it.spaceId == s.folder(id)?.spaceId && it.parentId == parentId && it.id != id }.sortedBy { it.order }
+        val order = orderBefore(siblings.map { it.id to it.order }, beforeId)
+        s.copy(folders = s.folders.map { if (it.id == id) it.copy(parentId = parentId, order = order) else it })
+    }
+
+    fun descendantFolders(id: String, s: SessionState = current): Set<String> {
+        val out = mutableSetOf<String>()
+        val queue = ArrayDeque(listOf(id))
+        while (queue.isNotEmpty()) {
+            val parent = queue.removeFirst()
+            for (f in s.folders) {
+                if (f.parentId == parent && out.add(f.id)) queue.addLast(f.id)
+            }
+        }
+        return out
+    }
+
+    // ---- Split View -----------------------------------------------------------------------
+
+    fun createSplit(tabIds: List<String>): SplitGroup? {
+        val ids = tabIds.distinct().take(4)
+        if (ids.size < 2) return null
+        val spaceId = current.tab(ids.first())?.spaceId ?: return null
+        // A tab can only be in one group.
+        val group = SplitGroup(spaceId = spaceId, tabIds = ids)
+        update { s ->
+            val cleaned = s.splits.mapNotNull { g ->
+                val left = g.tabIds.filter { it !in ids }
+                if (left.size < 2) null else g.copy(tabIds = left, weights = List(left.size) { 1f })
+            }
+            val keep = cleaned.map { it.id }.toSet()
+            s.copy(
+                splits = cleaned + group,
+                tabs = s.tabs.map {
+                    when {
+                        it.id in ids -> it.copy(splitGroupId = group.id, spaceId = spaceId)
+                        it.splitGroupId != null && it.splitGroupId !in keep -> it.copy(splitGroupId = null)
+                        else -> it
+                    }
+                },
+            )
+        }
+        return group
+    }
+
+    fun addToSplit(groupId: String, tabId: String) {
+        val g = current.split(groupId) ?: return
+        if (g.tabIds.size >= 4 || tabId in g.tabIds) return
+        createSplit(g.tabIds + tabId)
+        // createSplit made a new group id; drop the old one if it survived.
+        update { s -> s.copy(splits = s.splits.filter { it.id != groupId || it.tabIds.size >= 2 }) }
+    }
+
+    fun removeFromSplit(tabId: String) = update { s ->
+        val tab = s.tab(tabId) ?: return@update s
+        val g = s.split(tab.splitGroupId) ?: return@update s
+        val left = g.tabIds.filter { it != tabId }
+        if (left.size < 2) {
+            s.copy(splits = s.splits.filter { it.id != g.id }, tabs = s.tabs.map { if (it.splitGroupId == g.id) it.copy(splitGroupId = null) else it })
+        } else {
+            val weights = g.weights.filterIndexed { i, _ -> g.tabIds[i] != tabId }
+            s.copy(
+                splits = s.splits.map { if (it.id == g.id) it.copy(tabIds = left, weights = weights, focusedTabId = left.first()) else it },
+                tabs = s.tabs.map { if (it.id == tabId) it.copy(splitGroupId = null) else it },
+            )
+        }
+    }
+
+    fun dissolveSplit(groupId: String) = update { s ->
+        s.copy(splits = s.splits.filter { it.id != groupId }, tabs = s.tabs.map { if (it.splitGroupId == groupId) it.copy(splitGroupId = null) else it })
+    }
+
+    fun setSplitWeights(groupId: String, weights: List<Float>) = update { s ->
+        s.copy(splits = s.splits.map { if (it.id == groupId && it.tabIds.size == weights.size) it.copy(weights = weights) else it })
+    }
+
+    fun focusInSplit(groupId: String, tabId: String) = update { s ->
+        s.copy(splits = s.splits.map { if (it.id == groupId) it.copy(focusedTabId = tabId) else it })
+    }
+
+    // ---- Windows --------------------------------------------------------------------------
+
+    fun ensureWindow(id: String, spaceId: String? = null, isBlank: Boolean = false): WindowState {
+        current.window(id)?.let { return it }
+        val w = WindowState(id = id, spaceId = spaceId ?: current.orderedSpaces().firstOrNull()?.id, isBlank = isBlank)
+        update { it.copy(windows = it.windows + w) }
+        return w
+    }
+
+    fun updateWindow(id: String, transform: (WindowState) -> WindowState) = update { s ->
+        s.copy(windows = s.windows.map { if (it.id == id) transform(it) else it })
+    }
+
+    fun removeWindow(id: String) = update { s -> s.copy(windows = s.windows.filter { it.id != id }) }
+
+    fun selectTab(windowId: String, tabId: String) {
+        val tab = current.tab(tabId) ?: return
+        updateWindow(windowId) { it.copy(spaceId = tab.spaceId, selectedTabs = it.selectedTabs + (tab.spaceId to tabId)) }
+        touchTab(tabId)
+    }
+
+    fun clearSelection(windowId: String, spaceId: String) =
+        updateWindow(windowId) { it.copy(selectedTabs = it.selectedTabs - spaceId) }
+
+    fun markOnboarded() = update { it.copy(onboarded = true) }
+
+    companion object {
+        private const val TAG = "BrowserStore"
+
+        fun orderBefore(siblings: List<Pair<String, Double>>, beforeId: String?): Double {
+            if (siblings.isEmpty()) return 0.0
+            if (beforeId == null) return siblings.last().second + 1
+            val idx = siblings.indexOfFirst { it.first == beforeId }
+            if (idx < 0) return siblings.last().second + 1
+            val before = siblings[idx].second
+            val prev = if (idx > 0) siblings[idx - 1].second else before - 2
+            return (prev + before) / 2
+        }
+    }
+}

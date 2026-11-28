@@ -1,0 +1,163 @@
+import java.util.Properties
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+}
+
+val versionNameEnv: String = System.getenv("VERSION_NAME") ?: "0.1.0-dev"
+val versionCodeEnv: Int = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
+
+// Release signing comes from the environment (GitHub Actions secrets) or keystore.properties.
+val signingProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun signingValue(env: String, prop: String): String? =
+    System.getenv(env)?.takeIf { it.isNotBlank() } ?: signingProps.getProperty(prop)
+
+val releaseStoreFile = signingValue("STRATA_KEYSTORE", "storeFile")
+val hasReleaseSigning = releaseStoreFile != null && file(releaseStoreFile).exists()
+
+android {
+    namespace = "app.strata.browser"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "app.strata.browser"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = versionCodeEnv
+        versionName = versionNameEnv
+        vectorDrawables.useSupportLibrary = true
+    }
+
+    signingConfigs {
+        // Public development key committed to the repo so every build (local or CI) can update
+        // the previous one. Configure the STRATA_* secrets to sign releases with a private key.
+        create("shared") {
+            storeFile = file("debug-shared.keystore")
+            storePassword = "strata-public-dev"
+            keyAlias = "strata-dev"
+            keyPassword = "strata-public-dev"
+        }
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = signingValue("STRATA_KEYSTORE_PASSWORD", "storePassword")
+                keyAlias = signingValue("STRATA_KEY_ALIAS", "keyAlias")
+                keyPassword = signingValue("STRATA_KEY_PASSWORD", "keyPassword")
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release")
+            else signingConfigs.getByName("shared")
+        }
+        debug {
+            signingConfig = signingConfigs.getByName("shared")
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    packaging {
+        resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/versions/9/OSGI-INF/MANIFEST.MF")
+        jniLibs.useLegacyPackaging = false
+    }
+
+    androidResources {
+        // Filter lists and scripts are read as streams; keep them uncompressed only if large.
+        noCompress += listOf("dat")
+    }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+}
+
+kotlin {
+    jvmToolchain(21)
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        freeCompilerArgs.addAll(
+            "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
+            "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi",
+            "-opt-in=androidx.compose.ui.ExperimentalComposeUiApi",
+            "-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",
+            "-opt-in=kotlinx.coroutines.FlowPreview",
+        )
+    }
+}
+
+// ---- Rust (adblock-rust JNI bridge) -------------------------------------------------------
+val rustDir = rootProject.file("rust/adblock-jni")
+val jniOut = file("src/main/jniLibs")
+val rustAbis = (findProperty("rustAbis") as String?)?.split(',')?.map { it.trim() }
+    ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+
+val buildRust by tasks.registering(Exec::class) {
+    group = "build"
+    description = "Builds the adblock-rust JNI library with cargo-ndk"
+    onlyIf { !project.hasProperty("skipRust") }
+    workingDir = rustDir
+    inputs.dir(rustDir.resolve("src"))
+    inputs.file(rustDir.resolve("Cargo.toml"))
+    inputs.file(rustDir.resolve("Cargo.lock")).optional()
+    inputs.property("abis", rustAbis)
+    outputs.dir(jniOut)
+    val args = mutableListOf("cargo", "ndk")
+    rustAbis.forEach { args += listOf("-t", it) }
+    args += listOf("-P", "26", "-o", jniOut.absolutePath, "build", "--release")
+    commandLine(args)
+}
+
+tasks.named("preBuild") { dependsOn(buildRust) }
+
+dependencies {
+    if (!project.hasProperty("noSync")) implementation(project(":sync"))
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.process)
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.ui.graphics)
+    implementation(libs.compose.ui.tooling.preview)
+    implementation(libs.compose.foundation)
+    implementation(libs.compose.animation)
+    implementation(libs.compose.material3)
+    implementation(libs.compose.material.icons)
+    implementation(libs.androidx.webkit)
+    implementation(libs.androidx.window)
+    implementation(libs.androidx.work)
+    implementation(libs.androidx.biometric)
+    implementation(libs.androidx.browser)
+    implementation(libs.androidx.palette)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.okhttp)
+    debugImplementation(libs.compose.ui.tooling)
+    testImplementation(libs.junit)
+}

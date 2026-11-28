@@ -1,0 +1,8 @@
+{
+  "name": "strata-build-scripts",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "acorn": "8.14.0"
+  }
+}

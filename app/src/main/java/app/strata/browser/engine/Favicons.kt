@@ -1,0 +1,100 @@
+package app.strata.browser.engine
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.palette.graphics.Palette
+import app.strata.browser.util.Urls
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * Favicons keyed by host, kept in memory and on disk so pins and unloaded tabs show their icon
+ * immediately. High-resolution icons (apple-touch-icon, sized <link rel=icon>) replace the
+ * 16px ones WebView reports when available.
+ */
+class Favicons(context: Context) {
+    private val dir = File(context.cacheDir, "favicons").apply { mkdirs() }
+    private val memory = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+    private val sizes = ConcurrentHashMap<String, Int>()
+    private val accents = ConcurrentHashMap<String, Int>()
+    private val io = Executors.newFixedThreadPool(2)
+    private val client by lazy { OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build() }
+    private val inflight = ConcurrentHashMap.newKeySet<String>()
+
+    /** Bumped whenever a new icon lands, so Compose can re-read. */
+    val version = mutableIntStateOf(0)
+
+    fun get(url: String?): Bitmap? {
+        val host = Urls.host(url) ?: return null
+        memory.get(host)?.let { return it }
+        val f = File(dir, "$host.png")
+        if (!f.exists()) return null
+        val bmp = runCatching { BitmapFactory.decodeFile(f.absolutePath) }.getOrNull() ?: return null
+        memory.put(host, bmp)
+        sizes[host] = bmp.width
+        return bmp
+    }
+
+    /** Dominant color of a site's icon, used for "website colors for pins". */
+    fun accent(url: String?): Int? {
+        val host = Urls.host(url) ?: return null
+        accents[host]?.let { return it }
+        val bmp = get(url) ?: return null
+        val color = runCatching {
+            val p = Palette.from(bmp).maximumColorCount(8).generate()
+            p.getVibrantColor(p.getDominantColor(0))
+        }.getOrDefault(0)
+        if (color != 0) accents[host] = color
+        return color.takeIf { it != 0 }
+    }
+
+    fun put(url: String?, bitmap: Bitmap, persist: Boolean) {
+        val host = Urls.host(url) ?: return
+        val current = sizes[host] ?: get(url)?.width ?: 0
+        if (bitmap.width < current) return
+        val scaled = if (bitmap.width > 192) Bitmap.createScaledBitmap(bitmap, 192, 192 * bitmap.height / bitmap.width.coerceAtLeast(1), true) else bitmap
+        memory.put(host, scaled)
+        sizes[host] = scaled.width
+        accents.remove(host)
+        version.intValue++
+        if (persist) io.execute {
+            runCatching { File(dir, "$host.png").outputStream().use { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        }
+    }
+
+    /** Downloads a high-resolution icon advertised by the page if it beats what we have. */
+    fun fetchHighRes(pageUrl: String, iconUrl: String, declaredSize: Int, persist: Boolean, onDone: () -> Unit) {
+        val host = Urls.host(pageUrl) ?: return
+        if ((sizes[host] ?: 0) >= declaredSize.coerceAtLeast(32) || !inflight.add(host)) return
+        io.execute {
+            try {
+                client.newCall(Request.Builder().url(iconUrl).build()).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val bytes = resp.body.bytes()
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use
+                    android.os.Handler(android.os.Looper.getMainLooper()).post { put(pageUrl, bmp, persist); onDone() }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                inflight.remove(host)
+            }
+        }
+    }
+
+    fun clear() {
+        memory.evictAll()
+        sizes.clear()
+        accents.clear()
+        dir.listFiles()?.forEach { it.delete() }
+        version.intValue++
+    }
+}

@@ -1,0 +1,171 @@
+package app.strata.browser.ui.compact
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CropSquare
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.components.ChromeButton
+import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.page.PageArea
+import app.strata.browser.ui.sidebar.Sidebar
+import app.strata.browser.ui.theme.LocalSpaceColors
+import app.strata.browser.ui.theme.backgroundBrush
+import app.strata.browser.util.Urls
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+@Composable
+fun CompactLayout(c: WindowController) {
+    AnimatedContent(
+        targetState = c.tabViewer,
+        transitionSpec = { (fadeIn(tween(200)) + scaleIn(initialScale = 0.96f)) togetherWith fadeOut(tween(140)) },
+        label = "compact",
+    ) { viewer ->
+        if (viewer) TabViewer(c) else PageView(c)
+    }
+}
+
+@Composable
+private fun TabViewer(c: WindowController) {
+    val colors = LocalSpaceColors.current
+    Box(Modifier.fillMaxSize().background(colors.backgroundBrush()).statusBarsPadding().navigationBarsPadding()) {
+        Sidebar(c, Modifier.fillMaxSize(), showNav = false)
+    }
+}
+
+@Composable
+private fun PageView(c: WindowController) {
+    val colors = LocalSpaceColors.current
+    Column(Modifier.fillMaxSize().background(colors.base)) {
+        PageArea(c, Modifier.weight(1f).fillMaxWidth().statusBarsPadding())
+        Box(Modifier.background(colors.backgroundBrush()).navigationBarsPadding()) {
+            CompactToolbar(c)
+        }
+    }
+}
+
+@Composable
+private fun CompactToolbar(c: WindowController) {
+    val colors = LocalSpaceColors.current
+    val state by c.store.state.collectAsState()
+    val s = c.focusedSession()
+    val density = LocalDensity.current
+    var dragX by remember { mutableFloatStateOf(0f) }
+    val settle by animateFloatAsState(dragX, tween(150), label = "drag")
+    CompositionLocalProvider(LocalContentColor provides colors.content) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.clip(RoundedCornerShape(22.dp)).background(colors.content.copy(alpha = 0.10f))) {
+                ChromeButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", { c.back() }, enabled = s?.canGoBack == true)
+                if (s?.canGoForward == true) ChromeButton(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", { c.forward() })
+            }
+            Spacer(Modifier.width(8.dp))
+            val progress = if (s?.loading == true) (s.progress / 100f).coerceAtLeast(0.04f) else 0f
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .offset { IntOffset(settle.roundToInt() / 3, 0) }
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(colors.content.copy(alpha = 0.12f))
+                    .pointerInput(Unit) {
+                        var total = androidx.compose.ui.geometry.Offset.Zero
+                        detectDragGestures(
+                            onDragStart = { total = androidx.compose.ui.geometry.Offset.Zero },
+                            onDragEnd = {
+                                val t = total
+                                dragX = 0f
+                                with(density) {
+                                    when {
+                                        -t.y > 64.dp.toPx() && abs(t.y) > abs(t.x) * 1.2f -> c.tabViewer = true
+                                        abs(t.x) > 80.dp.toPx() && abs(t.x) > abs(t.y) * 1.35f -> c.cycleTab(if (t.x < 0) 1 else -1)
+                                    }
+                                }
+                            },
+                            onDragCancel = { dragX = 0f },
+                        ) { change, amount ->
+                            change.consume()
+                            total += amount
+                            dragX = total.x
+                        }
+                    }
+                    .browserClickable({ c.editAddress() }, onContextMenu = { c.newTab() }),
+            ) {
+                if (progress > 0f) Box(Modifier.fillMaxSize().fillMaxWidth(progress).background(colors.accent.copy(alpha = 0.55f)))
+                Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ChromeButton(Icons.Rounded.MoreHoriz, "Page actions", { c.siteControls = true }, size = 36.dp, iconSize = 18.dp, enabled = s != null)
+                    val url = s?.url.orEmpty()
+                    if (url.isEmpty() || url == Urls.NEW_TAB) {
+                        Icon(Icons.Rounded.Search, null, Modifier.size(15.dp), tint = colors.contentSecondary)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Search or enter address", fontSize = 15.sp, color = colors.contentSecondary, modifier = Modifier.weight(1f), maxLines = 1)
+                    } else {
+                        Row(Modifier.weight(1f), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            if (Urls.isSecure(url)) Icon(Icons.Rounded.Lock, null, Modifier.size(12.dp), tint = colors.contentSecondary)
+                            Spacer(Modifier.width(4.dp))
+                            Text(Urls.displayHost(url), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (s?.loading == true) ChromeButton(Icons.Rounded.Close, "Stop", { c.stop() }, size = 36.dp, iconSize = 18.dp)
+                    else ChromeButton(Icons.Rounded.Refresh, "Reload", { c.reload() }, size = 36.dp, iconSize = 18.dp, enabled = s != null)
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            val count = state.tabsIn(c.currentSpace(state).id).count { it.kind == app.strata.browser.model.TabKind.TEMP }
+            Box(Modifier.clip(RoundedCornerShape(22.dp)).background(colors.content.copy(alpha = 0.10f))) {
+                Box(Modifier.size(40.dp).browserClickable({ c.tabViewer = true }, label = "Tabs"), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.CropSquare, null, Modifier.size(22.dp))
+                    Text(if (count > 99) ":D" else "$count", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.offset(1.dp, (-1).dp))
+                }
+            }
+        }
+    }
+}

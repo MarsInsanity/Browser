@@ -1,0 +1,137 @@
+package app.strata.browser.engine
+
+import android.app.DownloadManager
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Base64
+import android.webkit.CookieManager
+import android.webkit.MimeTypeMap
+import android.webkit.URLUtil
+import android.widget.Toast
+import app.strata.browser.data.HistoryDb
+import java.io.File
+
+data class DownloadItem(
+    val id: Long,
+    val title: String,
+    val url: String,
+    val status: Int,
+    val downloaded: Long,
+    val total: Long,
+    val localUri: String?,
+    val mime: String?,
+    val time: Long,
+)
+
+/** Hands downloads to the system DownloadManager (resumable, notified, survives the app). */
+class Downloads(private val context: Context, private val db: HistoryDb) {
+    private val dm = context.getSystemService(DownloadManager::class.java)
+
+    fun start(
+        url: String,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+        cookies: CookieManager,
+        referer: String?,
+        storageId: String?,
+    ): Long? {
+        if (url.startsWith("data:")) return saveDataUrl(url, contentDisposition, mimeType)
+        if (!url.startsWith("http")) return null
+        val mime = mimeType?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(MimeTypeMap.getFileExtensionFromUrl(url))
+        val name = URLUtil.guessFileName(url, contentDisposition, mime)
+        return try {
+            val req = DownloadManager.Request(Uri.parse(url)).apply {
+                setTitle(name)
+                setMimeType(mime)
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+                cookies.getCookie(url)?.let { addRequestHeader("Cookie", it) }
+                userAgent?.let { addRequestHeader("User-Agent", it) }
+                referer?.takeIf { it.startsWith("http") }?.let { addRequestHeader("Referer", it) }
+                setAllowedOverMetered(true)
+                setAllowedOverRoaming(true)
+            }
+            val id = dm.enqueue(req)
+            db.recordDownload(id, url, name, mime, storageId)
+            Toast.makeText(context, "Downloading $name", Toast.LENGTH_SHORT).show()
+            id
+        } catch (t: Throwable) {
+            Toast.makeText(context, "Download failed: ${t.message}", Toast.LENGTH_LONG).show()
+            null
+        }
+    }
+
+    /** Saves base64 payloads (data: URLs, blobs converted by the page script). */
+    fun saveBytes(bytes: ByteArray, fileName: String, mime: String): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("insert failed")
+            context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            context.contentResolver.update(uri, values, null, null)
+        } else {
+            val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+            File(dir, fileName).writeBytes(bytes)
+        }
+        Toast.makeText(context, "Saved $fileName to Downloads", Toast.LENGTH_SHORT).show()
+        true
+    }.getOrElse {
+        Toast.makeText(context, "Couldn't save $fileName", Toast.LENGTH_LONG).show()
+        false
+    }
+
+    private fun saveDataUrl(url: String, contentDisposition: String?, mimeType: String?): Long? {
+        val header = url.substringBefore(',')
+        val payload = url.substringAfter(',')
+        val mime = header.removePrefix("data:").substringBefore(';').ifBlank { mimeType ?: "application/octet-stream" }
+        val bytes = if (header.endsWith(";base64")) Base64.decode(payload, Base64.DEFAULT) else Uri.decode(payload).toByteArray()
+        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
+        val name = URLUtil.guessFileName("download.$ext", contentDisposition, mime)
+        saveBytes(bytes, name, mime)
+        return null
+    }
+
+    fun list(): List<DownloadItem> {
+        val ids = db.downloadIds()
+        if (ids.isEmpty()) return emptyList()
+        val out = mutableListOf<DownloadItem>()
+        runCatching {
+            dm.query(DownloadManager.Query().setFilterById(*ids.toLongArray()))?.use { c ->
+                val iId = c.getColumnIndex(DownloadManager.COLUMN_ID)
+                val iTitle = c.getColumnIndex(DownloadManager.COLUMN_TITLE)
+                val iUri = c.getColumnIndex(DownloadManager.COLUMN_URI)
+                val iStatus = c.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                val iDone = c.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                val iTotal = c.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                val iLocal = c.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
+                val iMime = c.getColumnIndex(DownloadManager.COLUMN_MEDIA_TYPE)
+                val iTime = c.getColumnIndex(DownloadManager.COLUMN_LAST_MODIFIED_TIMESTAMP)
+                while (c.moveToNext()) {
+                    out += DownloadItem(
+                        c.getLong(iId), c.getString(iTitle) ?: "", c.getString(iUri) ?: "", c.getInt(iStatus),
+                        c.getLong(iDone), c.getLong(iTotal), c.getString(iLocal), c.getString(iMime), c.getLong(iTime),
+                    )
+                }
+            }
+        }
+        return out.sortedByDescending { it.time }
+    }
+
+    fun remove(id: Long, deleteFile: Boolean) {
+        if (deleteFile) runCatching { dm.remove(id) }
+        db.removeDownload(id)
+    }
+
+    fun uriFor(id: Long): Uri? = runCatching { dm.getUriForDownloadedFile(id) }.getOrNull()
+}

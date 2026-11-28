@@ -1,0 +1,17 @@
+*.iml
+.gradle/
+/local.properties
+.idea/
+.DS_Store
+build/
+/captures
+.externalNativeBuild
+.cxx
+.kotlin/
+rust/**/target/
+app/src/main/jniLibs/
+*.keystore
+*.jks
+!app/debug-shared.keystore
+keystore.properties
+app/src/main/assets/filters/

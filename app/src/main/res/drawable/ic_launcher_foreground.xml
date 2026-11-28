@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Three offset layers: the Strata mark. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#59A8D6" android:fillAlpha="0.85"
+        android:pathData="M34,62 h40 a8,8 0 0 1 8,8 v0 a8,8 0 0 1 -8,8 h-40 a8,8 0 0 1 -8,-8 v0 a8,8 0 0 1 8,-8z" />
+    <path android:fillColor="#F2C14E"
+        android:pathData="M30,47 h40 a8,8 0 0 1 8,8 v0 a8,8 0 0 1 -8,8 h-40 a8,8 0 0 1 -8,-8 v0 a8,8 0 0 1 8,-8z" />
+    <path android:fillColor="#FFFDF7"
+        android:pathData="M38,32 h40 a8,8 0 0 1 8,8 v0 a8,8 0 0 1 -8,8 h-40 a8,8 0 0 1 -8,-8 v0 a8,8 0 0 1 8,-8z" />
+</vector>

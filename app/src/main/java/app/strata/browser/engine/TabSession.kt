@@ -1,0 +1,93 @@
+package app.strata.browser.engine
+
+import android.graphics.Bitmap
+import android.net.http.SslCertificate
+import android.view.View
+import android.webkit.WebChromeClient
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.webkit.ScriptHandler
+import java.util.concurrent.atomic.AtomicInteger
+
+data class MediaState(val has: Boolean = false, val playing: Boolean = false, val muted: Boolean = true, val video: Boolean = false, val title: String = "")
+
+data class FindState(val query: String = "", val active: Int = 0, val total: Int = 0, val done: Boolean = true)
+
+sealed interface PageError {
+    data class Network(val code: Int, val description: String, val url: String) : PageError
+    data class Crashed(val outOfMemory: Boolean) : PageError
+    data class Blocked(val url: String) : PageError
+}
+
+/** A pending decision the page asked for (permissions, certificate errors, HTTP auth, ...). */
+sealed interface PagePrompt {
+    data class Permission(val origin: String, val resources: List<String>, val onResult: (Boolean, Boolean) -> Unit) : PagePrompt
+    data class SslError(val url: String, val primaryError: Int, val certificate: SslCertificate?, val onResult: (Boolean) -> Unit) : PagePrompt
+    data class HttpAuth(val host: String, val realm: String, val onResult: (String?, String?) -> Unit) : PagePrompt
+    data class ExternalApp(val url: String, val label: String, val onResult: (Boolean) -> Unit) : PagePrompt
+    data class JsDialog(val kind: Kind, val origin: String, val message: String, val default: String?, val onResult: (Boolean, String?) -> Unit) : PagePrompt {
+        enum class Kind { ALERT, CONFIRM, PROMPT, BEFORE_UNLOAD }
+    }
+}
+
+/**
+ * Live, observable state for one tab. The WebView itself is owned by [TabEngine] and may be
+ * destroyed (unloaded) while the session keeps the last known title, favicon and URL.
+ */
+@Stable
+class TabSession(val tabId: String) {
+    var webView: BrowserWebView? = null
+        internal set
+
+    var url by mutableStateOf("")
+    var title by mutableStateOf("")
+    var progress by mutableIntStateOf(0)
+    var loading by mutableStateOf(false)
+    var canGoBack by mutableStateOf(false)
+    var canGoForward by mutableStateOf(false)
+    var favicon by mutableStateOf<Bitmap?>(null)
+    var themeColor by mutableStateOf<Int?>(null)
+    var certificate by mutableStateOf<SslCertificate?>(null)
+    var blocked by mutableIntStateOf(0)
+    var media by mutableStateOf(MediaState())
+    var find by mutableStateOf<FindState?>(null)
+    var hoverUrl by mutableStateOf<String?>(null)
+    var error by mutableStateOf<PageError?>(null)
+    var prompt by mutableStateOf<PagePrompt?>(null)
+    var desktop by mutableStateOf(true)
+    var zoom by mutableIntStateOf(100)
+    var audioMuted by mutableStateOf(false)
+    var swipeProgress by mutableStateOf(0f) // -1..1 for back/forward gesture feedback
+
+    /** Window currently displaying this tab's WebView, if any. */
+    var hostWindowId by mutableStateOf<String?>(null)
+
+    var fullscreenView: View? by mutableStateOf(null)
+    var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+
+    val loaded: Boolean get() = webView != null
+
+    // Thread-safe bits read from the network thread.
+    @Volatile var pageUrlForBlocking: String = ""
+    @Volatile var levelCache: app.strata.browser.model.BlockingLevel = app.strata.browser.model.BlockingLevel.BALANCED
+    internal val blockedCounter = AtomicInteger(0)
+
+    internal var scriptletHandler: ScriptHandler? = null
+    internal var scriptletKey: String? = null
+    internal var lastLoadedAt: Long = 0
+    var lastHiddenAt: Long = System.currentTimeMillis()
+
+    fun resetForNavigation(newUrl: String) {
+        url = newUrl
+        pageUrlForBlocking = newUrl
+        error = null
+        blocked = 0
+        blockedCounter.set(0)
+        themeColor = null
+        media = MediaState()
+        hoverUrl = null
+    }
+}

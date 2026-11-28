@@ -1,0 +1,320 @@
+// Strata content script. Injected at document start into every frame by the native engine.
+// __BRIDGE__ is replaced with a per-process random name of the Java bridge object.
+(function () {
+  'use strict';
+  const B = window['__BRIDGE__'];
+  if (!B) return;
+  const FLAG = '__BRIDGE__init';
+  if (window[FLAG]) return;
+  try { Object.defineProperty(window, FLAG, { value: true }); } catch (e) { return; }
+
+  const isTop = window === window.top;
+  const root = () => document.documentElement || document.head || document.body;
+
+  function whenRoot(fn) {
+    if (root()) { fn(); return; }
+    const mo = new MutationObserver(() => { if (root()) { mo.disconnect(); fn(); } });
+    mo.observe(document, { childList: true, subtree: true });
+  }
+
+  function addStyle(css) {
+    if (!css) return null;
+    const el = document.createElement('style');
+    el.setAttribute('data-strata', '');
+    el.textContent = css;
+    whenRoot(() => root().appendChild(el));
+    return el;
+  }
+
+  function sameOriginAsTop() {
+    if (isTop) return true;
+    try { return window.top.location.origin === location.origin; } catch (e) { return false; }
+  }
+
+  // ---- Cosmetic filtering ---------------------------------------------------------------------
+  let res = null;
+  try {
+    const raw = B.cosmetic(location.href);
+    if (raw) res = JSON.parse(raw);
+  } catch (e) { res = null; }
+
+  if (res) {
+    if (res.hide && res.hide.length) {
+      // Chunk to keep a single invalid selector from voiding the whole sheet.
+      const chunks = [];
+      for (let i = 0; i < res.hide.length; i += 200) {
+        chunks.push(res.hide.slice(i, i + 200).join(',\n') + '{display:none!important}');
+      }
+      addStyle(chunks.join('\n'));
+    }
+    // The top frame (and same-origin frames) get scriptlets from the native per-navigation
+    // injection, which is not subject to the page's CSP. Cross-origin frames run them here.
+    if (res.script && !sameOriginAsTop()) {
+      try { (0, Function)(res.script)(); } catch (e) {
+        try {
+          const s = document.createElement('script');
+          s.textContent = res.script;
+          whenRoot(() => { root().appendChild(s); s.remove(); });
+        } catch (e2) {}
+      }
+    }
+    if (res.procedural && res.procedural.length) procedural(res.procedural);
+    if (!res.generichide) generic(res.exceptions || []);
+  }
+
+  function procedural(list) {
+    const rules = [];
+    for (const raw of list) {
+      try { rules.push(JSON.parse(raw)); } catch (e) {}
+    }
+    if (!rules.length) return;
+
+    const textMatcher = (arg) => {
+      if (arg.length > 2 && arg.startsWith('/') && arg.lastIndexOf('/') > 0) {
+        const end = arg.lastIndexOf('/');
+        try { const re = new RegExp(arg.slice(1, end), arg.slice(end + 1)); return (t) => re.test(t); } catch (e) {}
+      }
+      return (t) => t.includes(arg);
+    };
+
+    const step = (nodes, op) => {
+      const out = new Set();
+      switch (op.type) {
+        case 'css-selector':
+          if (nodes === null) {
+            try { document.querySelectorAll(op.arg).forEach((n) => out.add(n)); } catch (e) {}
+          } else {
+            for (const n of nodes) {
+              try {
+                if (n.matches(op.arg)) out.add(n);
+                else n.querySelectorAll(op.arg).forEach((c) => out.add(c));
+              } catch (e) {}
+            }
+          }
+          break;
+        case 'has-text': {
+          const m = textMatcher(op.arg);
+          for (const n of nodes || []) if (m(n.textContent || '')) out.add(n);
+          break;
+        }
+        case 'upward': {
+          const k = parseInt(op.arg, 10);
+          for (const n of nodes || []) {
+            if (!isNaN(k)) {
+              let p = n; for (let i = 0; i < k && p; i++) p = p.parentElement;
+              if (p) out.add(p);
+            } else {
+              try { const p = n.parentElement && n.parentElement.closest(op.arg); if (p) out.add(p); } catch (e) {}
+            }
+          }
+          break;
+        }
+        case 'min-text-length': {
+          const k = parseInt(op.arg, 10) || 0;
+          for (const n of nodes || []) if ((n.textContent || '').length >= k) out.add(n);
+          break;
+        }
+        case 'matches-css': case 'matches-css-before': case 'matches-css-after': {
+          const [prop, ...rest] = String(op.arg).split(':');
+          const m = textMatcher(rest.join(':').trim());
+          const pseudo = op.type === 'matches-css-before' ? '::before' : op.type === 'matches-css-after' ? '::after' : null;
+          for (const n of nodes || []) {
+            const v = getComputedStyle(n, pseudo).getPropertyValue(prop.trim());
+            if (m(v)) out.add(n);
+          }
+          break;
+        }
+        case 'xpath': {
+          for (const ctx of nodes || [document]) {
+            try {
+              const r = document.evaluate(op.arg, ctx, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+              for (let i = 0; i < r.snapshotLength; i++) { const n = r.snapshotItem(i); if (n.nodeType === 1) out.add(n); }
+            } catch (e) {}
+          }
+          break;
+        }
+        default:
+          return null; // unsupported operator: skip the rule
+      }
+      return out;
+    };
+
+    const apply = () => {
+      for (const rule of rules) {
+        if (!Array.isArray(rule.selector)) continue;
+        let nodes = null;
+        for (const op of rule.selector) {
+          nodes = step(nodes, op);
+          if (nodes === null || nodes.size === 0) break;
+        }
+        if (!nodes) continue;
+        const action = rule.action;
+        for (const n of nodes) {
+          if (n.__strataDone) continue;
+          n.__strataDone = true;
+          if (!action) n.style.setProperty('display', 'none', 'important');
+          else if (action.type === 'remove') n.remove();
+          else if (action.type === 'style') n.style.cssText += ';' + action.arg;
+          else if (action.type === 'remove-attr') n.removeAttribute(action.arg);
+          else if (action.type === 'remove-class') n.classList.remove(action.arg);
+        }
+      }
+    };
+
+    let queued = false;
+    const schedule = () => {
+      if (queued) return;
+      queued = true;
+      setTimeout(() => { queued = false; apply(); }, 120);
+    };
+    document.addEventListener('DOMContentLoaded', () => {
+      apply();
+      new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
+    });
+  }
+
+  function generic(exceptions) {
+    const seenClasses = new Set();
+    const seenIds = new Set();
+    let pendingClasses = [];
+    let pendingIds = [];
+    const exc = exceptions.join('\n');
+    let timer = 0;
+    let sheet = null;
+    const selectors = [];
+
+    const flush = () => {
+      timer = 0;
+      if (!pendingClasses.length && !pendingIds.length) return;
+      const c = pendingClasses.join('\n');
+      const i = pendingIds.join('\n');
+      pendingClasses = [];
+      pendingIds = [];
+      let out = null;
+      try { out = B.hidden(c, i, exc); } catch (e) {}
+      if (!out) return;
+      selectors.push(...out.split('\n'));
+      const css = selectors.join(',\n') + '{display:none!important}';
+      if (sheet) sheet.textContent = css; else sheet = addStyle(css);
+    };
+
+    const collect = (el) => {
+      if (el.nodeType !== 1) return;
+      const id = el.id;
+      if (id && !seenIds.has(id)) { seenIds.add(id); pendingIds.push(id); }
+      const cl = el.classList;
+      if (cl) for (let k = 0; k < cl.length; k++) {
+        const c = cl[k];
+        if (!seenClasses.has(c)) { seenClasses.add(c); pendingClasses.push(c); }
+      }
+    };
+
+    const scan = (rootEl) => {
+      collect(rootEl);
+      const all = rootEl.querySelectorAll ? rootEl.querySelectorAll('[id],[class]') : [];
+      for (let k = 0; k < all.length; k++) collect(all[k]);
+      if (!timer) timer = setTimeout(flush, 60);
+    };
+
+    whenRoot(() => {
+      scan(document.documentElement);
+      new MutationObserver((records) => {
+        for (const r of records) {
+          if (r.type === 'attributes') collect(r.target);
+          else for (const n of r.addedNodes) if (n.nodeType === 1) scan(n);
+        }
+        if (!timer && (pendingClasses.length || pendingIds.length)) timer = setTimeout(flush, 100);
+      }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'id'] });
+    });
+  }
+
+  // ---- Media (sidebar controls, Keep Loaded heuristics) -----------------------------------
+  let mediaTimer = 0;
+  const reportMedia = () => {
+    mediaTimer = 0;
+    const els = document.querySelectorAll('video, audio');
+    let playing = false, muted = true, has = false, isVideo = false, title = '';
+    for (const m of els) {
+      if (!m.currentSrc && !m.src) continue;
+      has = true;
+      if (!m.paused && !m.ended) { playing = true; isVideo = isVideo || m.tagName === 'VIDEO'; }
+      if (!m.muted && m.volume > 0) muted = false;
+    }
+    if (navigator.mediaSession && navigator.mediaSession.metadata) {
+      const md = navigator.mediaSession.metadata;
+      title = [md.title, md.artist].filter(Boolean).join(' — ');
+    }
+    try { B.media(JSON.stringify({ has, playing, muted, video: isVideo, title, top: isTop })); } catch (e) {}
+  };
+  const onMedia = (e) => {
+    const t = e.target;
+    if (!t || (t.tagName !== 'VIDEO' && t.tagName !== 'AUDIO')) return;
+    if (!mediaTimer) mediaTimer = setTimeout(reportMedia, 150);
+  };
+  ['play', 'pause', 'ended', 'volumechange', 'emptied'].forEach((ev) => document.addEventListener(ev, onMedia, true));
+
+  window['__BRIDGE__media'] = function (cmd) {
+    const els = Array.from(document.querySelectorAll('video, audio')).filter((m) => m.currentSrc || m.src);
+    const active = els.find((m) => !m.paused) || els[0];
+    if (!active) return;
+    if (cmd === 'toggle') { if (active.paused) active.play(); else active.pause(); }
+    else if (cmd === 'pause') els.forEach((m) => m.pause());
+    else if (cmd === 'mute') els.forEach((m) => { m.muted = !m.muted; });
+    else if (cmd === 'pip' && document.pictureInPictureEnabled && active.tagName === 'VIDEO') active.requestPictureInPicture();
+    setTimeout(reportMedia, 50);
+  };
+
+  if (!isTop) return;
+
+  // ---- Link status (desktop-style hover URL) ----------------------------------------------
+  let lastHover = null;
+  document.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    const href = a ? a.href : null;
+    if (href !== lastHover) { lastHover = href; try { B.hover(href || ''); } catch (err) {} }
+  }, true);
+  document.addEventListener('pointerleave', () => {
+    if (lastHover) { lastHover = null; try { B.hover(''); } catch (err) {} }
+  }, true);
+
+  // ---- Page zoom --------------------------------------------------------------------------
+  try {
+    const z = B.zoom(location.href);
+    if (z && z !== 100) {
+      const st = addStyle('html{zoom:' + (z / 100) + ' !important}');
+      if (st) st.id = '__BRIDGE__zoom';
+    }
+  } catch (e) {}
+  window['__BRIDGE__setZoom'] = function (z) {
+    let st = document.getElementById('__BRIDGE__zoom');
+    if (!st) { st = document.createElement('style'); st.id = '__BRIDGE__zoom'; root().appendChild(st); }
+    st.textContent = z === 100 ? '' : 'html{zoom:' + (z / 100) + ' !important}';
+  };
+
+  // ---- Page info: theme color and best icon ---------------------------------------------
+  const pageInfo = () => {
+    const meta = document.querySelector('meta[name="theme-color"]:not([media]), meta[name="theme-color"]');
+    let best = null, bestSize = -1;
+    for (const l of document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"], link[rel="shortcut icon"]')) {
+      if (!l.href) continue;
+      let size = l.rel.includes('apple-touch') ? 180 : 16;
+      const s = (l.getAttribute('sizes') || '').split(/\s+/)[0];
+      if (s === 'any') size = 512; else if (/^\d+x\d+$/i.test(s)) size = parseInt(s, 10);
+      if (l.type === 'image/svg+xml') size = Math.max(size, 256);
+      if (size > bestSize && size <= 512) { best = l.href; bestSize = size; }
+    }
+    const desc = document.querySelector('meta[name="description"], meta[property="og:description"]');
+    try {
+      B.pageInfo(JSON.stringify({
+        themeColor: meta ? meta.content : null,
+        icon: best,
+        iconSize: bestSize,
+        description: desc ? desc.content : null,
+        lang: document.documentElement.lang || null,
+      }));
+    } catch (e) {}
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', pageInfo);
+  else pageInfo();
+})();
