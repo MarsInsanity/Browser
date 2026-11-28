@@ -634,8 +634,10 @@ class WindowController(val app: StrataApp, val windowId: String) {
         val target = store.current.space(spaceId) ?: return
         val sourceSpace = store.current.space(tab.spaceId)
         val wasSelected = selectedTabId(tab.spaceId) == tabId
-        // A different storage partition means the page must reload in the new profile.
-        if (sourceSpace?.storageId != target.storageId) engine.unload(tabId)
+        // A different storage partition means the page must reload in the new profile. In or out of
+        // Private, without its history: private pages never join a normal tab (or the disk).
+        if (sourceSpace?.isPrivate == true || target.isPrivate) engine.unloadAndForget(tabId)
+        else if (sourceSpace?.storageId != target.storageId) engine.unload(tabId)
         store.moveTab(tabId, if (tab.kind == TabKind.PIN) TabKind.PIN else tab.kind, null, spaceId = spaceId)
         if (wasSelected) {
             store.clearSelection(windowId, tab.spaceId)

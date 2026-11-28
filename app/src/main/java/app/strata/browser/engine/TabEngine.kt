@@ -1219,6 +1219,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         destroyWebView(s)
     }
 
+    /** Unloads a tab and forgets its back/forward history: shown again, it starts from its address. */
+    fun unloadAndForget(tabId: String) {
+        unload(tabId)
+        savedStates.remove(tabId)
+        snapshots.remove(tabId)
+        File(stateDir, "$tabId.bin").delete()
+    }
+
     fun close(tabId: String) {
         snapshots.remove(tabId)
         val s = sessions.remove(tabId) ?: return

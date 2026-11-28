@@ -8,6 +8,7 @@ import app.strata.browser.engine.JsBridge
 import app.strata.browser.engine.TabSession
 import app.strata.browser.model.BlockingLevel
 import app.strata.browser.model.TabKind
+import app.strata.browser.ui.WindowController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -240,6 +241,23 @@ class PrivacyTest {
         assertTrue(app.store.current.tabs.none { it.url.startsWith("content:") || it.url.startsWith("file:") })
         view("https://web.example/article")
         assertTrue(app.store.current.tabs.any { it.url == "https://web.example/article" })
+    }
+
+    @Test
+    fun aPrivateTabMovedToANormalSpaceLeavesItsHistoryBehind() {
+        val c = WindowController(app, "move-private")
+        val normal = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(app.privateSpace().id, "https://secret.example/1", TabKind.TEMP)
+        app.engine.load(tab.id, "https://secret.example/1")
+        app.engine.load(tab.id, "https://secret.example/2")
+        c.moveToSpace(tab.id, normal.id)
+        // Shown again (or saved for the next start), it starts from its address, without the private pages before it.
+        app.engine.persistStates()
+        org.junit.Assert.assertFalse(java.io.File(app.filesDir, "tabstate/${tab.id}.bin").exists())
+        app.engine.load(tab.id, "https://secret.example/2")
+        org.junit.Assert.assertFalse(app.engine.session(tab.id).webView!!.canGoBack())
+        app.engine.close(tab.id)
+        app.store.removeTabs(setOf(tab.id))
     }
 
     @Test
