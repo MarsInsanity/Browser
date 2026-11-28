@@ -261,8 +261,11 @@ class SyncController(private val app: StrataApp) {
         }
     }
 
-    /** Opens tabs sent from Zen ("Send tab to device"). */
-    suspend fun pollCommands() {
+    /**
+     * Opens tabs sent from Zen ("Send tab to device"). Only with [mutex] held: two polls, or a poll and a
+     * pass that saves an older copy of the account, would otherwise handle the same command twice.
+     */
+    private suspend fun pollCommands() {
         val acct = _account.value ?: return
         val (tabs, updated) = runCatching { auth.pollDeviceCommands(acct) }.getOrNull() ?: return
         persist(updated)
@@ -279,7 +282,17 @@ class SyncController(private val app: StrataApp) {
     fun onForeground() {
         if (_account.value == null) return
         val last = _status.value.lastSyncMs
-        if (System.currentTimeMillis() - last > 10 * 60_000) syncNow() else scope.launch { pollCommands() }
+        if (System.currentTimeMillis() - last > 10 * 60_000) syncNow() else scope.launch { pollIfIdle() }
+    }
+
+    /** Polls for sent tabs unless a pass is running (it polls when it ends). */
+    private suspend fun pollIfIdle() {
+        if (!mutex.tryLock()) return
+        try {
+            pollCommands()
+        } finally {
+            mutex.unlock()
+        }
     }
 
     private fun historySpace(): Space? {
