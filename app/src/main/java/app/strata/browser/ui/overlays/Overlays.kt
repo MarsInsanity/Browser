@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -111,15 +112,17 @@ fun PeekOverlay(c: WindowController) {
                 Surface(shape = RoundedCornerShape(22.dp), shadowElevation = 4.dp, color = MaterialTheme.colorScheme.surface) {
                     ChromeButton(Icons.Rounded.Close, "Close", { c.closePeek() }, tint = MaterialTheme.colorScheme.onSurface)
                 }
-                Surface(shape = RoundedCornerShape(22.dp), shadowElevation = 4.dp, color = colors.accent) {
+                // Measured after Close and More, and the Space name ellipsizes: in a narrow window at a
+                // large font size it wrapped onto a second line the 40dp button cut off.
+                Surface(Modifier.weight(1f, fill = false), shape = RoundedCornerShape(22.dp), shadowElevation = 4.dp, color = colors.accent) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Row(
-                            Modifier.height(40.dp).browserClickable({ c.promotePeek() }).padding(start = 14.dp, end = 6.dp),
+                            Modifier.weight(1f, fill = false).heightIn(min = 40.dp).browserClickable({ c.promotePeek() }).padding(start = 14.dp, end = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Favicon(peek.session.url, peek.session.favicon, 16.dp, colors.onAccent)
                             Spacer(Modifier.width(8.dp))
-                            Text("Open in ${space.name}", color = colors.onAccent, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text("Open in ${space.name}", Modifier.weight(1f, fill = false), color = colors.onAccent, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Box {
                             ChromeButton(Icons.Rounded.ExpandMore, "Choose Space", { spaceMenu = true }, tint = colors.onAccent, size = 36.dp)

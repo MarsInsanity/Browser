@@ -290,7 +290,8 @@ private fun Tile(icon: ImageVector, label: String, modifier: Modifier, onClick: 
     ) {
         Icon(icon, null, Modifier.size(22.dp))
         Spacer(Modifier.height(8.dp))
-        Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // Two lines, so a large font size wraps the label instead of cutting it to "Copy Li…".
+        Text(label, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
 
@@ -305,7 +306,7 @@ private fun Toggle(icon: ImageVector, label: String, on: Boolean, modifier: Modi
     ) {
         Icon(icon, null, Modifier.size(24.dp))
         Spacer(Modifier.height(10.dp))
-        Text(label, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         Spacer(Modifier.height(4.dp))
         Text(if (on) "On" else "Off", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -313,7 +314,8 @@ private fun Toggle(icon: ImageVector, label: String, on: Boolean, modifier: Modi
 
 @Composable
 private fun ActionRow(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(46.dp).browserClickable(onClick, label = label).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Grows with a wrapped label (large font sizes) instead of cutting its second line off.
+    Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).browserClickable(onClick, label = label).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(12.dp))
         Text(label, fontSize = 14.sp)

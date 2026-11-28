@@ -322,6 +322,31 @@ class AccessibilityTest {
     }
 
     @Test
+    fun siteControlsKeepWrappedLabelsAtLargeFontSizes() {
+        val c = WindowController(app, "a11y-site-scale")
+        val tab = app.store.openTab(c.currentSpace().id, "https://example.org/", TabKind.TEMP, title = "Example page")
+        compose.runOnUiThread { c.select(tab.id) }
+        c.engine.session(tab.id).url = tab.url
+        c.siteControls = true
+        compose.setContent {
+            val d = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, fontScale = 2f)) {
+                BrowserScreen(c)
+            }
+        }
+        fun layout(text: String): androidx.compose.ui.text.TextLayoutResult {
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNodeWithText(text).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+            return layouts.single()
+        }
+        // The 46dp rows cut a wrapped label's second line off; the quarter-width tiles cut theirs to "Copy Li…".
+        org.junit.Assert.assertFalse(layout("Clear Cookies and Site Data").didOverflowHeight)
+        org.junit.Assert.assertFalse(layout("Translate Page (Google Translate)").didOverflowHeight)
+        val tile = layout("Copy Link")
+        org.junit.Assert.assertFalse(tile.isLineEllipsized(tile.lineCount - 1))
+    }
+
+    @Test
     fun slidersSayWhatTheySetAndTheirValue() {
         compose.setContent { SettingsRoot(app, Page.APPEARANCE) {} }
         val width = app.settings.state.value.sidebarWidthDp
