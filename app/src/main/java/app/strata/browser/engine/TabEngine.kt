@@ -303,6 +303,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val ctx = MutableContextWrapper(host?.activityContext ?: app)
         val wv = BrowserWebView(ctx, s.tabId)
         if (space != null) Profiles.apply(wv, space)
+        filterServiceWorkers(space)
         configure(wv, s, space, host)
         if (s.audioMuted && WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(wv, true)
         s.webView = wv
@@ -507,8 +508,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     // ---- Blocking -------------------------------------------------------------------------
 
-    fun levelFor(tabId: String, url: String?): BlockingLevel {
-        val space = spaceOf(tabId)
+    fun levelFor(tabId: String, url: String?): BlockingLevel = levelIn(spaceOf(tabId), url)
+
+    private fun levelIn(space: Space?, url: String?): BlockingLevel {
         val base = space?.settings?.blocking ?: app.settings.current.blocking
         if (base == BlockingLevel.OFF) return base
         val host = Urls.host(url) ?: return base
@@ -603,24 +605,70 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         if (level == BlockingLevel.OFF) return null
         val type = requestType(request, url)
         val verdict = app.blocker.match(level, url, page.ifEmpty { url }, type) ?: return null
-        return when (verdict[0]) {
-            'B' -> {
-                countBlocked(s)
-                if (type == AdblockNative.TYPE_SUBDOCUMENT) {
-                    WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                } else {
-                    WebResourceResponse("text/plain", "utf-8", 204, "Blocked", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(ByteArray(0)))
-                }
+        return blockedResponse(verdict, type)?.also { countBlocked(s) }
+    }
+
+    /** What a blocked ("B") or redirected ("R") request gets instead; null lets it through. */
+    private fun blockedResponse(verdict: String, type: Int): WebResourceResponse? = when (verdict[0]) {
+        'B' -> {
+            if (type == AdblockNative.TYPE_SUBDOCUMENT) {
+                WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(ByteArray(0)))
+            } else {
+                WebResourceResponse("text/plain", "utf-8", 204, "Blocked", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(ByteArray(0)))
             }
-            'R' -> {
-                countBlocked(s)
-                val data = verdict.substring(1)
-                val mime = data.removePrefix("data:").substringBefore(';')
-                val bytes = runCatching { Base64.decode(data.substringAfter("base64,"), Base64.DEFAULT) }.getOrDefault(ByteArray(0))
-                WebResourceResponse(mime, "utf-8", 200, "OK", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(bytes))
-            }
-            else -> null
         }
+        'R' -> {
+            val data = verdict.substring(1)
+            val mime = data.removePrefix("data:").substringBefore(';')
+            val bytes = runCatching { Base64.decode(data.substringAfter("base64,"), Base64.DEFAULT) }.getOrDefault(ByteArray(0))
+            WebResourceResponse(mime, "utf-8", 200, "OK", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(bytes))
+        }
+        else -> null
+    }
+
+    /** Service worker controllers that already filter their requests (one per WebView profile). Main thread. */
+    private val swFiltered = java.util.Collections.newSetFromMap(java.util.WeakHashMap<Any, Boolean>())
+
+    /**
+     * Requests made from service workers (their scripts and importScripts, fetches a worker makes
+     * itself or re-issues for the pages it controls) go to the profile's ServiceWorkerClient, never
+     * to a tab's WebViewClient: filter them there, in the Space the profile belongs to.
+     */
+    private fun filterServiceWorkers(space: Space?) {
+        space ?: return
+        val spaceId = space.id
+        runCatching {
+            if (Profiles.supported) {
+                val controller = Profiles.profile(space)?.serviceWorkerController ?: return
+                if (!swFiltered.add(controller)) return
+                controller.setServiceWorkerClient(object : android.webkit.ServiceWorkerClient() {
+                    override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? =
+                        try { interceptWorker(spaceId, request) } catch (t: Throwable) { null }
+                })
+            } else if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)
+            ) {
+                val controller = androidx.webkit.ServiceWorkerControllerCompat.getInstance()
+                if (!swFiltered.add(controller)) return
+                controller.setServiceWorkerClient(object : androidx.webkit.ServiceWorkerClientCompat() {
+                    override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? =
+                        try { interceptWorker(spaceId, request) } catch (t: Throwable) { null }
+                })
+            }
+        }.onFailure { Log.w(TAG, "Service worker filtering unavailable", it) }
+    }
+
+    /** A service worker request (worker thread). The page it is made for is its Referer, when it has one. */
+    private fun interceptWorker(spaceId: String, request: WebResourceRequest): WebResourceResponse? {
+        val url = request.url.toString()
+        if (!url.startsWith("http")) return null
+        val headers = request.requestHeaders
+        val page = (headers["Referer"] ?: headers["referer"])?.takeIf { Urls.isHttp(it) } ?: url
+        val level = levelIn(app.store.current.space(spaceId), page)
+        if (level == BlockingLevel.OFF) return null
+        val type = requestType(request, url)
+        val verdict = app.blocker.match(level, url, page, type) ?: return null
+        return blockedResponse(verdict, type)?.also { app.blocker.countBlocked() }
     }
 
     private fun countBlocked(s: TabSession) {
