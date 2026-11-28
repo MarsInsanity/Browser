@@ -378,7 +378,10 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         }
         when (intent.action) {
             ACTION_SHOW_TAB -> intent.getStringExtra(EXTRA_TAB)?.let { id ->
-                app.store.current.tab(id)?.let { t -> controller.switchSpace(t.spaceId); controller.select(id) }
+                // Shown in another open window (the media notification of a tab playing there): go there.
+                val shownIn = app.engine.peekSession(id)?.hostWindowId?.takeIf { it != windowId && app.engine.host(it) != null }
+                if (shownIn != null) switchToWindow(shownIn)
+                else app.store.current.tab(id)?.let { t -> controller.switchSpace(t.spaceId); controller.select(id) }
             }
             Intent.ACTION_VIEW -> intent.dataString?.takeIf { it.startsWith("http") || it.startsWith("file") || it.startsWith("content") }?.let { openExternalLink(it) }
             Intent.ACTION_WEB_SEARCH -> intent.getStringExtra("query")?.let { controller.open(it, OpenIn.NEW_TAB) }

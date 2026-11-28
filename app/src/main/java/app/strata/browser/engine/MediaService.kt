@@ -169,7 +169,12 @@ class MediaService : Service() {
                 .setState(if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1f)
                 .build(),
         )
-        val open = PendingIntent.getActivity(this, 0, Intent(this, BrowserActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+        // Tapping the notification (or the lock-screen player) shows the playing tab. A Custom Tab page has none to show.
+        val shown = s?.tabId?.takeIf { (application as StrataApp).store.current.tab(it)?.hidden == false }
+        val show = Intent(this, BrowserActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .apply { if (shown != null) setAction(BrowserActivity.ACTION_SHOW_TAB).putExtra(BrowserActivity.EXTRA_TAB, shown) }
+        val open = PendingIntent.getActivity(this, 0, show, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        session?.setSessionActivity(open)
         // The buttons name the tab (a restarted service has no other way to know it) and say what they show.
         fun button(action: String, code: Int) = PendingIntent.getService(this, code,
             Intent(this, MediaService::class.java).setAction(action).putExtra(EXTRA_TAB, s?.tabId), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

@@ -205,6 +205,9 @@ class MediaTest {
         assertFalse(shadow.isForegroundStopped)
         report(s, has = true, playing = false)
         assertFalse("a track ended: still in the foreground for the next one", shadow.isForegroundStopped)
+        val shows = org.robolectric.Shadows.shadowOf(shadow.lastForegroundNotification.contentIntent).savedIntent
+        assertEquals("tapping the notification shows the tab", BrowserActivity.ACTION_SHOW_TAB, shows.action)
+        assertEquals(s.tabId, shows.getStringExtra(BrowserActivity.EXTRA_TAB))
         val play = shadow.lastForegroundNotification.actions[0]
         assertEquals("Play", play.title)
         assertEquals("the button names the tab", s.tabId, org.robolectric.Shadows.shadowOf(play.actionIntent).savedIntent.getStringExtra("tab"))
