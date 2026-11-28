@@ -145,6 +145,19 @@ data class SpaceColors(
         a.coerceAtMost(1f)
     }
 
+    /**
+     * Opacity of the accent fill that sweeps under the address text while a page loads: the spec's
+     * 55%, or less where that would take the text under 4.5:1 (or under what the Space itself gives
+     * it). A light accent at 55% left the host at 1.5:1 on Ocean and Orchid.
+     */
+    val loadingFill: Float by lazy {
+        val stops = paintedBackground
+        val floor = min(4.5f, stops.minOf { wcagContrast(content, it) }) - 0.01f
+        var a = 0.55f
+        while (a > 0.15f && stops.any { wcagContrast(content, blend(it, accent, a)) < floor }) a -= 0.05f
+        a
+    }
+
     val base: Color get() = background.first()
     val onAccent: Color get() = SpaceThemes.inkOn(accent)
 

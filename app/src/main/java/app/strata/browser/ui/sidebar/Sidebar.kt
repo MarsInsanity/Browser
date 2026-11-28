@@ -228,7 +228,7 @@ fun AddressField(c: WindowController, modifier: Modifier = Modifier) {
             .browserClickable({ c.editAddress() }, onContextMenu = { menu = true }, label = "Address"),
     ) {
         if (progress > 0f) {
-            Box(Modifier.matchParentSize().fillMaxWidth(progress).background(colors.accent.copy(alpha = 0.55f)))
+            Box(Modifier.matchParentSize().fillMaxWidth(progress).background(colors.accent.copy(alpha = colors.loadingFill)))
         }
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
             val secure = Urls.isSecure(url)
@@ -956,11 +956,14 @@ private fun BottomChrome(c: WindowController) {
             }
         }
         Spacer(Modifier.weight(1f))
+        // On (private browsing, the Archive open): a filled accent pill, not an accent-tinted icon,
+        // which faded into some backgrounds (1.6:1 on the private gradient) and looked disabled.
+        val on = Modifier.clip(RoundedCornerShape(button / 3)).background(colors.accent)
         Row(capsule) {
             ChromeButton(Icons.Rounded.VisibilityOff, if (c.isPrivate()) "Leave Private Browsing" else "Private Browsing", { c.togglePrivate() },
-                tint = if (c.isPrivate()) colors.accent else LocalContentColor.current, size = button)
+                if (c.isPrivate()) on else Modifier, tint = if (c.isPrivate()) colors.onAccent else LocalContentColor.current, size = button)
             ChromeButton(Icons.Rounded.Inventory2, "Archive, History and Downloads", { c.utility = if (c.utility == null) Utility.ARCHIVE else null },
-                tint = if (c.utility != null) colors.accent else LocalContentColor.current, size = button)
+                if (c.utility != null) on else Modifier, tint = if (c.utility != null) colors.onAccent else LocalContentColor.current, size = button)
             ChromeButton(Icons.Rounded.Settings, "Settings", { c.activity?.openSettings() }, size = button)
         }
     }

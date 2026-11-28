@@ -619,6 +619,24 @@ class AccessibilityTest {
     }
 
     @Test
+    fun theLoadingFillLeavesTheAddressReadable() {
+        fun ratio(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color) =
+            androidx.core.graphics.ColorUtils.calculateContrast(a.toArgb(), b.compositeOver(androidx.compose.ui.graphics.Color.Black).toArgb())
+        for (p in Palettes.all + Palettes.private) {
+            val colors = SpaceThemes.resolve(Palettes.themeFor(p))
+            for (stop in colors.paintedBackground) {
+                val filled = colors.accent.copy(alpha = colors.loadingFill).compositeOver(stop)
+                val base = ratio(colors.content, stop)
+                val loading = ratio(colors.content, filled)
+                // Ocean and Orchid's near-white accents at 55% took the host to 1.5:1 while a page loaded.
+                org.junit.Assert.assertTrue("${p.name}: $loading (without the fill $base)", loading >= minOf(4.5, base) - 0.05 || colors.loadingFill <= 0.15f)
+            }
+        }
+        // Dark accents on light Spaces keep the spec's 55%.
+        assertEquals(0.55f, SpaceThemes.resolve(Palettes.themeFor(Palettes.byId("citrus")!!)).loadingFill, 0.001f)
+    }
+
+    @Test
     fun slidersSayWhatTheySetAndTheirValue() {
         compose.setContent { SettingsRoot(app, Page.APPEARANCE) {} }
         val width = app.settings.state.value.sidebarWidthDp
