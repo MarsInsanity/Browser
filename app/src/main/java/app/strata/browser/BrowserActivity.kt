@@ -799,6 +799,8 @@ private class MediaHolder(context: Context) : android.widget.FrameLayout(context
     override fun onTouchEvent(event: android.view.MotionEvent) = false
     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent) = false
     override fun dispatchKeyEvent(event: KeyEvent) = false
+    // A parked WebView still accepts text and link drops: a drag from another app must not land in a hidden page.
+    override fun dispatchDragEvent(event: android.view.DragEvent) = false
 }
 
 /** An in-app browser view (Custom Tab) for a link another app opened; lives in that app's task. */
