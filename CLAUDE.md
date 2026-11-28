@@ -14,6 +14,7 @@ or brand assets.
 ./gradlew :app:testDebugUnitTest                              # Robolectric logic + UI tests
 ./gradlew :app:recordRoborazziDebug                           # renders the real UI to app/screenshots/*.png
 (cd rust/adblock-jni && cargo test --release --lib)           # adblock-rust bridge
+(cd rust/adblock-jni && cargo build --release --lib)          # host library: NativeBlockingTest is skipped without it
 ```
 
 Needs JDK 21, Android SDK 36, NDK 28.2 (`ANDROID_NDK_HOME`), Rust with Android targets + `cargo-ndk`, Node 22.

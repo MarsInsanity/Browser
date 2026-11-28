@@ -73,6 +73,11 @@ jobs:
         working-directory: rust/adblock-jni
         run: cargo test --release --lib
 
+      - name: Host build of the blocker
+        # NativeBlockingTest runs the Kotlin side of blocking against a real engine (and fails in CI without it).
+        working-directory: rust/adblock-jni
+        run: cargo build --release --lib
+
       - name: Fetch filter lists and uBlock resources
         run: ./scripts/fetch-filters.sh
 

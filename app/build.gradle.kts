@@ -99,6 +99,10 @@ android {
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
                 // No favicon fetches from live sites: they made screenshots depend on the network.
                 it.systemProperty("strata.offline", "true")
+                // NativeBlockingTest runs against a host build of the blocker (skipped locally without one).
+                val hostBlocker = rootProject.file("rust/adblock-jni/target/release/" + System.mapLibraryName("strata_adblock"))
+                it.systemProperty("strata.adblockHostLib", hostBlocker.absolutePath)
+                it.inputs.files(hostBlocker).withPropertyName("adblockHostLib")
             }
         }
     }
