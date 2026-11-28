@@ -138,12 +138,19 @@ class JsBridge(
         }
     }
 
-    /** Right-click menu for the page. Only honoured right after a real secondary click. */
+    @Volatile private var menuForSecondaryAt = 0L
+
+    /**
+     * Right-click menu for the page. Only honoured right after a real secondary click, and once per
+     * click: a frame calling it over and over can't replace the menu, or open it again once closed.
+     */
     @JavascriptInterface
     fun menu(json: String?) {
         val wv = session.webView ?: return
-        if (android.os.SystemClock.uptimeMillis() - wv.lastSecondaryAt > 2000) return
+        val at = wv.lastSecondaryAt
+        if (at == 0L || at == menuForSecondaryAt || android.os.SystemClock.uptimeMillis() - at > 2000) return
         val o = runCatching { JSONObject(json ?: return) }.getOrNull() ?: return
+        menuForSecondaryAt = at
         fun str(k: String) = o.optString(k).takeIf { it.isNotBlank() && it != "null" }?.take(4096)
         val link = str("link")?.takeIf { it.startsWith("http") }
         val image = str("image")?.takeIf { it.startsWith("http") || it.startsWith("data:") }

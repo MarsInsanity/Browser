@@ -516,4 +516,39 @@ class PrivacyTest {
         BrowserActivity.WINDOW_SLOTS.indices.forEach { app.store.removeWindow("slot-$it") }
         main.destroy()
     }
+
+    @Test
+    fun aFrameCantReplaceOrReopenTheRightClickMenu() {
+        val menus = mutableListOf<String?>()
+        val s = TabSession("menu-click")
+        val wv = BrowserWebView(android.content.MutableContextWrapper(app), s.tabId)
+        s.webView = wv
+        fun rightClick() {
+            val now = android.os.SystemClock.uptimeMillis()
+            val props = arrayOf(android.view.MotionEvent.PointerProperties().apply { id = 0; toolType = android.view.MotionEvent.TOOL_TYPE_MOUSE })
+            val coords = arrayOf(android.view.MotionEvent.PointerCoords().apply { x = 5f; y = 5f })
+            wv.dispatchTouchEvent(android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, 1, props, coords, 0,
+                android.view.MotionEvent.BUTTON_SECONDARY, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_MOUSE, 0))
+        }
+        val bridge = JsBridge(s, app.blocker, levelFor = { BlockingLevel.OFF }, zoomFor = { 100 }, events = object : JsBridge.Events {
+            override fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int) {}
+            override fun onElementPicked(session: TabSession, selector: String, host: String) {}
+            override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {}
+            override fun onContextMenuRequest(session: TabSession, link: String?, linkText: String?, image: String?, selection: String?, editable: Boolean) { menus += link }
+        })
+        fun idle() = org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        bridge.menu("""{"link":"https://ad.example/"}""")
+        idle()
+        assertTrue("no right click, no menu", menus.isEmpty())
+        rightClick()
+        repeat(4) { bridge.menu("""{"link":"https://site$it.example/"}""") }
+        idle()
+        assertEquals(listOf<String?>("https://site0.example/"), menus)
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(50))
+        rightClick()
+        bridge.menu("""{"link":"https://next.example/"}""")
+        idle()
+        assertEquals(listOf<String?>("https://site0.example/", "https://next.example/"), menus)
+        wv.destroy()
+    }
 }
