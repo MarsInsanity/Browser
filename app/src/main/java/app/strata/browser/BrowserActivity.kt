@@ -1,0 +1,318 @@
+package app.strata.browser
+
+import android.app.KeyguardManager
+import android.app.PictureInPictureParams
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.util.Rational
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.Menu
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import app.strata.browser.engine.ContextInfo
+import app.strata.browser.engine.TabSession
+import app.strata.browser.engine.WindowHost
+import app.strata.browser.input.Shortcuts
+import app.strata.browser.model.TabKind
+import app.strata.browser.model.newId
+import app.strata.browser.ui.BrowserScreen
+import app.strata.browser.ui.OpenIn
+import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.settings.SettingsActivity
+import app.strata.browser.util.Urls
+
+/**
+ * One browser window. Additional windows are separate document tasks, so Android's multitasking
+ * (split screen, freeform, desktop windowing, Recents) treats each like Chrome's windows.
+ */
+class BrowserActivity : ComponentActivity(), WindowHost {
+    private val app get() = application as StrataApp
+    lateinit var controller: WindowController
+        private set
+
+    override lateinit var windowId: String
+        private set
+    override val activityContext: Context get() = this
+    override val isCompact: Boolean get() = controller.compact
+
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var permissionCallback: ((Boolean) -> Unit)? = null
+    private var immersive = false
+
+    private val fileChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
+        fileCallback = null
+    }
+
+    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        permissionCallback?.invoke(grants.values.any { it })
+        permissionCallback = null
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        windowId = savedInstanceState?.getString(EXTRA_WINDOW)
+            ?: intent.getStringExtra(EXTRA_WINDOW)
+            ?: mainWindowId()
+        val blank = intent.getBooleanExtra(EXTRA_BLANK, false)
+        app.store.ensureWindow(windowId, isBlank = blank)
+        controller = WindowController(app, windowId).also { it.activity = this }
+        app.engine.registerHost(this)
+
+        intent.getStringExtra(EXTRA_TAB)?.let { tabId ->
+            app.store.current.tab(tabId)?.let { t ->
+                app.store.updateWindow(windowId) { it.copy(spaceId = t.spaceId) }
+                controller.select(tabId)
+            }
+        }
+        if (savedInstanceState == null) handleIntent(intent)
+        if (app.store.current.window(windowId)?.selectedTabs.isNullOrEmpty() && app.store.current.tabs.isEmpty() && !app.store.current.onboarded) {
+            onboard()
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (!controller.handleBack()) moveTaskToBack(true)
+            }
+        })
+
+        setContent { BrowserScreen(controller) }
+    }
+
+    private fun mainWindowId(): String {
+        val prefs = getSharedPreferences("strata_windows", MODE_PRIVATE)
+        prefs.getString("main", null)?.let { return it }
+        val id = app.store.current.windows.firstOrNull()?.id ?: newId()
+        prefs.edit().putString("main", id).apply()
+        return id
+    }
+
+    /** First run: a few starter pins so the sidebar isn't empty. */
+    private fun onboard() {
+        val space = controller.currentSpace()
+        listOf("https://www.wikipedia.org" to "Wikipedia", "https://news.ycombinator.com" to "Hacker News", "https://github.com" to "GitHub")
+            .forEach { (url, title) -> app.store.openTab(space.id, url, TabKind.PIN, title = title) }
+        app.store.markOnboarded()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(EXTRA_WINDOW, windowId)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        intent ?: return
+        when (intent.action) {
+            Intent.ACTION_VIEW -> intent.dataString?.takeIf { it.startsWith("http") || it.startsWith("file") || it.startsWith("content") }?.let { openExternalLink(it) }
+            Intent.ACTION_WEB_SEARCH -> intent.getStringExtra("query")?.let { controller.open(it, OpenIn.NEW_TAB) }
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
+                val url = Regex("https?://\\S+").find(text)?.value
+                controller.open(url ?: text, OpenIn.NEW_TAB)
+            }
+            Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.let { controller.open(it, OpenIn.NEW_TAB) }
+            ACTION_NEW_TAB -> controller.newTab()
+            ACTION_NEW_WINDOW -> openWindow(null)
+            ACTION_PRIVATE -> if (!controller.isPrivate()) controller.togglePrivate()
+        }
+    }
+
+    /** Links from other apps: routed Space (by host rule), else the configured or current Space. */
+    private fun openExternalLink(url: String) {
+        val s = app.store.current
+        val host = Urls.host(url)
+        val routed = host?.let { h -> s.spaces.firstOrNull { sp -> !sp.isPrivate && sp.settings.routedHosts.any { h == it || h.endsWith(".$it") } } }
+        val space = routed ?: app.settings.current.openExternalInSpace?.let { s.space(it) } ?: controller.currentSpace().takeIf { !it.isPrivate }
+            ?: s.orderedSpaces().first { !it.isPrivate }
+        if (space.id != controller.currentSpace().id) controller.switchSpace(space.id)
+        controller.openNew(url, space, select = true)
+    }
+
+    fun openWindow(tabId: String?, blank: Boolean = false) {
+        val id = newId()
+        val space = tabId?.let { app.store.current.tab(it)?.spaceId } ?: controller.currentSpace().id
+        app.store.ensureWindow(id, space, blank)
+        var flags = Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+        if (isInMultiWindowMode) flags = flags or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
+        val intent = Intent(this, BrowserActivity::class.java)
+            .putExtra(EXTRA_WINDOW, id)
+            .putExtra(EXTRA_BLANK, blank)
+            .addFlags(flags)
+        tabId?.let { intent.putExtra(EXTRA_TAB, it) }
+        startActivity(intent)
+    }
+
+    fun openSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java))
+    }
+
+    fun addToHomeScreen(session: TabSession) {
+        val icon = session.favicon?.let { IconCompat.createWithBitmap(it) } ?: IconCompat.createWithResource(this, R.mipmap.ic_launcher)
+        val info = ShortcutInfoCompat.Builder(this, "site-" + session.url.hashCode())
+            .setShortLabel(session.title.ifBlank { Urls.displayHost(session.url) }.take(24))
+            .setIcon(icon)
+            .setIntent(Intent(Intent.ACTION_VIEW, Uri.parse(session.url), this, BrowserActivity::class.java))
+            .build()
+        ShortcutManagerCompat.requestPinShortcut(this, info, null)
+    }
+
+    fun setFullscreenMode(on: Boolean) {
+        if (immersive == on) return
+        immersive = on
+        val c = WindowCompat.getInsetsController(window, window.decorView)
+        if (on) {
+            c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            c.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            c.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    /** Asks for the device lock (fingerprint, face or screen lock) before showing a locked Space. */
+    fun authenticate(title: String, onSuccess: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val prompt = android.hardware.biometrics.BiometricPrompt.Builder(this)
+                .setTitle(title)
+                .setAllowedAuthenticators(
+                    android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                )
+                .build()
+            prompt.authenticate(android.os.CancellationSignal(), ContextCompat.getMainExecutor(this),
+                object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) = onSuccess()
+                })
+        } else {
+            val km = getSystemService(KeyguardManager::class.java)
+            if (!km.isDeviceSecure) { onSuccess(); return }
+            @Suppress("DEPRECATION")
+            val intent = km.createConfirmDeviceCredentialIntent(title, null) ?: run { onSuccess(); return }
+            pendingAuth = onSuccess
+            authLauncher.launch(intent)
+        }
+    }
+
+    private var pendingAuth: (() -> Unit)? = null
+    private val authLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == RESULT_OK) pendingAuth?.invoke()
+        pendingAuth = null
+    }
+
+    // ---- WindowHost ---------------------------------------------------------------------
+
+    override fun showContextMenu(session: TabSession, info: ContextInfo) {
+        controller.contextMenu = session to info
+    }
+
+    override fun showFileChooser(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams): Boolean {
+        fileCallback?.onReceiveValue(null)
+        fileCallback = callback
+        return try {
+            val intent = params.createIntent().apply {
+                if (params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+            val chooser = if (params.isCaptureEnabled) {
+                val type = params.acceptTypes.joinToString()
+                val capture = if (type.contains("video")) Intent(android.provider.MediaStore.ACTION_VIDEO_CAPTURE) else Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                Intent.createChooser(intent, null).putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(capture))
+            } else intent
+            fileChooser.launch(chooser)
+            true
+        } catch (t: Throwable) {
+            fileCallback = null
+            false
+        }
+    }
+
+    override fun onTabOpenedFromPage(tabId: String, background: Boolean) = controller.onTabOpenedFromPage(tabId, background)
+
+    override fun peek(url: String, source: TabSession) = controller.peekUrl(url, source)
+
+    override fun requestAndroidPermissions(permissions: Array<String>, onResult: (Boolean) -> Unit) {
+        val missing = permissions.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) { onResult(true); return }
+        permissionCallback = onResult
+        permissionLauncher.launch(missing.toTypedArray())
+    }
+
+    override fun onSwipeNavigate(session: TabSession, back: Boolean) {
+        if (back) app.engine.goBack(session.tabId) else app.engine.goForward(session.tabId)
+    }
+
+    override fun onElementPicked(session: TabSession, selector: String, host: String) = controller.onElementPicked(selector, host)
+
+    // ---- Input & lifecycle ----------------------------------------------------------------
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (Shortcuts.handle(controller, event)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
+        data.addAll(Shortcuts.groups())
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val s = controller.focusedSession() ?: return
+        if (s.fullscreenView != null && s.media.playing && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        app.engine.registerHost(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        app.store.flush()
+    }
+
+    override fun onDestroy() {
+        app.engine.unregisterHost(this)
+        controller.dispose()
+        if (isFinishing && !isChangingConfigurations && windowId != mainWindowIdOrNull()) app.store.removeWindow(windowId)
+        controller.activity = null
+        super.onDestroy()
+    }
+
+    private fun mainWindowIdOrNull() = getSharedPreferences("strata_windows", MODE_PRIVATE).getString("main", null)
+
+    companion object {
+        const val EXTRA_WINDOW = "app.strata.browser.WINDOW"
+        const val EXTRA_TAB = "app.strata.browser.TAB"
+        const val EXTRA_BLANK = "app.strata.browser.BLANK"
+        const val ACTION_NEW_TAB = "app.strata.browser.NEW_TAB"
+        const val ACTION_NEW_WINDOW = "app.strata.browser.NEW_WINDOW"
+        const val ACTION_PRIVATE = "app.strata.browser.PRIVATE"
+
+        @Suppress("unused")
+        private fun unusedIcon(context: Context) = Icon.createWithResource(context, R.mipmap.ic_launcher)
+    }
+}

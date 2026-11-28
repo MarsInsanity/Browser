@@ -1,0 +1,114 @@
+package app.strata.browser.input
+
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.KeyboardShortcutInfo
+import app.strata.browser.ui.PaletteMode
+import app.strata.browser.ui.Utility
+import app.strata.browser.ui.WindowController
+
+/**
+ * Hardware keyboard shortcuts. Crest's ⌘ maps to Ctrl, ⌥ to Alt; Space selection uses Alt+1…9
+ * because Ctrl+1…9 selects tabs.
+ */
+object Shortcuts {
+    private data class Binding(val label: String, val key: Int, val ctrl: Boolean = true, val shift: Boolean = false, val alt: Boolean = false, val run: (WindowController) -> Unit)
+
+    private val bindings = listOf(
+        Binding("New Tab", KeyEvent.KEYCODE_T) { it.newTab() },
+        Binding("New Window", KeyEvent.KEYCODE_N) { it.newWindow() },
+        Binding("Private Browsing", KeyEvent.KEYCODE_N, shift = true) { it.togglePrivate() },
+        Binding("Close Tab", KeyEvent.KEYCODE_W) { it.closeFocused() },
+        Binding("Reopen Closed Tab", KeyEvent.KEYCODE_T, shift = true) { it.reopenClosed() },
+        Binding("Open Location", KeyEvent.KEYCODE_L) { it.editAddress() },
+        Binding("Command Palette", KeyEvent.KEYCODE_K) { it.paletteText = ""; it.palette = PaletteMode.EDIT },
+        Binding("Back", KeyEvent.KEYCODE_LEFT_BRACKET) { it.back() },
+        Binding("Forward", KeyEvent.KEYCODE_RIGHT_BRACKET) { it.forward() },
+        Binding("Back", KeyEvent.KEYCODE_DPAD_LEFT, ctrl = false, alt = true) { it.back() },
+        Binding("Forward", KeyEvent.KEYCODE_DPAD_RIGHT, ctrl = false, alt = true) { it.forward() },
+        Binding("Reload Page", KeyEvent.KEYCODE_R) { it.reload() },
+        Binding("Reload from Origin", KeyEvent.KEYCODE_R, shift = true) { it.reload(bypass = true) },
+        Binding("Stop Loading", KeyEvent.KEYCODE_PERIOD) { it.stop() },
+        Binding("Pin or Unpin Tab", KeyEvent.KEYCODE_D) { c -> c.focusedTabId()?.let { c.togglePin(it) } },
+        Binding("Archive Tab", KeyEvent.KEYCODE_E) { c -> c.focusedTabId()?.let { c.close(it) } },
+        Binding("Clear Other Tabs", KeyEvent.KEYCODE_K, shift = true) { it.clearOtherTabs() },
+        Binding("Clear All Tabs", KeyEvent.KEYCODE_K, shift = true, alt = true) { it.clearOtherTabs(all = true) },
+        Binding("Previous Tab", KeyEvent.KEYCODE_DPAD_UP, alt = true) { it.cycleTab(-1) },
+        Binding("Next Tab", KeyEvent.KEYCODE_DPAD_DOWN, alt = true) { it.cycleTab(1) },
+        Binding("Next Tab", KeyEvent.KEYCODE_TAB) { it.cycleTab(1) },
+        Binding("Previous Tab", KeyEvent.KEYCODE_TAB, shift = true) { it.cycleTab(-1) },
+        Binding("Next Tab", KeyEvent.KEYCODE_PAGE_DOWN) { it.cycleTab(1) },
+        Binding("Previous Tab", KeyEvent.KEYCODE_PAGE_UP) { it.cycleTab(-1) },
+        Binding("Previous Space", KeyEvent.KEYCODE_DPAD_LEFT, alt = true) { it.cycleSpace(-1) },
+        Binding("Next Space", KeyEvent.KEYCODE_DPAD_RIGHT, alt = true) { it.cycleSpace(1) },
+        Binding("Focus Previous Split Card", KeyEvent.KEYCODE_DPAD_LEFT, shift = true, alt = true) { it.focusSplitCard(-1) },
+        Binding("Focus Next Split Card", KeyEvent.KEYCODE_DPAD_RIGHT, shift = true, alt = true) { it.focusSplitCard(1) },
+        Binding("Move Split Card Left", KeyEvent.KEYCODE_DPAD_LEFT, shift = true) { it.moveSplitCard(-1) },
+        Binding("Move Split Card Right", KeyEvent.KEYCODE_DPAD_RIGHT, shift = true) { it.moveSplitCard(1) },
+        Binding("Separate All Tabs", KeyEvent.KEYCODE_U, alt = true) { it.separateSplit() },
+        Binding("Find in Page", KeyEvent.KEYCODE_F) { it.openFind() },
+        Binding("Zoom In", KeyEvent.KEYCODE_EQUALS) { it.zoom(1) },
+        Binding("Zoom In", KeyEvent.KEYCODE_PLUS) { it.zoom(1) },
+        Binding("Zoom Out", KeyEvent.KEYCODE_MINUS) { it.zoom(-1) },
+        Binding("Actual Size", KeyEvent.KEYCODE_0) { it.zoom(0) },
+        Binding("Copy Page Link", KeyEvent.KEYCODE_C, shift = true) { it.copyLink() },
+        Binding("Copy Link as Markdown", KeyEvent.KEYCODE_C, shift = true, alt = true) { it.copyLink(markdown = true) },
+        Binding("Print", KeyEvent.KEYCODE_P) { it.print() },
+        Binding("Show or Hide Sidebar", KeyEvent.KEYCODE_S) { it.toggleSidebar() },
+        Binding("Show History", KeyEvent.KEYCODE_Y) { it.utility = Utility.HISTORY },
+        Binding("Show Downloads", KeyEvent.KEYCODE_J, shift = true) { it.utility = Utility.DOWNLOADS },
+        Binding("Show or Hide Reader", KeyEvent.KEYCODE_R, alt = true) { it.toggleReader() },
+        Binding("Settings", KeyEvent.KEYCODE_COMMA) { it.activity?.openSettings() },
+        Binding("Open Peek as Tab", KeyEvent.KEYCODE_O) { if (it.peek != null) it.promotePeek() },
+    )
+
+    fun handle(c: WindowController, e: KeyEvent): Boolean {
+        if (e.action != KeyEvent.ACTION_DOWN) return false
+        val ctrl = e.isCtrlPressed || e.isMetaPressed
+        val shift = e.isShiftPressed
+        val alt = e.isAltPressed
+        // Tab and Space selection by number.
+        if (e.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 && !shift) {
+            val n = e.keyCode - KeyEvent.KEYCODE_1
+            if (ctrl && !alt) { c.selectTabIndex(n); return true }
+            if (alt && !ctrl) { c.selectSpaceIndex(n); return true }
+        }
+        when (e.keyCode) {
+            KeyEvent.KEYCODE_F5 -> { c.reload(bypass = ctrl); return true }
+            KeyEvent.KEYCODE_ESCAPE -> {
+                if (c.palette != null || c.peek != null || c.siteControls || c.findOpen || c.reader != null || c.utility != null || c.contextMenu != null) {
+                    return c.handleBack()
+                }
+                if (c.focusedSession()?.loading == true) { c.stop(); return true }
+                return false
+            }
+            KeyEvent.KEYCODE_BACK -> return false
+        }
+        if (!ctrl && !alt) return false
+        val match = bindings.firstOrNull { it.key == e.keyCode && it.ctrl == ctrl && it.shift == shift && it.alt == alt } ?: return false
+        match.run(c)
+        return true
+    }
+
+    /** Shown by Android's keyboard shortcut helper (Meta + /). */
+    fun groups(): List<KeyboardShortcutGroup> {
+        fun info(b: Binding): KeyboardShortcutInfo {
+            var meta = 0
+            if (b.ctrl) meta = meta or KeyEvent.META_CTRL_ON
+            if (b.shift) meta = meta or KeyEvent.META_SHIFT_ON
+            if (b.alt) meta = meta or KeyEvent.META_ALT_ON
+            return KeyboardShortcutInfo(b.label, b.key, meta)
+        }
+        val seen = mutableSetOf<String>()
+        val unique = bindings.filter { seen.add(it.label) }
+        val tabs = unique.filter { it.label.contains("Tab") || it.label.contains("Split") || it.label.contains("Space") }
+        val page = unique.filter { it !in tabs }
+        return listOf(
+            KeyboardShortcutGroup("Tabs, Spaces and Split View", tabs.map(::info) + listOf(
+                KeyboardShortcutInfo("Select Tab 1–9", KeyEvent.KEYCODE_1, KeyEvent.META_CTRL_ON),
+                KeyboardShortcutInfo("Select Space 1–9", KeyEvent.KEYCODE_1, KeyEvent.META_ALT_ON),
+            )),
+            KeyboardShortcutGroup("Browsing", page.map(::info)),
+        )
+    }
+}

@@ -1,0 +1,160 @@
+package app.strata.browser
+
+import android.app.Application
+import android.os.Handler
+import android.os.Looper
+import android.webkit.WebView
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import app.strata.browser.adblock.ContentBlocker
+import app.strata.browser.adblock.FilterUpdateWorker
+import app.strata.browser.data.BrowserStore
+import app.strata.browser.data.HistoryDb
+import app.strata.browser.data.Settings
+import app.strata.browser.engine.Downloads
+import app.strata.browser.engine.Favicons
+import app.strata.browser.engine.Profiles
+import app.strata.browser.engine.TabEngine
+import app.strata.browser.engine.UserAgents
+import app.strata.browser.model.BlockingLevel
+import app.strata.browser.model.Space
+import app.strata.browser.model.TabKind
+import app.strata.browser.model.newId
+import app.strata.browser.sync.SyncController
+import app.strata.browser.ui.theme.Palettes
+
+class StrataApp : Application() {
+    lateinit var settings: Settings
+        private set
+    lateinit var history: HistoryDb
+        private set
+    lateinit var store: BrowserStore
+        private set
+    lateinit var blocker: ContentBlocker
+        private set
+    lateinit var favicons: Favicons
+        private set
+    lateinit var downloads: Downloads
+        private set
+    lateinit var engine: TabEngine
+        private set
+    lateinit var sync: SyncController
+        private set
+
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        settings = Settings(this)
+        history = HistoryDb(this)
+        store = BrowserStore(this, history)
+        blocker = ContentBlocker(this, settings)
+        favicons = Favicons(this)
+        downloads = Downloads(this, history)
+        engine = TabEngine(this)
+        sync = SyncController(this)
+
+        // Start compiling/loading the blocker right away; it is ready long before the first page.
+        levelsInUse().forEach { blocker.prepare(it) }
+        FilterUpdateWorker.schedule(this)
+
+        if (settings.current.remoteDebugging || BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStop(owner: LifecycleOwner) {
+                store.flush()
+                engine.persistStates()
+                blocker.persistStats()
+            }
+
+            override fun onStart(owner: LifecycleOwner) {
+                runMaintenance()
+            }
+        })
+
+        main.post {
+            UserAgents.init(this)
+            val live = store.current.spaces.filter { it.isPrivate }.map { it.storageId }.toSet()
+            Profiles.purgePrivate(live)
+            // Private browsing never survives a restart.
+            store.current.spaces.filter { it.isPrivate }.forEach { sp ->
+                store.removeTabs(store.current.tabsIn(sp.id).map { it.id }.toSet())
+            }
+        }
+        scheduleMaintenance()
+    }
+
+    fun levelsInUse(): Set<BlockingLevel> =
+        (store.current.spaces.mapNotNull { it.settings.blocking } + settings.current.blocking).filter { it != BlockingLevel.OFF }.toSet()
+
+    fun newTabId(): String = newId()
+
+    /** Closes a tab the way the sidebar's close button does (current tabs → Archive). */
+    fun closeTab(tabId: String) {
+        val tab = store.current.tab(tabId) ?: run { engine.close(tabId); return }
+        if (tab.kind == TabKind.TEMP) {
+            engine.close(tabId)
+        } else {
+            store.updateTab(tabId) { it.copy(url = it.homeUrl ?: it.url) }
+            engine.resetToHome(tabId)
+            return
+        }
+        store.closeTab(tabId)
+    }
+
+    fun deleteTab(tabId: String) {
+        engine.close(tabId)
+        store.deleteTab(tabId)
+    }
+
+    /** Finds or creates the private browsing Space. */
+    fun privateSpace(): Space {
+        store.current.spaces.firstOrNull { it.isPrivate }?.let { return it }
+        return store.createSpace("Private", "🕶️", Palettes.themeFor(Palettes.private), isPrivate = true)
+    }
+
+    /** Closes every private tab and wipes the private profile. */
+    fun closePrivateTabs() {
+        val sp = store.current.spaces.firstOrNull { it.isPrivate } ?: return
+        val ids = store.current.tabsIn(sp.id).map { it.id }
+        ids.forEach { engine.close(it) }
+        store.removeTabs(ids.toSet())
+        main.postDelayed({ Profiles.clearData(sp); Profiles.delete(sp) }, 500)
+    }
+
+    private fun scheduleMaintenance() {
+        main.postDelayed({
+            runMaintenance()
+            scheduleMaintenance()
+        }, 15 * 60 * 1000L)
+    }
+
+    /** Archives inactive current tabs and applies retention, per Space. */
+    fun runMaintenance() {
+        val visible = store.current.windows.flatMap { it.selectedTabs.values }.toSet() +
+            store.current.tabs.filter { engine.peekSession(it.id)?.hostWindowId != null }.map { it.id }
+        for (space in store.current.spaces) {
+            if (space.isPrivate) continue
+            val hours = space.settings.cleanupHours
+            if (hours > 0) {
+                val ids = store.current.tabsIn(space.id).filter { it.kind == TabKind.TEMP }.map { it.id }.toSet()
+                val before = ids.filter { store.current.tab(it) != null }
+                store.cleanupInactive(hours * 3600_000L, visible + (store.current.tabs.map { it.id }.toSet() - ids))
+                before.filter { store.current.tab(it) == null }.forEach { engine.close(it) }
+            }
+            val days = space.settings.retentionDays
+            if (days > 0) {
+                history.clearHistoryOlderThan(space.storageId, System.currentTimeMillis() - days * 86_400_000L)
+            }
+        }
+        val archiveDays = settings.current.archiveRetentionDays
+        if (archiveDays > 0) history.pruneArchive(archiveDays * 86_400_000L)
+    }
+
+    companion object {
+        lateinit var instance: StrataApp
+            private set
+    }
+}

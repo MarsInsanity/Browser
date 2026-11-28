@@ -1,0 +1,504 @@
+package app.strata.browser.ui.command
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.strata.browser.data.HistoryItem
+import app.strata.browser.model.Space
+import app.strata.browser.model.Tab
+import app.strata.browser.model.TabKind
+import app.strata.browser.ui.OpenIn
+import app.strata.browser.ui.PaletteMode
+import app.strata.browser.ui.Utility
+import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.components.Favicon
+import app.strata.browser.ui.components.SpaceIcon
+import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.theme.LocalSpaceColors
+import app.strata.browser.util.Urls
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import java.util.concurrent.TimeUnit
+
+sealed interface PaletteItem {
+    val title: String
+    val subtitle: String?
+    data class Open(val url: String, override val title: String, override val subtitle: String?) : PaletteItem
+    data class Search(val query: String, val engine: String) : PaletteItem {
+        override val title get() = query
+        override val subtitle get() = "Search $engine"
+    }
+    data class SwitchTab(val tab: Tab, val spaceName: String?) : PaletteItem {
+        override val title get() = tab.displayTitle
+        override val subtitle get() = (if (spaceName != null) "$spaceName · " else "") + Urls.displayUrl(tab.url)
+    }
+    data class FromHistory(val item: HistoryItem) : PaletteItem {
+        override val title get() = item.title.ifBlank { item.url }
+        override val subtitle get() = Urls.displayUrl(item.url)
+    }
+    data class Action(val name: String, val icon: ImageVector, val keys: String?, val run: () -> Unit) : PaletteItem {
+        override val title get() = name
+        override val subtitle: String? get() = null
+    }
+    data class SpaceItem(val space: Space) : PaletteItem {
+        override val title get() = space.name
+        override val subtitle get() = "Switch to Space"
+    }
+    data class Calc(val expression: String, val value: String) : PaletteItem {
+        override val title get() = "= $value"
+        override val subtitle get() = "Copy result"
+    }
+}
+
+data class PaletteSection(val title: String?, val items: List<PaletteItem>)
+
+private val suggestClient by lazy { OkHttpClient.Builder().callTimeout(3, TimeUnit.SECONDS).build() }
+
+fun paletteActions(c: WindowController): List<PaletteItem.Action> = buildList {
+    val focused = c.focusedTabId()
+    val tab = c.store.current.tab(focused)
+    add(PaletteItem.Action("New Tab", Icons.Rounded.Add, "Ctrl T") { c.newTab() })
+    add(PaletteItem.Action("New Window", Icons.Rounded.OpenInNew, "Ctrl N") { c.newWindow() })
+    add(PaletteItem.Action(if (c.isPrivate()) "Leave Private Browsing" else "Private Browsing", Icons.Rounded.VisibilityOff, "Ctrl Shift N") { c.togglePrivate() })
+    add(PaletteItem.Action("Reopen Closed Tab", Icons.Rounded.Restore, "Ctrl Shift T") { c.reopenClosed() })
+    add(PaletteItem.Action("Show History", Icons.Rounded.History, "Ctrl Y") { c.utility = Utility.HISTORY })
+    add(PaletteItem.Action("Show Archive", Icons.Rounded.Inventory2, null) { c.utility = Utility.ARCHIVE })
+    add(PaletteItem.Action("Show Downloads", Icons.Rounded.Download, "Ctrl Shift J") { c.utility = Utility.DOWNLOADS })
+    add(PaletteItem.Action("Show or Hide Sidebar", Icons.AutoMirrored.Rounded.ViewSidebar, "Ctrl S") { c.toggleSidebar() })
+    add(PaletteItem.Action("New Space", Icons.Rounded.AddCircle, null) { c.newSpaceDialog = true })
+    add(PaletteItem.Action("Edit Space", Icons.Rounded.Palette, null) { c.studioSpaceId = c.currentSpace().id })
+    add(PaletteItem.Action("Settings", Icons.Rounded.Settings, "Ctrl ,") { c.activity?.openSettings() })
+    add(PaletteItem.Action("Clear Other Tabs", Icons.Rounded.ClearAll, "Ctrl Shift K") { c.clearOtherTabs() })
+    add(PaletteItem.Action("Clear All Tabs", Icons.Rounded.DeleteSweep, "Ctrl Alt Shift K") { c.clearOtherTabs(all = true) })
+    add(PaletteItem.Action("Collapse All Folders", Icons.Rounded.UnfoldLess, null) { c.collapseAllFolders() })
+    add(PaletteItem.Action("Sync with Zen Browser", Icons.Rounded.Sync, null) { c.syncDialog = true })
+    if (tab != null) {
+        add(PaletteItem.Action(if (tab.kind == TabKind.PIN) "Unpin Tab" else "Pin Tab", Icons.Rounded.PushPin, "Ctrl D") { c.togglePin(tab.id) })
+        add(PaletteItem.Action(if (tab.kind == TabKind.SAVED) "Unsave Tab" else "Save Tab", Icons.Rounded.BookmarkAdd, null) { if (tab.kind == TabKind.SAVED) c.unsave(tab.id) else c.save(tab.id) })
+        add(PaletteItem.Action("Archive Tab", Icons.Rounded.Archive, "Ctrl E") { c.close(tab.id) })
+        add(PaletteItem.Action("Duplicate Tab", Icons.Rounded.ContentCopy, null) { c.store.duplicateTab(tab.id)?.let { c.select(it.id) } })
+        add(PaletteItem.Action(if (tab.keepLoaded) "Stop Keeping Loaded" else "Keep Loaded", Icons.Rounded.Memory, null) { c.store.setKeepLoaded(tab.id, !tab.keepLoaded) })
+        add(PaletteItem.Action("Split With Next Tab", Icons.Rounded.VerticalSplit, null) { c.splitWithNext(tab.id) })
+        if (tab.splitGroupId != null) add(PaletteItem.Action("Separate All Tabs", Icons.Rounded.ViewAgenda, "Ctrl Alt U") { c.separateSplit() })
+        add(PaletteItem.Action("Find in Page", Icons.Rounded.Search, "Ctrl F") { c.openFind() })
+        add(PaletteItem.Action("Show or Hide Reader", Icons.Rounded.ChromeReaderMode, "Ctrl Shift R") { c.toggleReader() })
+        add(PaletteItem.Action("Toggle Desktop Site", Icons.Rounded.DesktopWindows, null) { c.toggleDesktop() })
+        add(PaletteItem.Action("Toggle Content Blocking", Icons.Rounded.Shield, null) { c.toggleSiteBlocking() })
+        add(PaletteItem.Action("Block Element", Icons.Rounded.HideSource, null) { c.blockElement() })
+        add(PaletteItem.Action("Copy Page Link", Icons.Rounded.Link, "Ctrl Shift C") { c.copyLink() })
+        add(PaletteItem.Action("Copy as Markdown", Icons.Rounded.Code, "Ctrl Alt Shift C") { c.copyLink(markdown = true) })
+        add(PaletteItem.Action("Share…", Icons.Rounded.Share, null) { c.share() })
+        add(PaletteItem.Action("Print…", Icons.Rounded.Print, "Ctrl P") { c.print() })
+        add(PaletteItem.Action("Save Web Archive", Icons.Rounded.SaveAlt, null) { c.saveWebArchive() })
+        add(PaletteItem.Action("Zoom In", Icons.Rounded.ZoomIn, "Ctrl +") { c.zoom(1) })
+        add(PaletteItem.Action("Zoom Out", Icons.Rounded.ZoomOut, "Ctrl −") { c.zoom(-1) })
+        add(PaletteItem.Action("Actual Size", Icons.Rounded.CropFree, "Ctrl 0") { c.zoom(0) })
+        add(PaletteItem.Action("Clear Cookies for This Site", Icons.Rounded.Cookie, null) { c.clearSiteData() })
+        add(PaletteItem.Action("Open in New Window", Icons.Rounded.OpenInBrowser, null) { c.activity?.openWindow(tab.id) })
+        if (tab.kind != TabKind.TEMP && tab.homeUrl != null) add(PaletteItem.Action("Return to Saved URL", Icons.Rounded.Home, null) { c.engine.load(tab.id, tab.homeUrl) })
+    }
+}
+
+private fun matchesAction(name: String, q: String): Int {
+    val n = name.lowercase()
+    val query = q.lowercase().trim()
+    if (n.startsWith(query)) return 3
+    if (n.contains(query)) return 2
+    val initials = n.split(' ', '-').filter { it.isNotEmpty() }.joinToString("") { it.take(1) }
+    if (initials.startsWith(query)) return 1
+    return 0
+}
+
+fun buildSections(c: WindowController, query: String, history: List<HistoryItem>, suggestions: List<String>): List<PaletteSection> {
+    val s = c.store.current
+    val space = c.currentSpace()
+    val engineName = c.app.settings.searchEngine(space.settings.searchEngine).name
+    val q = query.trim()
+    val focused = c.focusedTabId()
+    if (q.isEmpty()) {
+        val recent = s.tabsIn(space.id).filter { it.id != focused && it.url != Urls.NEW_TAB }.sortedByDescending { it.lastActiveAt }.take(5)
+        val actions = paletteActions(c).filter { it.name in setOf("Reopen Closed Tab", "Show History", "Show Downloads", "New Window", "Show or Hide Sidebar") }
+        return listOfNotNull(
+            PaletteSection("Recent Tabs", recent.map { PaletteItem.SwitchTab(it, null) }).takeIf { recent.isNotEmpty() },
+            PaletteSection("Actions", actions),
+        )
+    }
+    val lower = q.lowercase()
+    val sections = mutableListOf<PaletteSection>()
+    val top = mutableListOf<PaletteItem>()
+    Calculator.evaluate(q)?.let { top += PaletteItem.Calc(q, it) }
+    val looksLikeUrl = !q.contains(' ') && (q.contains('.') || q.startsWith("localhost") || q.contains("://"))
+    val openTabs = s.tabs.filter { t ->
+        val sp = s.space(t.spaceId)
+        sp != null && (!sp.isPrivate || sp.id == space.id) && (t.displayTitle.lowercase().contains(lower) || t.url.lowercase().contains(lower))
+    }
+    val inSpace = openTabs.filter { it.spaceId == space.id }
+    val tabMatch = inSpace.firstOrNull { Urls.displayHost(it.url).startsWith(lower) || it.displayTitle.lowercase().startsWith(lower) }
+    if (tabMatch != null && q.length >= 2) top += PaletteItem.SwitchTab(tabMatch, null)
+    // Intent row: open the address, or search.
+    val fixed = Urls.fixup(q, c.searchTemplate(space))
+    if (looksLikeUrl) top += PaletteItem.Open(fixed, Urls.displayUrl(fixed).ifBlank { q }, "Open address")
+    top += PaletteItem.Search(q, engineName)
+    sections += PaletteSection(null, top)
+
+    val tabs = (inSpace + openTabs.filter { it.spaceId != space.id }).filter { it.id != tabMatch?.id && it.kind == TabKind.TEMP }.take(8)
+    if (tabs.isNotEmpty()) sections += PaletteSection("Tabs", tabs.map { PaletteItem.SwitchTab(it, if (it.spaceId != space.id) s.space(it.spaceId)?.name else null) })
+    val saved = inSpace.filter { it.kind != TabKind.TEMP && it.id != tabMatch?.id }.take(5)
+    if (saved.isNotEmpty()) sections += PaletteSection("Pinned & Saved", saved.map { PaletteItem.SwitchTab(it, null) })
+    val openUrls = openTabs.map { it.url }.toSet()
+    val hist = history.filter { it.url !in openUrls }.take(6)
+    if (hist.isNotEmpty()) sections += PaletteSection("History", hist.map { PaletteItem.FromHistory(it) })
+    val actions = paletteActions(c).map { it to matchesAction(it.name, q) }.filter { it.second > 0 }.sortedByDescending { it.second }.take(3).map { it.first }
+    if (actions.isNotEmpty()) sections += PaletteSection("Actions", actions)
+    val spaces = s.orderedSpaces().filter { !it.isPrivate && it.id != space.id && it.name.lowercase().contains(lower) }.take(2)
+    if (spaces.isNotEmpty()) sections += PaletteSection("Spaces", spaces.map { PaletteItem.SpaceItem(it) })
+    val sugg = suggestions.filter { !it.equals(q, ignoreCase = true) }.take(3)
+    if (sugg.isNotEmpty()) sections += PaletteSection("Suggestions", sugg.map { PaletteItem.Search(it, engineName) })
+    return sections
+}
+
+/** Gray inline completion of a host the user often visits. */
+fun completionFor(query: String, history: List<HistoryItem>, tabs: List<Tab>): String? {
+    if (query.length < 2 || query.contains(' ') || query.contains('/')) return null
+    val lower = query.lowercase()
+    val hosts = (tabs.map { it.url } + history.map { it.url }).mapNotNull { Urls.host(it)?.removePrefix("www.") }
+    return hosts.firstOrNull { it.startsWith(lower) && it.length > lower.length }
+}
+
+@Composable
+fun CommandPalette(c: WindowController) {
+    val mode = c.palette ?: return
+    val colors = LocalSpaceColors.current
+    val space = c.currentSpace()
+    var field by remember(mode) { mutableStateOf(TextFieldValue(c.paletteText, TextRange(0, c.paletteText.length))) }
+    var history by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
+    var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    var selectedIndex by remember { mutableIntStateOf(0) }
+    val focus = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+    val query = field.text
+    val typedSinceOpen = query != c.paletteText
+
+    LaunchedEffect(query, space.storageId) {
+        history = if (query.isBlank() || space.isPrivate) emptyList()
+        else withContext(Dispatchers.IO) { runCatching { c.app.history.search(space.storageId, query, 10) }.getOrDefault(emptyList()) }
+        selectedIndex = 0
+    }
+    LaunchedEffect(query) {
+        suggestions = emptyList()
+        val engine = c.app.settings.searchEngine(space.settings.searchEngine)
+        if (!c.app.settings.current.searchSuggestions || space.isPrivate || query.isBlank() || engine.suggest == null) return@LaunchedEffect
+        delay(160)
+        suggestions = withContext(Dispatchers.IO) {
+            runCatching {
+                suggestClient.newCall(Request.Builder().url(Urls.searchUrl(query, engine.suggest)).build()).execute().use { r ->
+                    val arr = JSONArray(r.body.string())
+                    val list = arr.getJSONArray(1)
+                    (0 until list.length()).map { list.getString(it) }
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+
+    val sections = remember(query, history, suggestions, c.store.current) {
+        if (mode == PaletteMode.EDIT && !typedSinceOpen) buildSections(c, "", history, emptyList()) else buildSections(c, query, history, suggestions)
+    }
+    val flat = sections.flatMap { it.items }
+    val completion = if (typedSinceOpen && field.selection.collapsed && field.selection.end == query.length) completionFor(query, history, c.store.current.tabsIn(space.id)) else null
+
+    fun run(item: PaletteItem, where: OpenIn) {
+        c.palette = null
+        val newTab = mode == PaletteMode.NEW_TAB
+        when (item) {
+            is PaletteItem.Open -> if (newTab) c.openFromNewTab(item.url, where) else c.open(item.url, where)
+            is PaletteItem.Search -> {
+                val url = Urls.searchUrl(item.query, c.searchTemplate(space))
+                if (newTab) c.openFromNewTab(url, where) else c.open(url, where)
+            }
+            is PaletteItem.SwitchTab -> {
+                if (where == OpenIn.SPLIT) c.selectedTabId()?.let { c.splitWith(it, item.tab.id) }
+                else {
+                    if (item.tab.spaceId != c.currentSpace().id) c.switchSpace(item.tab.spaceId)
+                    c.select(item.tab.id)
+                    // An empty Start Page tab that was only used to search is discarded.
+                    val sel = c.store.current.tab(c.selectedTabId())
+                    if (newTab && sel != null && sel.id != item.tab.id && sel.url == Urls.NEW_TAB) c.app.closeTab(sel.id)
+                }
+            }
+            is PaletteItem.FromHistory -> if (newTab) c.openFromNewTab(item.item.url, where) else c.open(item.item.url, where)
+            is PaletteItem.Action -> item.run()
+            is PaletteItem.SpaceItem -> c.switchSpace(item.space.id)
+            is PaletteItem.Calc -> c.copy(item.value, "Result copied")
+        }
+    }
+
+    fun submit(where: OpenIn) {
+        if (completion != null && flat.getOrNull(selectedIndex) !is PaletteItem.SwitchTab && selectedIndex == 0) {
+            val url = Urls.fixup(completion, c.searchTemplate(space))
+            c.palette = null
+            if (mode == PaletteMode.NEW_TAB) c.openFromNewTab(url, where) else c.open(url, where)
+            return
+        }
+        val item = flat.getOrNull(selectedIndex) ?: return
+        run(item, where)
+    }
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.18f))
+            .browserClickable({ c.palette = null }),
+        contentAlignment = if (c.compact) Alignment.BottomCenter else Alignment.TopCenter,
+    ) {
+        Surface(
+            Modifier
+                .padding(top = if (c.compact) 0.dp else (maxHeight * 0.08f), start = 16.dp, end = 16.dp, bottom = if (c.compact) 12.dp else 0.dp)
+                .imePadding()
+                .widthIn(max = 720.dp)
+                .fillMaxWidth()
+                .browserClickable({}),
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 16.dp,
+        ) {
+            Column(Modifier.padding(14.dp)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Search, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(12.dp))
+                    Box(Modifier.weight(1f)) {
+                        if (completion != null) {
+                            Text(
+                                buildAnnotatedString {
+                                    withStyle(SpanStyle(color = Color.Transparent)) { append(query) }
+                                    withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))) { append(completion.substring(query.length.coerceAtMost(completion.length))) }
+                                },
+                                fontSize = 19.sp, maxLines = 1,
+                            )
+                        }
+                        BasicTextField(
+                            field,
+                            { field = it },
+                            singleLine = true,
+                            textStyle = TextStyle(fontSize = 19.sp, color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = SolidColor(colors.accent),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
+                            keyboardActions = KeyboardActions(onGo = { submit(OpenIn.CURRENT) }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focus)
+                                .onPreviewKeyEvent { e ->
+                                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    when (e.key) {
+                                        Key.DirectionDown -> { selectedIndex = (selectedIndex + 1).coerceAtMost(flat.lastIndex.coerceAtLeast(0)); true }
+                                        Key.DirectionUp -> { selectedIndex = (selectedIndex - 1).coerceAtLeast(0); true }
+                                        Key.N -> if (e.isCtrlPressed) { selectedIndex = (selectedIndex + 1).coerceAtMost(flat.lastIndex); true } else false
+                                        Key.P -> if (e.isCtrlPressed) { selectedIndex = (selectedIndex - 1).coerceAtLeast(0); true } else false
+                                        Key.Tab, Key.DirectionRight, Key.MoveEnd -> if (completion != null) {
+                                            field = TextFieldValue(completion, TextRange(completion.length)); true
+                                        } else false
+                                        Key.Escape -> { c.palette = null; true }
+                                        Key.Enter, Key.NumPadEnter -> {
+                                            submit(
+                                                when {
+                                                    (e.isCtrlPressed || e.isMetaPressed) && e.isShiftPressed -> OpenIn.NEW_TAB
+                                                    e.isCtrlPressed || e.isMetaPressed -> OpenIn.BACKGROUND
+                                                    e.isShiftPressed -> OpenIn.SPLIT
+                                                    e.isAltPressed -> OpenIn.PEEK
+                                                    else -> OpenIn.CURRENT
+                                                },
+                                            ); true
+                                        }
+                                        else -> false
+                                    }
+                                },
+                            decorationBox = { inner ->
+                                if (query.isEmpty()) Text("Search or enter address", fontSize = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                inner()
+                            },
+                        )
+                    }
+                    if (query.isNotEmpty()) {
+                        Icon(Icons.Rounded.Cancel, "Clear", Modifier.size(20.dp).browserClickable({ field = TextFieldValue("") }), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (flat.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    LazyColumn(Modifier.heightIn(max = 420.dp), state = listState) {
+                        var index = 0
+                        for (section in sections) {
+                            if (section.title != null && section.items.isNotEmpty()) {
+                                item(key = "h:${section.title}") {
+                                    Text(section.title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 4.dp))
+                                }
+                            }
+                            val start = index
+                            itemsIndexed(section.items, key = { i, it -> "${section.title}:$i:${it.title}" }) { i, item ->
+                                PaletteRow(c, item, selected = start + i == selectedIndex) { run(item, OpenIn.CURRENT) }
+                            }
+                            index += section.items.size
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(selectedIndex) {
+        if (flat.isNotEmpty()) runCatching { listState.animateScrollToItem(selectedIndex.coerceAtMost(listState.layoutInfo.totalItemsCount - 1)) }
+    }
+}
+
+@Composable
+private fun PaletteRow(c: WindowController, item: PaletteItem, selected: Boolean, onClick: () -> Unit) {
+    val colors = LocalSpaceColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) colors.accent.copy(alpha = 0.18f) else Color.Transparent)
+            .browserClickable(onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
+            when (item) {
+                is PaletteItem.SwitchTab -> Favicon(item.tab.url, c.engine.peekSession(item.tab.id)?.favicon, 20.dp, colors.accent)
+                is PaletteItem.FromHistory -> Favicon(item.item.url, null, 20.dp, colors.accent)
+                is PaletteItem.Open -> Favicon(item.url, null, 20.dp, colors.accent)
+                is PaletteItem.Search -> Icon(Icons.Rounded.Search, null, Modifier.size(18.dp))
+                is PaletteItem.Action -> Icon(item.icon, null, Modifier.size(18.dp))
+                is PaletteItem.SpaceItem -> SpaceIcon(item.space.icon, item.space.name, 22.dp, MaterialTheme.colorScheme.onSurface)
+                is PaletteItem.Calc -> Icon(Icons.Rounded.Calculate, null, Modifier.size(18.dp))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(item.title, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+            item.subtitle?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        when (item) {
+            is PaletteItem.SwitchTab -> Text("Switch to Tab", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            is PaletteItem.Action -> item.keys?.let {
+                Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)).padding(horizontal = 6.dp, vertical = 2.dp))
+            }
+            else -> {}
+        }
+    }
+}
+
+/** Tiny arithmetic evaluator for the palette: + − × ÷ ^ % and parentheses. */
+object Calculator {
+    fun evaluate(input: String): String? {
+        val text = input.replace('×', '*').replace('÷', '/').replace('−', '-').replace(" ", "")
+        if (text.length < 3 || !text.any { it in "+-*/^%" } || !text.all { it.isDigit() || it in "+-*/^%().," }) return null
+        if (!text.any { it.isDigit() }) return null
+        return runCatching {
+            val p = Parser(text.replace(',', '.'))
+            val v = p.expr()
+            if (p.pos != p.s.length || v.isNaN() || v.isInfinite()) null
+            else if (v == Math.floor(v) && kotlin.math.abs(v) < 1e15) v.toLong().toString()
+            else "%.10g".format(v).trimEnd('0').trimEnd('.')
+        }.getOrNull()
+    }
+
+    private class Parser(val s: String) {
+        var pos = 0
+        fun peek() = if (pos < s.length) s[pos] else '\u0000'
+        fun expr(): Double {
+            var v = term()
+            while (peek() == '+' || peek() == '-') { val op = s[pos++]; val r = term(); v = if (op == '+') v + r else v - r }
+            return v
+        }
+        fun term(): Double {
+            var v = factor()
+            while (peek() == '*' || peek() == '/' || peek() == '%') {
+                val op = s[pos++]; val r = factor()
+                v = when (op) { '*' -> v * r; '/' -> v / r; else -> v % r }
+            }
+            return v
+        }
+        fun factor(): Double {
+            val base = unary()
+            if (peek() == '^') { pos++; return Math.pow(base, factor()) }
+            return base
+        }
+        fun unary(): Double {
+            if (peek() == '-') { pos++; return -unary() }
+            if (peek() == '+') { pos++; return unary() }
+            if (peek() == '(') { pos++; val v = expr(); require(peek() == ')'); pos++; return v }
+            val start = pos
+            while (peek().isDigit() || peek() == '.') pos++
+            require(pos > start)
+            return s.substring(start, pos).toDouble()
+        }
+    }
+}

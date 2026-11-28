@@ -1,0 +1,819 @@
+package app.strata.browser.ui.sidebar
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.strata.browser.data.AddressStyle
+import app.strata.browser.data.PinLayout
+import app.strata.browser.data.SelectedTabStyle
+import app.strata.browser.data.SidebarEdge
+import app.strata.browser.data.SpaceIconStyle
+import app.strata.browser.model.Folder
+import app.strata.browser.model.SessionState
+import app.strata.browser.model.Space
+import app.strata.browser.model.Tab
+import app.strata.browser.model.TabKind
+import app.strata.browser.ui.MenuTarget
+import app.strata.browser.ui.SidebarItem
+import app.strata.browser.ui.Utility
+import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.components.ChromeButton
+import app.strata.browser.ui.components.ConfirmDialog
+import app.strata.browser.ui.components.PickerDialog
+import app.strata.browser.ui.components.Favicon
+import app.strata.browser.ui.components.SpaceIcon
+import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.rememberHover
+import app.strata.browser.ui.panels.UtilityPanel
+import app.strata.browser.ui.theme.Ink
+import app.strata.browser.ui.theme.LocalAppSettings
+import app.strata.browser.ui.theme.LocalMetrics
+import app.strata.browser.ui.theme.LocalSpaceColors
+import app.strata.browser.util.Urls
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+/** Spaces visible in this window: private browsing shows only the private Space. */
+fun visibleSpaces(c: WindowController, s: SessionState): List<Space> {
+    val current = c.currentSpace(s)
+    return if (current.isPrivate) listOf(current) else s.orderedSpaces().filter { !it.isPrivate }
+}
+
+@Composable
+fun Sidebar(c: WindowController, modifier: Modifier = Modifier, showNav: Boolean = true) {
+    val state by c.store.state.collectAsState()
+    val colors = LocalSpaceColors.current
+    CompositionLocalProvider(LocalContentColor provides colors.content) {
+        Column(modifier.fillMaxHeight()) {
+            if (showNav) {
+                NavStrip(c)
+                AddressField(c, Modifier.padding(horizontal = 8.dp).padding(bottom = 4.dp))
+            }
+            SpaceSwitcher(c, state, Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            Box(Modifier.weight(1f)) {
+                AnimatedContent(targetState = c.utility, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) }, label = "utility") { utility ->
+                    if (utility != null) UtilityPanel(c, utility, Modifier.fillMaxSize())
+                    else SpacePager(c, state, Modifier.fillMaxSize())
+                }
+            }
+            NowPlaying(c, state)
+            BottomChrome(c)
+        }
+    }
+}
+
+@Composable
+private fun NavStrip(c: WindowController) {
+    val s = c.focusedSession()
+    var historyMenu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box {
+            ChromeButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", { c.back() }, enabled = s?.canGoBack == true, onLongPress = { historyMenu = true })
+            HistoryMenu(c, historyMenu) { historyMenu = false }
+        }
+        ChromeButton(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", { c.forward() }, enabled = s?.canGoForward == true)
+        if (s?.loading == true) ChromeButton(Icons.Rounded.Close, "Stop", { c.stop() })
+        else ChromeButton(Icons.Rounded.Refresh, "Reload", { c.reload() }, enabled = s != null)
+        Spacer(Modifier.weight(1f))
+        if (s != null && s.blocked > 0) {
+            Row(
+                Modifier.clip(RoundedCornerShape(12.dp)).browserClickable({ c.siteControls = true }).padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Shield, null, Modifier.size(15.dp), tint = LocalSpaceColors.current.accent)
+                Spacer(Modifier.width(4.dp))
+                Text("${s.blocked}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        ChromeButton(Icons.Rounded.MoreHoriz, "Page actions", { c.siteControls = true }, enabled = s != null)
+    }
+}
+
+@Composable
+fun HistoryMenu(c: WindowController, expanded: Boolean, onDismiss: () -> Unit) {
+    val id = c.focusedTabId()
+    DropdownMenu(expanded = expanded && id != null, onDismissRequest = onDismiss) {
+        val entries = remember(expanded) { id?.let { c.engine.history(it) } ?: emptyList() }
+        entries.withIndex().reversed().take(15).forEach { (i, e) ->
+            DropdownMenuItem(text = { Text(e.first, maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = {
+                onDismiss(); id?.let { c.engine.goToHistoryIndex(it, i) }
+            })
+        }
+    }
+}
+
+@Composable
+fun AddressField(c: WindowController, modifier: Modifier = Modifier) {
+    val colors = LocalSpaceColors.current
+    val settings = LocalAppSettings.current
+    val m = LocalMetrics.current
+    val s = c.focusedSession()
+    val url = s?.url.orEmpty()
+    val progress by animateFloatAsState(if (s?.loading == true) (s.progress / 100f).coerceAtLeast(0.04f) else 0f, tween(180), label = "progress")
+    val (hover, hovered) = rememberHover()
+    val shape = RoundedCornerShape(m.rowCorner)
+    var menu by remember { mutableStateOf(false) }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(shape)
+            .background(colors.content.copy(alpha = if (hovered) 0.13f else 0.09f))
+            .background(colors.accent.copy(alpha = settings.addressFill * 0.4f))
+            .hoverable(hover)
+            .browserClickable({ c.editAddress() }, onContextMenu = { menu = true }, label = "Address"),
+    ) {
+        if (progress > 0f) {
+            Box(Modifier.matchParentSize().fillMaxWidth(progress).background(colors.accent.copy(alpha = 0.55f)))
+        }
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+            val secure = Urls.isSecure(url)
+            Icon(
+                if (url.isEmpty() || url == Urls.NEW_TAB) Icons.Rounded.Search else if (secure) Icons.Rounded.Lock else Icons.Rounded.Info,
+                null, Modifier.size(15.dp), tint = colors.contentSecondary,
+            )
+            Spacer(Modifier.width(8.dp))
+            if (url.isEmpty() || url == Urls.NEW_TAB) {
+                Text("Search or enter address", color = colors.contentSecondary, fontSize = 14.sp, maxLines = 1)
+            } else {
+                val host = Urls.displayHost(url)
+                val path = runCatching { android.net.Uri.parse(url).let { (it.path ?: "") + (it.query?.let { q -> "?$q" } ?: "") } }.getOrDefault("")
+                    .takeIf { it.length > 1 }
+                Column(Modifier.weight(1f)) {
+                    Text(if (settings.addressStyle == AddressStyle.ONE_LINE) host + (path ?: "") else host, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (settings.addressStyle == AddressStyle.TWO_LINES && path != null) {
+                        Text(path, fontSize = 12.sp, color = colors.contentSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem(text = { Text("Copy Link") }, onClick = { menu = false; c.copyLink() }, leadingIcon = { Icon(Icons.Rounded.Link, null) })
+            DropdownMenuItem(text = { Text("Copy as Markdown") }, onClick = { menu = false; c.copyLink(markdown = true) }, leadingIcon = { Icon(Icons.Rounded.Code, null) })
+            DropdownMenuItem(text = { Text("Share…") }, onClick = { menu = false; c.share() }, leadingIcon = { Icon(Icons.Rounded.Share, null) })
+            DropdownMenuItem(text = { Text("Paste and Go") }, onClick = {
+                menu = false
+                val clip = c.app.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+                clip?.getItemAt(0)?.coerceToText(c.app)?.toString()?.takeIf { it.isNotBlank() }?.let { c.open(it) }
+            }, leadingIcon = { Icon(Icons.Rounded.ContentPaste, null) })
+        }
+    }
+}
+
+@Composable
+fun SpaceSwitcher(c: WindowController, state: SessionState, modifier: Modifier = Modifier) {
+    val colors = LocalSpaceColors.current
+    val settings = LocalAppSettings.current
+    val spaces = visibleSpaces(c, state)
+    val current = c.currentSpace(state)
+    val darkSidebar = colors.lightContent
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(if (darkSidebar) Color.Black.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.07f))
+            .padding(3.dp)
+            .horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        for (space in spaces) {
+            val selected = space.id == current.id
+            var menu by remember { mutableStateOf(false) }
+            val bg by animateColorAsState(
+                if (selected) (if (darkSidebar) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.85f)) else Color.Transparent,
+                tween(200), label = "seg",
+            )
+            Box(
+                Modifier
+                    .height(42.dp)
+                    .width(if (settings.spaceIconStyle == SpaceIconStyle.DOTS) 26.dp else 52.dp)
+                    .clip(RoundedCornerShape(21.dp))
+                    .background(bg)
+                    .browserClickable({ c.switchSpace(space.id) }, onContextMenu = { menu = true }, label = space.name),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (settings.spaceIconStyle == SpaceIconStyle.DOTS) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(colors.content.copy(alpha = if (selected) 1f else 0.3f)))
+                } else {
+                    SpaceIcon(space.icon, space.name, 26.dp, if (selected && !darkSidebar) Ink.ink else colors.content, Modifier.alpha(if (selected) 1f else 0.75f))
+                }
+                SpaceMenu(c, space, menu) { menu = false }
+            }
+        }
+        if (!current.isPrivate) {
+            Box(
+                Modifier.height(42.dp).width(44.dp).clip(RoundedCornerShape(21.dp)).browserClickable({ c.newSpaceDialog = true }, label = "New Space"),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Rounded.Add, "New Space", Modifier.size(20.dp), tint = colors.contentSecondary) }
+        }
+    }
+}
+
+@Composable
+private fun SpacePager(c: WindowController, state: SessionState, modifier: Modifier) {
+    val spaces = visibleSpaces(c, state)
+    val current = c.currentSpace(state)
+    val index = spaces.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
+    val pager = rememberPagerState(initialPage = index) { spaces.size }
+    val animate = LocalAppSettings.current.animateSpacePages
+    LaunchedEffect(index, spaces.size) {
+        if (pager.currentPage != index && index < spaces.size) {
+            if (animate) pager.animateScrollToPage(index) else pager.scrollToPage(index)
+        }
+    }
+    LaunchedEffect(pager, spaces) {
+        snapshotFlow { pager.settledPage }.collect { p ->
+            val target = spaces.getOrNull(p) ?: return@collect
+            if (target.id != c.currentSpace().id) c.switchSpace(target.id)
+        }
+    }
+    HorizontalPager(pager, modifier, key = { spaces.getOrNull(it)?.id ?: it }, beyondViewportPageCount = 0) { page ->
+        val space = spaces.getOrNull(page) ?: return@HorizontalPager
+        SpaceList(c, state, space)
+    }
+}
+
+@Composable
+fun SpaceList(c: WindowController, state: SessionState, space: Space) {
+    val collapsed = c.savedCollapsed[space.id] == true
+    val items = remember(state, collapsed, space.id) { c.sidebarItems(space.id, state, collapsed) }
+    val pins = remember(state, space.id) { c.pins(space.id, state) }
+    val selected = c.selectedTabId(space.id, state)
+    val focused = c.focusedTabId(state)
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
+        if (pins.isNotEmpty()) item(key = "pins") { PinsGrid(c, pins, selected) }
+        item(key = "header") { SpaceHeader(c, space, collapsed) }
+        items(items, key = { it.key }) { item ->
+            when (item) {
+                is SidebarItem.TabRow -> TabRowItem(c, item.tab, item.depth, item.tab.id == selected)
+                is SidebarItem.FolderRow -> FolderRowItem(c, item.folder, item.depth, item.count)
+                is SidebarItem.SplitRow -> SplitRowItem(c, item, selected, focused)
+                SidebarItem.Divider -> DividerRow(c, space)
+                SidebarItem.NewTab -> NewTabRow(c)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PinsGrid(c: WindowController, pins: List<Tab>, selected: String?) {
+    val settings = LocalAppSettings.current
+    val m = LocalMetrics.current
+    val maxCols = if (settings.pinLayout == PinLayout.LIST) 1 else (4f / settings.tabScale).roundToInt().coerceIn(1, 6)
+    val rows = ceil(pins.size / maxCols.toFloat()).toInt().coerceAtLeast(1)
+    val base = pins.size / rows
+    val extra = pins.size % rows
+    Column(Modifier.padding(horizontal = 8.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp * settings.spacing)) {
+        var i = 0
+        for (r in 0 until rows) {
+            val count = base + if (r < extra) 1 else 0
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp * settings.spacing)) {
+                for (k in 0 until count) {
+                    val tab = pins[i++]
+                    PinTile(c, tab, tab.id == selected, Modifier.weight(1f))
+                }
+                if (!settings.stretchPins) repeat(maxCols - count) { if (rows > 1 && count < maxCols && r == rows - 1) Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+    @Suppress("UNUSED_EXPRESSION") m
+}
+
+@Composable
+private fun PinTile(c: WindowController, tab: Tab, selected: Boolean, modifier: Modifier) {
+    val colors = LocalSpaceColors.current
+    val settings = LocalAppSettings.current
+    val m = LocalMetrics.current
+    val session = c.engine.session(tab.id)
+    val (hover, hovered) = rememberHover()
+    var menu by remember { mutableStateOf(false) }
+    val siteColor = if (settings.websiteColorsForPins) c.app.favicons.accent(tab.url)?.let { Color(it) } else null
+    val tint = siteColor ?: colors.accent
+    val shape = RoundedCornerShape(m.rowCorner)
+    Box(
+        modifier
+            .height(m.pinHeight)
+            .clip(shape)
+            .background(
+                when {
+                    selected -> Ink.paper
+                    hovered -> colors.content.copy(alpha = 0.16f)
+                    else -> colors.content.copy(alpha = if (colors.lightContent) 0.10f else 0.07f)
+                },
+            )
+            .then(if (selected) Modifier.background(tint.copy(alpha = 0.18f)).border(2.dp, colors.accent, shape) else Modifier)
+            .hoverable(hover)
+            .browserClickable({ c.select(tab.id) }, onContextMenu = { menu = true }, onMiddleClick = { c.close(tab.id) }, label = tab.displayTitle)
+            .alpha(if (!selected && settings.dimUnloadedTabs && !session.loaded) 0.6f else 1f),
+        contentAlignment = Alignment.Center,
+    ) {
+        Favicon(tab.url, session.favicon, 22.dp, tint)
+        if (session.media.playing) {
+            Icon(Icons.Rounded.VolumeUp, null, Modifier.align(Alignment.TopEnd).padding(4.dp).size(12.dp), tint = if (selected) Ink.ink else colors.content)
+        }
+        TabMenu(c, tab, menu) { menu = false }
+    }
+}
+
+@Composable
+private fun SpaceHeader(c: WindowController, space: Space, collapsed: Boolean) {
+    val colors = LocalSpaceColors.current
+    val m = LocalMetrics.current
+    var menu by remember { mutableStateOf(false) }
+    val (hover, hovered) = rememberHover()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .height(m.rowHeight)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (hovered) colors.content.copy(alpha = 0.06f) else Color.Transparent)
+            .hoverable(hover)
+            .browserClickable({ c.savedCollapsed[space.id] = !collapsed }, onContextMenu = { menu = true }, label = space.name)
+            .padding(start = 8.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (hovered || collapsed) {
+            Icon(if (collapsed) Icons.Rounded.ChevronRight else Icons.Rounded.ExpandMore, null, Modifier.size(22.dp), tint = colors.contentSecondary)
+        } else {
+            SpaceIcon(space.icon, space.name, 22.dp, colors.content)
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(space.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (space.settings.lockWithBiometrics) Icon(Icons.Rounded.Lock, null, Modifier.size(14.dp), tint = colors.contentSecondary)
+        Box {
+            ChromeButton(Icons.Rounded.MoreHoriz, "Space actions", { menu = true }, size = 36.dp, iconSize = 18.dp)
+            SpaceMenu(c, space, menu) { menu = false }
+        }
+    }
+}
+
+@Composable
+private fun rowBackground(selected: Boolean, hovered: Boolean): Color {
+    val colors = LocalSpaceColors.current
+    val settings = LocalAppSettings.current
+    return when {
+        selected && settings.selectedTabStyle == SelectedTabStyle.WHITE -> Ink.paper.copy(alpha = settings.selectedTabOpacity)
+        selected -> Color.White.copy(alpha = if (colors.lightContent) 0.14f else 0.55f)
+        hovered -> colors.content.copy(alpha = 0.08f)
+        else -> Color.Transparent
+    }
+}
+
+@Composable
+fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inSplit: Boolean = false, focusedInSplit: Boolean = false) {
+    val colors = LocalSpaceColors.current
+    val settings = LocalAppSettings.current
+    val m = LocalMetrics.current
+    val session = c.engine.session(tab.id)
+    val (hover, hovered) = rememberHover()
+    var menu by remember { mutableStateOf(false) }
+    var menuX by remember { mutableStateOf(0f) }
+    val density = LocalDensity.current
+    val paper = selected && settings.selectedTabStyle == SelectedTabStyle.WHITE
+    val ink = if (paper) Ink.ink else colors.content
+    val dim = !selected && settings.dimUnloadedTabs && !session.loaded && tab.kind != TabKind.TEMP
+    val shape = RoundedCornerShape(if (depth == 0 && !inSplit) m.rowCorner else m.nestedCorner)
+    Box(Modifier.padding(start = 8.dp + (depth * 12).dp, end = 8.dp, top = m.rowGap / 2, bottom = m.rowGap / 2)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(m.rowHeight)
+                .clip(shape)
+                .background(rowBackground(selected, hovered))
+                .then(if (selected && settings.accentOutlineSelected) Modifier.border(1.dp, colors.accent, shape) else Modifier)
+                .then(if (focusedInSplit) Modifier.border(2.dp, colors.accent.copy(alpha = 0.9f), shape) else Modifier)
+                .hoverable(hover)
+                .browserClickable(
+                    onClick = { c.select(tab.id) },
+                    onContextMenu = { o -> menuX = o.x; menu = true },
+                    onMiddleClick = { c.close(tab.id) },
+                    label = tab.displayTitle,
+                )
+                .padding(start = 12.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                Favicon(tab.url, session.favicon, 18.dp, colors.accent, Modifier.alpha(if (dim) 0.5f else 1f))
+                if (session.media.playing || session.audioMuted) {
+                    Box(
+                        Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp).size(13.dp).clip(CircleShape).background(colors.accent)
+                            .browserClickable({ c.engine.setMuted(tab.id, !session.audioMuted) }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(if (session.audioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, null, Modifier.size(9.dp), tint = colors.onAccent)
+                    }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            val away = tab.kind != TabKind.TEMP && tab.homeUrl != null && Urls.host(tab.homeUrl) != null && session.url.isNotEmpty() && session.url != tab.homeUrl
+            if (away) {
+                Text("/", color = ink.copy(alpha = 0.45f), fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(end = 4.dp).browserClickable({ c.select(tab.id) }, onDoubleClick = {
+                        tab.homeUrl?.let { c.engine.load(tab.id, it) }
+                    }))
+            }
+            val title = tab.customTitle?.takeIf { it.isNotBlank() } ?: session.title.ifBlank { tab.displayTitle }.ifBlank { "New Tab" }
+            Text(
+                if (tab.url == Urls.NEW_TAB && title == Urls.NEW_TAB) "New Tab" else title,
+                color = ink.copy(alpha = if (dim) 0.5f else 1f), fontSize = (15 * m.textScale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (tab.keepLoaded) Icon(Icons.Rounded.PushPin, null, Modifier.size(12.dp), tint = ink.copy(alpha = 0.45f))
+            if (hovered || selected) {
+                val (icon, label) = when {
+                    tab.kind == TabKind.TEMP -> Icons.Rounded.Close to "Close tab"
+                    session.loaded -> Icons.Rounded.Remove to "Unload tab"
+                    else -> Icons.Rounded.DeleteOutline to "Delete tab"
+                }
+                ChromeButton(icon, label, {
+                    when {
+                        tab.kind == TabKind.TEMP -> c.close(tab.id)
+                        session.loaded -> c.close(tab.id)
+                        else -> c.delete(tab.id)
+                    }
+                }, size = 36.dp, iconSize = 15.dp, tint = ink.copy(alpha = if (selected) 1f else 0.65f))
+            } else {
+                Spacer(Modifier.width(36.dp))
+            }
+        }
+        Box(Modifier.offset(x = with(density) { menuX.toDp() })) { TabMenu(c, tab, menu) { menu = false } }
+    }
+}
+
+@Composable
+private fun FolderRowItem(c: WindowController, folder: Folder, depth: Int, count: Int) {
+    val colors = LocalSpaceColors.current
+    val m = LocalMetrics.current
+    val settings = LocalAppSettings.current
+    val (hover, hovered) = rememberHover()
+    var menu by remember { mutableStateOf(false) }
+    val folderColor = folder.color?.let { Color(it) } ?: colors.content.copy(alpha = 0.8f)
+    Box(Modifier.padding(start = 8.dp + (depth * 12).dp, end = 8.dp, top = m.rowGap / 2, bottom = m.rowGap / 2)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(m.rowHeight)
+                .clip(RoundedCornerShape(if (depth == 0) m.rowCorner else m.nestedCorner))
+                .background(if (hovered) colors.content.copy(alpha = 0.08f) else Color.Transparent)
+                .hoverable(hover)
+                .browserClickable({ c.store.toggleFolder(folder.id) }, onContextMenu = { menu = true }, label = folder.name)
+                .padding(start = 12.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val icon = app.strata.browser.ui.components.Symbols.vector(folder.icon ?: "")
+            Icon(icon ?: if (folder.expanded) Icons.Rounded.FolderOpen else Icons.Rounded.Folder, null, Modifier.size(19.dp), tint = folderColor)
+            Spacer(Modifier.width(8.dp))
+            Text(folder.name, fontSize = (15 * m.textScale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (settings.showFolderCounts && count > 0) Text("$count", fontSize = 12.sp, color = colors.contentSecondary, modifier = Modifier.padding(end = 6.dp))
+            Icon(if (folder.expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = colors.contentSecondary)
+            Spacer(Modifier.width(10.dp))
+        }
+        FolderMenu(c, folder, menu) { menu = false }
+    }
+}
+
+@Composable
+private fun SplitRowItem(c: WindowController, item: SidebarItem.SplitRow, selected: String?, focused: String?) {
+    val colors = LocalSpaceColors.current
+    val m = LocalMetrics.current
+    val groupSelected = item.tabs.any { it.id == selected }
+    Column(
+        Modifier
+            .padding(start = 8.dp + (item.depth * 12).dp, end = 8.dp, top = 2.dp, bottom = 2.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(m.rowCorner))
+            .background(colors.content.copy(alpha = if (groupSelected) 0.10f else 0.05f))
+            .padding(vertical = 4.dp),
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp).height(26.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.VerticalSplit, null, Modifier.size(14.dp), tint = colors.contentSecondary)
+            Spacer(Modifier.width(6.dp))
+            Text("Split View", fontSize = 12.sp, color = colors.contentSecondary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("Separate", fontSize = 12.sp, color = colors.contentSecondary,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).browserClickable({ c.store.dissolveSplit(item.groupId) }).padding(horizontal = 6.dp, vertical = 2.dp))
+        }
+        for (tab in item.tabs) {
+            TabRowItem(c, tab, 0, tab.id == selected || (groupSelected && tab.id == focused), inSplit = true, focusedInSplit = false)
+        }
+    }
+}
+
+@Composable
+private fun DividerRow(c: WindowController, space: Space) {
+    val colors = LocalSpaceColors.current
+    val hasCurrent = c.store.current.tabs.any { it.spaceId == space.id && it.kind == TabKind.TEMP }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(Modifier.weight(1f), color = colors.content.copy(alpha = 0.16f))
+        if (hasCurrent) {
+            Spacer(Modifier.width(8.dp))
+            Row(
+                Modifier.clip(RoundedCornerShape(10.dp)).browserClickable({ c.clearOtherTabs(space.id) }, label = "Clear").padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.ClearAll, null, Modifier.size(14.dp), tint = colors.contentSecondary)
+                Spacer(Modifier.width(4.dp))
+                Text("Clear", fontSize = 12.sp, color = colors.contentSecondary, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewTabRow(c: WindowController) {
+    val colors = LocalSpaceColors.current
+    val m = LocalMetrics.current
+    val (hover, hovered) = rememberHover()
+    Row(
+        Modifier
+            .padding(horizontal = 8.dp)
+            .fillMaxWidth()
+            .height(m.rowHeight)
+            .clip(RoundedCornerShape(m.rowCorner))
+            .background(if (hovered) colors.content.copy(alpha = 0.08f) else Color.Transparent)
+            .hoverable(hover)
+            .browserClickable({ c.newTab() }, label = "New Tab")
+            .padding(start = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Add, null, Modifier.size(18.dp), tint = colors.contentSecondary)
+        Spacer(Modifier.width(10.dp))
+        Text("New Tab", fontSize = (15 * m.textScale).sp, color = colors.contentSecondary)
+    }
+}
+
+@Composable
+private fun NowPlaying(c: WindowController, state: SessionState) {
+    if (!LocalAppSettings.current.showNowPlaying) return
+    val colors = LocalSpaceColors.current
+    val playing = state.tabs.firstOrNull { c.engine.peekSession(it.id)?.media?.playing == true } ?: return
+    val session = c.engine.session(playing.id)
+    Row(
+        Modifier
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.content.copy(alpha = 0.10f))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Favicon(playing.url, session.favicon, 22.dp, colors.accent, Modifier.browserClickable({
+            if (playing.spaceId != c.currentSpace().id) c.switchSpace(playing.spaceId)
+            c.select(playing.id)
+        }))
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(session.media.title.ifBlank { session.title }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(Urls.displayHost(session.url), fontSize = 11.sp, color = colors.contentSecondary, maxLines = 1)
+        }
+        ChromeButton(if (session.media.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play or pause", { c.engine.mediaCommand(playing.id, "toggle") }, size = 34.dp)
+        ChromeButton(if (session.audioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Mute", { c.engine.setMuted(playing.id, !session.audioMuted) }, size = 34.dp)
+    }
+}
+
+@Composable
+private fun BottomChrome(c: WindowController) {
+    val colors = LocalSpaceColors.current
+    val settings = LocalAppSettings.current
+    val capsule = Modifier.clip(RoundedCornerShape(22.dp)).background(colors.content.copy(alpha = 0.08f)).padding(2.dp)
+    Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(capsule) {
+            if (!c.compact) ChromeButton(Icons.AutoMirrored.Rounded.ViewSidebar, if (c.window().sidebarVisible) "Hide Sidebar" else "Dock Sidebar", { c.toggleSidebar() })
+            ChromeButton(Icons.Rounded.Add, "New Tab", { c.newTab() })
+        }
+        Spacer(Modifier.weight(1f))
+        Row(capsule) {
+            ChromeButton(Icons.Rounded.VisibilityOff, if (c.isPrivate()) "Leave Private Browsing" else "Private Browsing", { c.togglePrivate() },
+                tint = if (c.isPrivate()) colors.accent else LocalContentColor.current)
+            ChromeButton(Icons.Rounded.Inventory2, "Archive, History and Downloads", { c.utility = if (c.utility == null) Utility.ARCHIVE else null },
+                tint = if (c.utility != null) colors.accent else LocalContentColor.current)
+            ChromeButton(Icons.Rounded.Settings, "Settings", { c.activity?.openSettings() })
+        }
+    }
+    @Suppress("UNUSED_EXPRESSION") settings
+}
+
+// ---- Menus ------------------------------------------------------------------------------
+
+@Composable
+fun MenuEntry(text: String, icon: ImageVector, danger: Boolean = false, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(text, color = if (danger) Ink.danger else Color.Unspecified) },
+        leadingIcon = { Icon(icon, null, tint = if (danger) Ink.danger else LocalContentColor.current) },
+        onClick = onClick,
+    )
+}
+
+@Composable
+fun TabMenu(c: WindowController, tab: Tab, expanded: Boolean, onDismiss: () -> Unit) {
+    if (!expanded) return
+    val state = c.store.current
+    val session = c.engine.session(tab.id)
+    var picker by remember { mutableStateOf<String?>(null) }
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, offset = DpOffset(0.dp, 0.dp)) {
+        fun act(block: () -> Unit) = { onDismiss(); block() }
+        if (tab.kind != TabKind.TEMP) {
+            if (session.url.isNotEmpty() && session.url != tab.homeUrl) {
+                MenuEntry("Return to Saved URL", Icons.Rounded.Home, onClick = act { tab.homeUrl?.let { c.engine.load(tab.id, it) } })
+                MenuEntry("Replace with Current URL", Icons.Rounded.Update, onClick = act { c.store.setHomeUrl(tab.id, session.url) })
+            }
+        }
+        MenuEntry("Copy Link", Icons.Rounded.Link, onClick = act { c.copy(session.url.ifEmpty { tab.url }, "Link copied") })
+        MenuEntry("Rename Tab…", Icons.Rounded.Edit, onClick = act { c.renameTarget = MenuTarget.TabItem(tab.id) })
+        if (tab.kind == TabKind.PIN) MenuEntry("Unpin Tab", Icons.Rounded.PushPin, onClick = act { c.unpin(tab.id) })
+        else MenuEntry("Pin Tab", Icons.Rounded.PushPin, onClick = act { c.pin(tab.id) })
+        when (tab.kind) {
+            TabKind.TEMP -> MenuEntry("Save Tab", Icons.Rounded.BookmarkAdd, onClick = act { c.save(tab.id) })
+            TabKind.SAVED -> MenuEntry("Move to Current Tabs", Icons.Rounded.BookmarkRemove, onClick = act { c.unsave(tab.id) })
+            TabKind.PIN -> {}
+        }
+        if (tab.kind != TabKind.PIN) MenuEntry("Move to Folder…", Icons.Rounded.DriveFileMove, onClick = { picker = "folder" })
+        if (state.spaces.count { !it.isPrivate } > 1) MenuEntry("Move to Space…", Icons.Rounded.SwapHoriz, onClick = { picker = "space" })
+        val sel = c.selectedTabId()
+        if (tab.splitGroupId != null) {
+            MenuEntry("Remove from Split", Icons.Rounded.VerticalSplit, onClick = act { c.store.removeFromSplit(tab.id) })
+        } else if (sel != null && sel != tab.id) {
+            MenuEntry("Split with Current Tab", Icons.Rounded.VerticalSplit, onClick = act { c.splitWith(sel, tab.id) })
+        }
+        MenuEntry(if (tab.keepLoaded) "Stop Keeping Loaded" else "Keep Loaded", Icons.Rounded.Memory, onClick = act { c.store.setKeepLoaded(tab.id, !tab.keepLoaded) })
+        if (session.loaded && tab.kind == TabKind.TEMP) MenuEntry("Unload Tab", Icons.Rounded.CloudOff, onClick = act { c.unload(tab.id) })
+        MenuEntry("Duplicate Tab", Icons.Rounded.ContentCopy, onClick = act { c.store.duplicateTab(tab.id)?.let { c.select(it.id) } })
+        MenuEntry("Open in New Window", Icons.Rounded.OpenInNew, onClick = act { c.activity?.openWindow(tab.id) })
+        HorizontalDivider()
+        if (tab.kind == TabKind.TEMP) MenuEntry("Close Tab", Icons.Rounded.Close, onClick = act { c.close(tab.id) })
+        else {
+            if (session.loaded) MenuEntry("Close Tab", Icons.Rounded.Close, onClick = act { c.close(tab.id) })
+            MenuEntry("Delete Tab", Icons.Rounded.Delete, danger = true, onClick = act { c.delete(tab.id) })
+        }
+    }
+    when (picker) {
+        "space" -> PickerDialog(
+            "Move to Space",
+            state.orderedSpaces().filter { !it.isPrivate && it.id != tab.spaceId }.map { it.id to "${it.icon} ${it.name}".trim() },
+            onDismiss = { picker = null; onDismiss() },
+        ) { id -> c.moveToSpace(tab.id, id) }
+        "folder" -> PickerDialog(
+            "Move to Folder",
+            listOf("" to "No folder (${if (tab.kind == TabKind.SAVED) "Saved" else "Current"})") +
+                state.folders.filter { it.spaceId == tab.spaceId }.map { it.id to (if (it.saved) "Saved · " else "Current · ") + it.name } +
+                listOf("+saved" to "New Saved Folder…", "+current" to "New Current Folder…"),
+            onDismiss = { picker = null; onDismiss() },
+        ) { id ->
+            when (id) {
+                "" -> c.moveToFolder(tab.id, null)
+                "+saved" -> c.newFolder(saved = true, withTab = tab.id)
+                "+current" -> c.newFolder(saved = false, withTab = tab.id)
+                else -> c.moveToFolder(tab.id, id)
+            }
+        }
+    }
+}
+
+@Composable
+fun FolderMenu(c: WindowController, folder: Folder, expanded: Boolean, onDismiss: () -> Unit) {
+    if (!expanded) return
+    var colorPicker by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
+        fun act(block: () -> Unit) = { onDismiss(); block() }
+        MenuEntry("New Nested Folder", Icons.Rounded.CreateNewFolder, onClick = act { c.newFolder(folder.saved, folder.id) })
+        MenuEntry("Rename Folder…", Icons.Rounded.Edit, onClick = act { c.renameTarget = MenuTarget.FolderItem(folder.id) })
+        MenuEntry("Folder Color…", Icons.Rounded.Palette, onClick = { colorPicker = true })
+        MenuEntry(if (folder.saved) "Move to Current Tabs" else "Move to Saved Tabs", Icons.Rounded.SwapVert, onClick = act {
+            val all = c.store.descendantFolders(folder.id) + folder.id
+            c.store.update { s ->
+                s.copy(
+                    folders = s.folders.map { if (it.id in all) it.copy(saved = !folder.saved) else it },
+                    tabs = s.tabs.map { if (it.folderId in all) it.copy(kind = if (folder.saved) TabKind.TEMP else TabKind.SAVED, homeUrl = if (folder.saved) null else it.url) else it },
+                )
+            }
+        })
+        MenuEntry("Archive Tabs", Icons.Rounded.Archive, onClick = act {
+            val all = c.store.descendantFolders(folder.id) + folder.id
+            c.store.current.tabs.filter { it.folderId in all }.forEach { c.delete(it.id) }
+        })
+        HorizontalDivider()
+        MenuEntry("Delete Folder…", Icons.Rounded.Delete, danger = true, onClick = { confirmDelete = true })
+    }
+    if (colorPicker) {
+        PickerDialog("Folder Color", listOf("none" to "Default") + app.strata.browser.ui.theme.Palettes.folderColors.map { it.second.toString() to it.first },
+            onDismiss = { colorPicker = false; onDismiss() }) { v ->
+            c.store.updateFolder(folder.id) { it.copy(color = v.toLongOrNull()) }
+        }
+    }
+    if (confirmDelete) {
+        ConfirmDialog("Delete “${folder.name}”?", "Tabs inside move up a level. Choose Delete Everything to archive them too.",
+            confirm = "Keep Tabs", secondary = "Delete Everything",
+            onConfirm = { c.store.deleteFolder(folder.id) }, onSecondary = { c.store.deleteFolder(folder.id, deleteContents = true) },
+            onDismiss = { confirmDelete = false; onDismiss() })
+    }
+}
+
+@Composable
+fun SpaceMenu(c: WindowController, space: Space, expanded: Boolean, onDismiss: () -> Unit) {
+    if (!expanded) return
+    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
+        fun act(block: () -> Unit) = { onDismiss(); block() }
+        MenuEntry("New Tab", Icons.Rounded.Add, onClick = act { c.switchSpace(space.id); c.newTab() })
+        MenuEntry("New Window", Icons.Rounded.OpenInNew, onClick = act { c.newWindow() })
+        MenuEntry("New Folder", Icons.Rounded.CreateNewFolder, onClick = act { c.switchSpace(space.id); c.newFolder(saved = true) })
+        MenuEntry("Collapse All Folders", Icons.Rounded.UnfoldLess, onClick = act { c.collapseAllFolders() })
+        MenuEntry("Show History", Icons.Rounded.History, onClick = act { c.utility = Utility.HISTORY })
+        if (!space.isPrivate) MenuEntry("Edit Space…", Icons.Rounded.Palette, onClick = act { c.studioSpaceId = space.id })
+        if (space.isPrivate) MenuEntry("Close Private Tabs", Icons.Rounded.Close, onClick = act { c.app.closePrivateTabs() })
+        HorizontalDivider()
+        MenuEntry("Clear Other Tabs", Icons.Rounded.ClearAll, onClick = act { c.clearOtherTabs(space.id) })
+        MenuEntry("Clear All Tabs", Icons.Rounded.DeleteSweep, onClick = act { c.clearOtherTabs(space.id, all = true) })
+        if (!space.isPrivate) {
+            val spaces = c.store.current.orderedSpaces().filter { !it.isPrivate }
+            val idx = spaces.indexOfFirst { it.id == space.id }
+            if (idx > 0) MenuEntry("Move Left", Icons.Rounded.ChevronLeft, onClick = act { c.store.moveSpace(space.id, idx - 1) })
+            if (idx < spaces.lastIndex) MenuEntry("Move Right", Icons.Rounded.ChevronRight, onClick = act { c.store.moveSpace(space.id, idx + 1) })
+        }
+    }
+}
+
+@Composable
+fun SidebarSurface(c: WindowController, modifier: Modifier = Modifier, showNav: Boolean = true) {
+    val settings = LocalAppSettings.current
+    BoxWithConstraints(modifier) {
+        Sidebar(c, Modifier.fillMaxSize(), showNav)
+    }
+    @Suppress("UNUSED_EXPRESSION") settings.sidebarEdge == SidebarEdge.LEFT
+}
+
+@Composable
+fun ColumnScope.SectionLabel(text: String) {
+    Text(text.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp,
+        color = LocalSpaceColors.current.contentSecondary, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp))
+}
+
+@Suppress("unused")
+private val unusedOffset = Offset.Zero

@@ -1,0 +1,703 @@
+package app.strata.browser.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.widget.Toast
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import app.strata.browser.BrowserActivity
+import app.strata.browser.StrataApp
+import app.strata.browser.engine.ContextInfo
+import app.strata.browser.engine.Profiles
+import app.strata.browser.engine.TabSession
+import app.strata.browser.model.BlockingLevel
+import app.strata.browser.model.Folder
+import app.strata.browser.model.SessionState
+import app.strata.browser.model.Space
+import app.strata.browser.model.Tab
+import app.strata.browser.model.TabKind
+import app.strata.browser.util.Urls
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class PaletteMode { NEW_TAB, EDIT }
+enum class Utility { ARCHIVE, HISTORY, DOWNLOADS }
+enum class OpenIn { CURRENT, NEW_TAB, BACKGROUND, SPLIT, PEEK, NEW_WINDOW }
+
+data class PeekState(val session: TabSession, val sourceTabId: String?, val spaceId: String, val title: String = "Peek")
+
+sealed interface MenuTarget {
+    data class TabItem(val id: String) : MenuTarget
+    data class FolderItem(val id: String) : MenuTarget
+    data class SpaceItem(val id: String) : MenuTarget
+}
+
+data class MenuRequest(val target: MenuTarget, val offset: Offset)
+
+data class ReaderContent(val tabId: String, val title: String, val byline: String?, val html: String, val site: String?)
+
+data class Notice(val text: String, val actionLabel: String? = null, val id: Long = System.nanoTime(), val action: (() -> Unit)? = null)
+
+/** Sidebar content for one Space, flattened for a lazy list. */
+sealed interface SidebarItem {
+    val key: String
+    data class TabRow(val tab: Tab, val depth: Int, val inSplit: Boolean = false) : SidebarItem { override val key get() = "t:${tab.id}" }
+    data class FolderRow(val folder: Folder, val depth: Int, val count: Int) : SidebarItem { override val key get() = "f:${folder.id}" }
+    data class SplitRow(val groupId: String, val tabs: List<Tab>, val depth: Int) : SidebarItem { override val key get() = "s:$groupId" }
+    data object Divider : SidebarItem { override val key get() = "divider" }
+    data object NewTab : SidebarItem { override val key get() = "newtab" }
+}
+
+/**
+ * State and actions of one browser window. A window shows one Space at a time and remembers the
+ * selected tab per Space; tabs themselves are shared by all windows.
+ */
+@Stable
+class WindowController(val app: StrataApp, val windowId: String) {
+    val store = app.store
+    val engine = app.engine
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    var activity: BrowserActivity? = null
+
+    var palette by mutableStateOf<PaletteMode?>(null)
+    var paletteText by mutableStateOf("")
+    var peek by mutableStateOf<PeekState?>(null)
+    var contextMenu by mutableStateOf<Pair<TabSession, ContextInfo>?>(null)
+    var itemMenu by mutableStateOf<MenuRequest?>(null)
+    var siteControls by mutableStateOf(false)
+    var utility by mutableStateOf<Utility?>(null)
+    var studioSpaceId by mutableStateOf<String?>(null)
+    var reader by mutableStateOf<ReaderContent?>(null)
+    var findOpen by mutableStateOf(false)
+    var tabViewer by mutableStateOf(false)
+    var floatingSidebar by mutableStateOf(false)
+    var renameTarget by mutableStateOf<MenuTarget?>(null)
+    var notice by mutableStateOf<Notice?>(null)
+    var compact by mutableStateOf(false)
+    var newSpaceDialog by mutableStateOf(false)
+    var syncDialog by mutableStateOf(false)
+    val savedCollapsed = mutableStateMapOf<String, Boolean>()
+
+    init {
+        store.ensureWindow(windowId)
+    }
+
+    // ---- Queries --------------------------------------------------------------------------
+
+    fun state(): SessionState = store.current
+
+    fun window() = store.current.window(windowId) ?: store.ensureWindow(windowId)
+
+    fun currentSpace(s: SessionState = store.current): Space {
+        val w = s.window(windowId)
+        return s.space(w?.spaceId) ?: s.orderedSpaces().firstOrNull { !it.isPrivate } ?: s.spaces.first()
+    }
+
+    fun selectedTabId(spaceId: String = currentSpace().id, s: SessionState = store.current): String? =
+        s.window(windowId)?.selectedTabs?.get(spaceId)?.takeIf { s.tab(it) != null }
+
+    /** The tab that owns the address field: the selected tab, or the focused card of its split. */
+    fun focusedTabId(s: SessionState = store.current): String? {
+        val sel = selectedTabId(currentSpace(s).id, s) ?: return null
+        val group = s.split(s.tab(sel)?.splitGroupId) ?: return sel
+        return group.focusedTabId?.takeIf { it in group.tabIds } ?: sel
+    }
+
+    fun focusedSession(): TabSession? = focusedTabId()?.let { engine.session(it) }
+
+    fun searchTemplate(space: Space = currentSpace()) = app.settings.searchEngine(space.settings.searchEngine).template
+
+    fun pins(spaceId: String, s: SessionState = store.current) =
+        s.tabs.filter { it.spaceId == spaceId && it.kind == TabKind.PIN }.sortedBy { it.order }
+
+    fun sidebarItems(spaceId: String, s: SessionState, savedCollapsed: Boolean): List<SidebarItem> {
+        val out = mutableListOf<SidebarItem>()
+        val tabs = s.tabs.filter { it.spaceId == spaceId && it.kind != TabKind.PIN }
+        val folders = s.folders.filter { it.spaceId == spaceId }
+        val emittedSplits = mutableSetOf<String>()
+
+        fun emit(parent: String?, saved: Boolean, depth: Int) {
+            val childFolders = folders.filter { it.parentId == parent && it.saved == saved }
+            val childTabs = tabs.filter { it.folderId == parent && (it.kind == TabKind.SAVED) == saved }
+            val combined = (childFolders.map { it.order to (it as Any) } + childTabs.map { it.order to (it as Any) })
+                .sortedWith(compareBy({ it.first }, { (it.second as? Tab)?.createdAt ?: 0 }))
+            for ((_, item) in combined) {
+                when (item) {
+                    is Folder -> {
+                        val count = countIn(item.id, tabs, folders)
+                        out += SidebarItem.FolderRow(item, depth, count)
+                        if (item.expanded) emit(item.id, saved, depth + 1)
+                    }
+                    is Tab -> {
+                        val gid = item.splitGroupId
+                        val group = s.split(gid)
+                        if (group != null) {
+                            if (gid in emittedSplits) continue
+                            emittedSplits += gid!!
+                            val members = group.tabIds.mapNotNull { id -> tabs.firstOrNull { it.id == id } }
+                            out += SidebarItem.SplitRow(group.id, members, depth)
+                        } else {
+                            out += SidebarItem.TabRow(item, depth)
+                        }
+                    }
+                }
+            }
+        }
+        if (!savedCollapsed) emit(null, saved = true, depth = 0)
+        out += SidebarItem.Divider
+        out += SidebarItem.NewTab
+        emit(null, saved = false, depth = 0)
+        return out
+    }
+
+    private fun countIn(folderId: String, tabs: List<Tab>, folders: List<Folder>): Int {
+        val ids = mutableSetOf(folderId)
+        var grew = true
+        while (grew) {
+            val more = folders.filter { it.parentId in ids && it.id !in ids }.map { it.id }
+            grew = more.isNotEmpty()
+            ids += more
+        }
+        return tabs.count { it.folderId in ids }
+    }
+
+    /** Visual order of tabs in a Space (pins first), used for next/previous and Ctrl+1..9. */
+    fun orderedTabs(spaceId: String = currentSpace().id): List<Tab> {
+        val s = store.current
+        val pins = pins(spaceId, s)
+        val rows = sidebarItems(spaceId, s, savedCollapsed = false).flatMap {
+            when (it) {
+                is SidebarItem.TabRow -> listOf(it.tab)
+                is SidebarItem.SplitRow -> it.tabs
+                else -> emptyList()
+            }
+        }
+        return pins + rows
+    }
+
+    // ---- Selection ------------------------------------------------------------------------
+
+    fun select(tabId: String) {
+        val tab = store.current.tab(tabId) ?: return
+        store.selectTab(windowId, tabId)
+        tab.splitGroupId?.let { store.focusInSplit(it, tabId) }
+        tabViewer = false
+        if (compact) floatingSidebar = false
+        if (palette == PaletteMode.NEW_TAB) palette = null
+    }
+
+    fun switchSpace(spaceId: String) {
+        val s = store.current
+        if (s.space(spaceId) == null) return
+        store.updateWindow(windowId) { it.copy(spaceId = spaceId) }
+        utility = null
+    }
+
+    fun cycleSpace(delta: Int) {
+        val spaces = store.current.orderedSpaces().filter { !it.isPrivate || it.id == currentSpace().id }
+        if (spaces.isEmpty()) return
+        val idx = spaces.indexOfFirst { it.id == currentSpace().id }
+        val next = spaces[((idx + delta) % spaces.size + spaces.size) % spaces.size]
+        switchSpace(next.id)
+    }
+
+    fun selectSpaceIndex(index: Int) {
+        store.current.orderedSpaces().filter { !it.isPrivate }.getOrNull(index)?.let { switchSpace(it.id) }
+    }
+
+    fun cycleTab(delta: Int) {
+        val tabs = orderedTabs()
+        if (tabs.isEmpty()) return
+        val idx = tabs.indexOfFirst { it.id == selectedTabId() }
+        val next = tabs[((idx + delta) % tabs.size + tabs.size) % tabs.size]
+        select(next.id)
+    }
+
+    fun selectTabIndex(index: Int) {
+        val tabs = orderedTabs()
+        val tab = if (index == 8) tabs.lastOrNull() else tabs.getOrNull(index)
+        tab?.let { select(it.id) }
+    }
+
+    /** Most recently used tab other than the current one (Ctrl+Tab). */
+    fun selectRecentTab() {
+        val sel = selectedTabId()
+        store.current.tabsIn(currentSpace().id).filter { it.id != sel }.maxByOrNull { it.lastActiveAt }?.let { select(it.id) }
+    }
+
+    // ---- Opening --------------------------------------------------------------------------
+
+    fun newTab() {
+        if (compact) {
+            val tab = store.openTab(currentSpace().id, Urls.NEW_TAB, TabKind.TEMP, nextToOpener = false)
+            select(tab.id)
+        }
+        paletteText = ""
+        palette = PaletteMode.NEW_TAB
+    }
+
+    fun editAddress() {
+        paletteText = focusedSession()?.url?.takeIf { it != Urls.NEW_TAB } ?: ""
+        palette = PaletteMode.EDIT
+    }
+
+    /** Opens what the user typed or picked. */
+    fun open(input: String, where: OpenIn = OpenIn.CURRENT, space: Space = currentSpace()) {
+        val url = Urls.fixup(input, searchTemplate(space))
+        val current = focusedTabId()
+        palette = null
+        when (where) {
+            OpenIn.CURRENT -> {
+                val tab = store.current.tab(current)
+                if (tab == null || tab.spaceId != space.id) openNew(url, space, select = true)
+                else engine.load(tab.id, url).also { store.updateTab(tab.id) { it.copy(url = url) } }
+            }
+            OpenIn.NEW_TAB -> openNew(url, space, select = true)
+            OpenIn.BACKGROUND -> openNew(url, space, select = false)
+            OpenIn.SPLIT -> {
+                val t = openNew(url, space, select = false)
+                current?.let { splitWith(it, t.id) } ?: select(t.id)
+            }
+            OpenIn.PEEK -> peekUrl(url, current?.let { engine.session(it) })
+            OpenIn.NEW_WINDOW -> {
+                val t = store.openTab(space.id, url)
+                activity?.openWindow(t.id)
+            }
+        }
+    }
+
+    /** New-tab palette commit: reuse the empty Start Page tab when there is one. */
+    fun openFromNewTab(input: String, where: OpenIn) {
+        val sel = store.current.tab(selectedTabId())
+        if (where == OpenIn.CURRENT && sel != null && sel.url == Urls.NEW_TAB && !engine.isLoaded(sel.id)) {
+            val url = Urls.fixup(input, searchTemplate())
+            palette = null
+            store.updateTab(sel.id) { it.copy(url = url) }
+            engine.session(sel.id).url = url
+            engine.load(sel.id, url)
+            return
+        }
+        open(input, if (where == OpenIn.CURRENT) OpenIn.NEW_TAB else where)
+    }
+
+    fun openNew(url: String, space: Space = currentSpace(), select: Boolean = true, opener: String? = null): Tab {
+        val settings = app.settings.current
+        val tab = store.openTab(space.id, url, TabKind.TEMP, openerId = opener, nextToOpener = opener != null || !settings.newTabsAtTop)
+        if (select) select(tab.id) else notice = Notice("Opened in background", "Show") { select(tab.id) }
+        return tab
+    }
+
+    fun peekUrl(url: String, source: TabSession?) {
+        val space = source?.let { store.current.space(store.current.tab(it.tabId)?.spaceId) } ?: currentSpace()
+        val host = activity ?: return
+        peek?.let { engine.discardPeek(it.session.tabId) }
+        val s = engine.createPeek(space.id, url, host)
+        peek = PeekState(s, source?.tabId, space.id)
+    }
+
+    fun closePeek() {
+        peek?.let { engine.discardPeek(it.session.tabId) }
+        peek = null
+    }
+
+    fun promotePeek(spaceId: String? = null) {
+        val p = peek ?: return
+        val id = engine.promotePeek(p.session.tabId, spaceId ?: p.spaceId)
+        peek = null
+        if (id != null) {
+            val tab = store.current.tab(id)
+            if (tab != null && tab.spaceId != currentSpace().id) switchSpace(tab.spaceId)
+            select(id)
+        }
+    }
+
+    fun onTabOpenedFromPage(tabId: String, background: Boolean) {
+        if (!background) select(tabId)
+        else notice = Notice("Opened in background", "Show") { select(tabId) }
+    }
+
+    // ---- Closing --------------------------------------------------------------------------
+
+    fun close(tabId: String) {
+        val s = store.current
+        val tab = s.tab(tabId) ?: return
+        val wasSelected = selectedTabId(tab.spaceId) == tabId || focusedTabId() == tabId
+        val order = orderedTabs(tab.spaceId)
+        val idx = order.indexOfFirst { it.id == tabId }
+        if (tab.kind == TabKind.TEMP) {
+            app.closeTab(tabId)
+            if (wasSelected) {
+                val opener = tab.openerId?.let { store.current.tab(it) }
+                val candidates = orderedTabs(tab.spaceId).filter { it.kind == TabKind.TEMP }
+                val next = opener?.takeIf { it.spaceId == tab.spaceId }
+                    ?: candidates.getOrNull(candidates.indexOfFirst { o -> order.indexOf(o) > idx }.takeIf { it >= 0 } ?: candidates.lastIndex)
+                if (next != null) select(next.id) else store.clearSelection(windowId, tab.spaceId)
+            }
+            notice = Notice("Tab archived", "Undo") { reopenClosed() }
+        } else {
+            // Pins and saved tabs unload and return to their home URL.
+            app.closeTab(tabId)
+            if (wasSelected) store.clearSelection(windowId, tab.spaceId)
+        }
+    }
+
+    fun closeFocused() {
+        peek?.let { closePeek(); return }
+        focusedTabId()?.let { close(it) }
+    }
+
+    fun unload(tabId: String) {
+        engine.unload(tabId)
+    }
+
+    fun delete(tabId: String) {
+        val wasSelected = selectedTabId() == tabId
+        app.deleteTab(tabId)
+        if (wasSelected) store.clearSelection(windowId, currentSpace().id)
+        notice = Notice("Tab deleted", "Undo") { reopenClosed() }
+    }
+
+    fun reopenClosed() {
+        val space = currentSpace()
+        val last = app.history.lastArchived(space.id) ?: return
+        restoreArchived(last.id)
+    }
+
+    fun restoreArchived(id: String) {
+        val item = app.history.archived(null, limit = 500).firstOrNull { it.id == id } ?: return
+        val space = store.current.space(item.spaceId) ?: currentSpace()
+        val tab = store.openTab(space.id, item.url, TabKind.TEMP, title = item.title, nextToOpener = false)
+        app.history.removeArchived(id)
+        if (space.id != currentSpace().id) switchSpace(space.id)
+        select(tab.id)
+    }
+
+    /** Archives every current tab except the shown one (and its split partners). */
+    fun clearOtherTabs(spaceId: String = currentSpace().id, all: Boolean = false) {
+        val s = store.current
+        val keep = mutableSetOf<String>()
+        if (!all) {
+            selectedTabId(spaceId)?.let { sel ->
+                keep += sel
+                s.split(s.tab(sel)?.splitGroupId)?.tabIds?.let { keep += it }
+            }
+        }
+        val victims = s.tabsIn(spaceId).filter { it.kind == TabKind.TEMP && it.id !in keep }
+        if (victims.isEmpty()) return
+        victims.forEach { t ->
+            s.space(spaceId)?.takeIf { !it.isPrivate }?.let { app.history.archiveTab(t, it.storageId) }
+            engine.close(t.id)
+        }
+        val snapshot = victims
+        store.removeTabs(victims.map { it.id }.toSet())
+        if (all) store.clearSelection(windowId, spaceId)
+        notice = Notice("${snapshot.size} tabs cleared", "Undo") {
+            store.update { st -> st.copy(tabs = st.tabs + snapshot.filter { st.tab(it.id) == null }.map { it.copy(splitGroupId = null) }) }
+            snapshot.forEach { app.history.removeArchived(it.id) }
+        }
+    }
+
+    // ---- Organizing -----------------------------------------------------------------------
+
+    fun pin(tabId: String) = store.moveTab(tabId, TabKind.PIN, null)
+    fun unpin(tabId: String) = store.moveTab(tabId, TabKind.SAVED, null)
+    fun save(tabId: String, folderId: String? = null) = store.moveTab(tabId, TabKind.SAVED, folderId)
+    fun unsave(tabId: String) = store.moveTab(tabId, TabKind.TEMP, null)
+
+    fun togglePin(tabId: String) {
+        val tab = store.current.tab(tabId) ?: return
+        if (tab.kind == TabKind.PIN) unpin(tabId) else pin(tabId)
+    }
+
+    fun moveToSpace(tabId: String, spaceId: String) {
+        val tab = store.current.tab(tabId) ?: return
+        if (tab.spaceId == spaceId) return
+        val target = store.current.space(spaceId) ?: return
+        val sourceSpace = store.current.space(tab.spaceId)
+        val wasSelected = selectedTabId(tab.spaceId) == tabId
+        // A different storage partition means the page must reload in the new profile.
+        if (sourceSpace?.storageId != target.storageId) engine.unload(tabId)
+        store.moveTab(tabId, if (tab.kind == TabKind.PIN) TabKind.PIN else tab.kind, null, spaceId = spaceId)
+        if (wasSelected) {
+            store.clearSelection(windowId, tab.spaceId)
+            switchSpace(spaceId)
+            select(tabId)
+        }
+    }
+
+    fun newFolder(saved: Boolean, parentId: String? = null, withTab: String? = null): Folder {
+        val f = store.createFolder(currentSpace().id, "New Folder", parentId).let { f ->
+            store.updateFolder(f.id) { it.copy(saved = saved) }
+            f.copy(saved = saved)
+        }
+        withTab?.let { store.moveTab(it, if (saved) TabKind.SAVED else TabKind.TEMP, f.id) }
+        renameTarget = MenuTarget.FolderItem(f.id)
+        return f
+    }
+
+    fun moveToFolder(tabId: String, folderId: String?) {
+        val folder = store.current.folder(folderId)
+        val kind = when {
+            folder == null -> store.current.tab(tabId)?.kind ?: TabKind.TEMP
+            folder.saved -> TabKind.SAVED
+            else -> TabKind.TEMP
+        }
+        store.moveTab(tabId, kind, folderId)
+    }
+
+    fun collapseAllFolders() {
+        val spaceId = currentSpace().id
+        store.update { s -> s.copy(folders = s.folders.map { if (it.spaceId == spaceId) it.copy(expanded = false) else it }) }
+    }
+
+    fun splitWith(a: String, b: String) {
+        val s = store.current
+        val existing = s.split(s.tab(a)?.splitGroupId)
+        val group = if (existing != null && existing.tabIds.size < 4) {
+            store.addToSplit(existing.id, b); store.current.split(store.current.tab(a)?.splitGroupId)
+        } else store.createSplit(listOf(a, b))
+        select(a)
+        group?.let { store.focusInSplit(it.id, b) }
+    }
+
+    fun splitWithNext(tabId: String) {
+        val tabs = orderedTabs()
+        val idx = tabs.indexOfFirst { it.id == tabId }
+        val next = tabs.getOrNull(idx + 1) ?: tabs.getOrNull(idx - 1) ?: return
+        splitWith(tabId, next.id)
+    }
+
+    fun focusSplitCard(delta: Int) {
+        val s = store.current
+        val group = s.split(s.tab(selectedTabId())?.splitGroupId) ?: return
+        val idx = group.tabIds.indexOf(focusedTabId())
+        val next = group.tabIds[((idx + delta) % group.tabIds.size + group.tabIds.size) % group.tabIds.size]
+        store.focusInSplit(group.id, next)
+    }
+
+    fun moveSplitCard(delta: Int) {
+        val s = store.current
+        val focused = focusedTabId() ?: return
+        val group = s.split(s.tab(focused)?.splitGroupId) ?: return
+        val ids = group.tabIds.toMutableList()
+        val idx = ids.indexOf(focused)
+        val to = (idx + delta).coerceIn(0, ids.lastIndex)
+        if (idx == to) return
+        ids.removeAt(idx); ids.add(to, focused)
+        store.update { st -> st.copy(splits = st.splits.map { if (it.id == group.id) it.copy(tabIds = ids, weights = List(ids.size) { 1f }) else it }) }
+    }
+
+    fun separateSplit() {
+        val s = store.current
+        s.split(s.tab(selectedTabId())?.splitGroupId)?.let { store.dissolveSplit(it.id) }
+    }
+
+    // ---- Page actions ---------------------------------------------------------------------
+
+    fun back() { focusedTabId()?.let { engine.goBack(it) } }
+    fun forward() { focusedTabId()?.let { engine.goForward(it) } }
+    fun reload(bypass: Boolean = false) { focusedTabId()?.let { engine.reload(it, bypass) } }
+    fun stop() { focusedTabId()?.let { engine.stop(it) } }
+
+    /** Back for the system back gesture/button. Returns false when nothing could go back. */
+    fun handleBack(): Boolean {
+        when {
+            peek != null -> { closePeek(); return true }
+            contextMenu != null -> { contextMenu = null; return true }
+            palette != null -> { palette = null; return true }
+            reader != null -> { reader = null; return true }
+            siteControls -> { siteControls = false; return true }
+            utility != null -> { utility = null; return true }
+            studioSpaceId != null -> { studioSpaceId = null; return true }
+            findOpen -> { closeFind(); return true }
+            floatingSidebar -> { floatingSidebar = false; return true }
+            compact && tabViewer -> { tabViewer = false; return true }
+        }
+        val s = focusedSession() ?: return false
+        if (s.fullscreenView != null) { s.fullscreenCallback?.onCustomViewHidden(); s.fullscreenView = null; return true }
+        if (s.webView?.canGoBack() == true) { engine.goBack(s.tabId); return true }
+        val tab = store.current.tab(s.tabId)
+        if (tab?.openerId != null && tab.kind == TabKind.TEMP && store.current.tab(tab.openerId) != null) {
+            val opener = tab.openerId
+            close(tab.id)
+            select(opener)
+            return true
+        }
+        if (compact) { tabViewer = true; return true }
+        return false
+    }
+
+    fun openFind() { findOpen = true }
+    fun closeFind() {
+        findOpen = false
+        focusedTabId()?.let { engine.find(it, null) }
+    }
+
+    fun zoom(delta: Int) {
+        val id = focusedTabId() ?: return
+        val steps = ZOOM_STEPS
+        val current = engine.session(id).zoom
+        val next = when {
+            delta == 0 -> app.settings.current.defaultZoom
+            delta > 0 -> steps.firstOrNull { it > current } ?: steps.last()
+            else -> steps.lastOrNull { it < current } ?: steps.first()
+        }
+        engine.setZoom(id, next)
+    }
+
+    fun copyLink(markdown: Boolean = false, tabId: String? = focusedTabId()) {
+        val s = tabId?.let { engine.session(it) } ?: return
+        val url = s.url
+        val text = if (markdown) Urls.markdownLink(s.title, url) else url
+        copy(text, if (markdown) "Copied as Markdown" else "Link copied")
+    }
+
+    fun copy(text: String, message: String = "Copied") {
+        val cm = app.getSystemService(ClipboardManager::class.java)
+        cm.setPrimaryClip(ClipData.newPlainText("Strata", text))
+        notice = Notice(message)
+    }
+
+    fun share(url: String? = focusedSession()?.url, title: String? = focusedSession()?.title) {
+        url ?: return
+        val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url).putExtra(Intent.EXTRA_SUBJECT, title)
+        activity?.startActivity(Intent.createChooser(intent, null))
+    }
+
+    fun print() {
+        val s = focusedSession() ?: return
+        val wv = s.webView ?: return
+        val act = activity ?: return
+        val pm = act.getSystemService(Context.PRINT_SERVICE) as PrintManager
+        val name = s.title.ifBlank { "Page" }
+        pm.print(name, wv.createPrintDocumentAdapter(name), PrintAttributes.Builder().build())
+    }
+
+    fun saveWebArchive() {
+        val s = focusedSession() ?: return
+        val wv = s.webView ?: return
+        val dir = app.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: app.filesDir
+        val name = (s.title.ifBlank { Urls.displayHost(s.url) }).replace(Regex("[^A-Za-z0-9 ._-]"), "_").take(60) + ".mht"
+        val file = java.io.File(dir, name)
+        wv.saveWebArchive(file.absolutePath, false) { path ->
+            if (path != null) scope.launch(Dispatchers.IO) {
+                val bytes = runCatching { java.io.File(path).readBytes() }.getOrNull() ?: return@launch
+                withContext(Dispatchers.Main) { app.downloads.saveBytes(bytes, name, "multipart/related") }
+            }
+        }
+    }
+
+    fun toggleReader() {
+        if (reader != null) { reader = null; return }
+        val id = focusedTabId() ?: return
+        engine.runReader(id) { raw ->
+            if (raw == null) { notice = Notice("Reader isn't available for this page"); return@runReader }
+            val json = runCatching {
+                // evaluateJavascript returns a JSON-encoded string literal.
+                val unquoted = org.json.JSONTokener(raw).nextValue() as? String ?: return@runReader
+                org.json.JSONObject(unquoted)
+            }.getOrNull() ?: return@runReader
+            reader = ReaderContent(
+                id, json.optString("title"), json.optString("byline").takeIf { it.isNotBlank() && it != "null" },
+                json.optString("content"), json.optString("site").takeIf { it.isNotBlank() && it != "null" },
+            )
+        }
+    }
+
+    fun toggleDesktop() { focusedTabId()?.let { engine.toggleDesktop(it) } }
+
+    fun blockElement() {
+        siteControls = false
+        focusedTabId()?.let { engine.startElementPicker(it) }
+    }
+
+    fun onElementPicked(selector: String, host: String) {
+        app.blocker.addCustomFilter("$host##$selector")
+        notice = Notice("Element hidden on $host")
+    }
+
+    fun siteBlockingEnabled(): Boolean {
+        val id = focusedTabId() ?: return false
+        return engine.levelFor(id, engine.session(id).url) != BlockingLevel.OFF
+    }
+
+    fun toggleSiteBlocking() {
+        val id = focusedTabId() ?: return
+        val s = engine.session(id)
+        val host = Urls.host(s.url) ?: return
+        val space = currentSpace()
+        val off = app.history.siteSettings(space.storageId, host)["blocking"] == "off"
+        app.history.setSiteSetting(space.storageId, host, "blocking", if (off) null else "off")
+        engine.reload(id)
+    }
+
+    fun clearSiteData() {
+        val s = focusedSession() ?: return
+        val host = Urls.host(s.url) ?: return
+        val space = currentSpace()
+        val cm = Profiles.cookieManager(space)
+        val cookies = cm.getCookie(s.url)
+        cookies?.split(';')?.map { it.substringBefore('=').trim() }?.forEach { name ->
+            for (domain in listOf(host, ".$host", Urls.baseDomain(host)?.let { ".$it" })) {
+                if (domain != null) cm.setCookie("https://$host", "$name=; Max-Age=0; Domain=$domain; Path=/")
+            }
+            cm.setCookie(s.url, "$name=; Max-Age=0; Path=/")
+        }
+        cm.flush()
+        app.engine.evaluate(s.tabId, "try{localStorage.clear();sessionStorage.clear();indexedDB.databases&&indexedDB.databases().then(d=>d.forEach(x=>indexedDB.deleteDatabase(x.name)))}catch(e){}")
+        notice = Notice("Cookies cleared for $host")
+        engine.reload(s.tabId)
+    }
+
+    // ---- Private browsing & windows ------------------------------------------------------
+
+    fun isPrivate(): Boolean = currentSpace().isPrivate
+
+    fun togglePrivate() {
+        val w = window()
+        if (isPrivate()) {
+            val back = w.beforePrivateSpaceId?.takeIf { store.current.space(it) != null }
+                ?: store.current.orderedSpaces().first { !it.isPrivate }.id
+            store.updateWindow(windowId) { it.copy(spaceId = back, beforePrivateSpaceId = null) }
+        } else {
+            val sp = app.privateSpace()
+            store.updateWindow(windowId) { it.copy(beforePrivateSpaceId = currentSpace().id, spaceId = sp.id) }
+            if (store.current.tabsIn(sp.id).isEmpty()) newTab()
+        }
+    }
+
+    fun newWindow(blank: Boolean = false) {
+        activity?.openWindow(null, blank)
+    }
+
+    fun toggleSidebar() {
+        if (compact) { tabViewer = !tabViewer; return }
+        val w = window()
+        if (w.sidebarVisible) store.updateWindow(windowId) { it.copy(sidebarVisible = false) }
+        else if (floatingSidebar) { floatingSidebar = false; store.updateWindow(windowId) { it.copy(sidebarVisible = true) } }
+        else store.updateWindow(windowId) { it.copy(sidebarVisible = true) }
+    }
+
+    fun toast(text: String) {
+        Toast.makeText(app, text, Toast.LENGTH_SHORT).show()
+    }
+
+    fun dispose() {
+        peek?.let { engine.discardPeek(it.session.tabId) }
+    }
+
+    companion object {
+        val ZOOM_STEPS = listOf(50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300)
+    }
+}

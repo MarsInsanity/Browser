@@ -1,0 +1,103 @@
+package app.strata.browser.util
+
+import android.net.Uri
+import android.util.Patterns
+import java.net.IDN
+import java.util.Locale
+
+/** URL helpers shared by the address field, command palette and engine. */
+object Urls {
+    const val NEW_TAB = "about:blank"
+    const val INTERNAL_SCHEME = "strata"
+
+    private val schemeRegex = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
+    private val hostLike = Regex("^(localhost|\\[[0-9a-fA-F:]+]|[\\p{L}\\p{N}-]+(\\.[\\p{L}\\p{N}-]+)+)(:\\d{1,5})?(/.*)?$")
+
+    /** Turns what the user typed into something loadable: a URL or a search. */
+    fun fixup(input: String, searchTemplate: String): String {
+        val text = input.trim()
+        if (text.isEmpty()) return NEW_TAB
+        if (text.startsWith("about:") || text.startsWith("$INTERNAL_SCHEME:")) return text
+        if (text.contains(' ') && !text.startsWith("http")) return searchUrl(text, searchTemplate)
+        if (schemeRegex.containsMatchIn(text)) {
+            val scheme = text.substringBefore(':').lowercase(Locale.ROOT)
+            if (scheme in setOf("http", "https", "file", "data", "javascript", "view-source", "content", "intent", "mailto", "tel", "geo", "market", "sms")) {
+                return text
+            }
+            // "localhost:3000" or "example.com:8080/path" look like a scheme to the regex.
+            if (hostLike.matches(text)) return "https://$text"
+            return searchUrl(text, searchTemplate)
+        }
+        if (hostLike.matches(text) || Patterns.WEB_URL.matcher(text).matches()) {
+            val local = text.startsWith("localhost") || text.startsWith("127.") || text.startsWith("192.168.") || text.startsWith("10.")
+            return (if (local) "http://" else "https://") + text
+        }
+        return searchUrl(text, searchTemplate)
+    }
+
+    fun searchUrl(query: String, template: String): String =
+        template.replace("%s", Uri.encode(query))
+
+    fun isSearchFor(url: String, template: String): String? {
+        val prefix = template.substringBefore("%s")
+        if (prefix.isEmpty() || !url.startsWith(prefix)) return null
+        val rest = url.removePrefix(prefix).substringBefore('&')
+        return runCatching { Uri.decode(rest).replace('+', ' ') }.getOrNull()
+    }
+
+    fun host(url: String?): String? {
+        if (url.isNullOrEmpty()) return null
+        return runCatching { Uri.parse(url).host?.lowercase(Locale.ROOT) }.getOrNull()
+    }
+
+    /** Host without a leading "www." for display. */
+    fun displayHost(url: String?): String {
+        val h = host(url) ?: return url.orEmpty()
+        val unicode = runCatching { IDN.toUnicode(h) }.getOrDefault(h)
+        return unicode.removePrefix("www.")
+    }
+
+    /** Short, human address for the sidebar field (host + path for non-root pages). */
+    fun displayUrl(url: String?): String {
+        if (url.isNullOrEmpty() || url == NEW_TAB) return ""
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return url
+        if (uri.scheme != "http" && uri.scheme != "https") return url
+        return displayHost(url)
+    }
+
+    fun isHttp(url: String?): Boolean =
+        url != null && (url.startsWith("http://") || url.startsWith("https://"))
+
+    fun isSecure(url: String?): Boolean = url?.startsWith("https://") == true
+
+    /** Registrable-ish domain (last two labels, or three for common second-level suffixes). */
+    fun baseDomain(host: String?): String? {
+        if (host.isNullOrEmpty()) return null
+        val parts = host.split('.')
+        if (parts.size <= 2) return host
+        val sld = setOf("co", "com", "org", "net", "gov", "ac", "edu", "ne", "or")
+        return if (parts[parts.size - 2] in sld && parts.last().length == 2) {
+            parts.takeLast(3).joinToString(".")
+        } else {
+            parts.takeLast(2).joinToString(".")
+        }
+    }
+
+    fun sameSite(a: String?, b: String?): Boolean {
+        val ha = baseDomain(host(a)) ?: return false
+        return ha == baseDomain(host(b))
+    }
+
+    fun markdownLink(title: String, url: String): String {
+        val safeTitle = title.ifBlank { displayHost(url) }.replace("[", "\\[").replace("]", "\\]")
+        return "[$safeTitle](${url.replace(")", "%29")})"
+    }
+
+    fun originOf(url: String?): String? {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return null
+        val scheme = uri.scheme ?: return null
+        val host = uri.host ?: return null
+        val port = if (uri.port != -1) ":${uri.port}" else ""
+        return "$scheme://$host$port"
+    }
+}

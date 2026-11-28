@@ -1,0 +1,273 @@
+package app.strata.browser.ui
+
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import app.strata.browser.data.SidebarEdge
+import app.strata.browser.ui.command.CommandPalette
+import app.strata.browser.ui.compact.CompactLayout
+import app.strata.browser.ui.components.TextInputDialog
+import app.strata.browser.ui.overlays.PageContextMenu
+import app.strata.browser.ui.overlays.PeekOverlay
+import app.strata.browser.ui.overlays.ReaderOverlay
+import app.strata.browser.ui.page.PageArea
+import app.strata.browser.ui.sidebar.Sidebar
+import app.strata.browser.ui.site.SiteControls
+import app.strata.browser.ui.studio.NewSpaceDialog
+import app.strata.browser.ui.studio.StudioOverlay
+import app.strata.browser.ui.sync.SyncDialog
+import app.strata.browser.ui.theme.LocalAppSettings
+import app.strata.browser.ui.theme.LocalMetrics
+import app.strata.browser.ui.theme.LocalSpaceColors
+import app.strata.browser.ui.theme.Metrics
+import app.strata.browser.ui.theme.SpaceThemes
+import app.strata.browser.ui.theme.StrataTheme
+import app.strata.browser.ui.theme.SystemBars
+import app.strata.browser.ui.theme.backgroundBrush
+import kotlinx.coroutines.delay
+
+@Composable
+fun BrowserScreen(c: WindowController) {
+    val settings by c.app.settings.state.collectAsState()
+    val state by c.store.state.collectAsState()
+    val space = c.currentSpace(state)
+    val colors = remember(space.theme, settings.followSpaceAccent, settings.customAccent) {
+        SpaceThemes.resolve(space.theme, if (!settings.followSpaceAccent) settings.customAccent else null)
+    }
+    StrataTheme(settings) {
+        CompositionLocalProvider(LocalSpaceColors provides colors, LocalMetrics provides Metrics.from(settings)) {
+            SystemBars(lightIcons = colors.lightContent)
+            BoxWithConstraints(Modifier.fillMaxSize().background(colors.backgroundBrush())) {
+                val compact = settings.compactLayout || maxWidth < 600.dp
+                SideEffect { c.compact = compact }
+                if (compact) CompactLayout(c) else WideLayout(c, maxWidth)
+                PageContextMenu(c)
+                PeekOverlay(c)
+                CommandPalette(c)
+                SiteControls(c)
+                StudioOverlay(c)
+                NewSpaceDialog(c)
+                ReaderOverlay(c)
+                SyncDialog(c)
+                RenameDialog(c)
+                NoticeBar(c, Modifier.align(Alignment.BottomCenter))
+                FullscreenLayer(c)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WideLayout(c: WindowController, width: Dp) {
+    val settings = LocalAppSettings.current
+    val metrics = LocalMetrics.current
+    val state by c.store.state.collectAsState()
+    val window = state.window(c.windowId)
+    val sidebarWidth = metrics.sidebarWidth
+    val fits = width - sidebarWidth >= 320.dp
+    val docked = window?.sidebarVisible != false && fits
+    val left = settings.sidebarEdge == SidebarEdge.LEFT
+    val b = metrics.border
+    Box(Modifier.fillMaxSize().systemBarsPadding()) {
+        Row(Modifier.fillMaxSize()) {
+            if (docked && left) SidebarWithHandle(c, sidebarWidth, left)
+            val pageShape = RoundedCornerShape(if (b > 0.dp) metrics.pageCorner else 0.dp)
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(
+                        top = b, bottom = b,
+                        start = if (docked && left) 0.dp else b,
+                        end = if (docked && !left) 0.dp else b,
+                    )
+                    .then(if (b > 0.dp) Modifier.shadow(7.dp, pageShape, ambientColor = Color.Black.copy(alpha = 0.11f), spotColor = Color.Black.copy(alpha = 0.11f)) else Modifier)
+                    .clip(pageShape),
+            ) {
+                PageArea(c, Modifier.fillMaxSize())
+            }
+            if (docked && !left) SidebarWithHandle(c, sidebarWidth, left)
+        }
+        if (!docked) {
+            // Hover the window edge with a pointer to reveal the sidebar as a floating card.
+            Box(
+                Modifier
+                    .align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
+                    .width(10.dp)
+                    .fillMaxHeight()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val e = awaitPointerEvent()
+                                if (e.type == PointerEventType.Enter) c.floatingSidebar = true
+                            }
+                        }
+                    },
+            )
+            AnimatedVisibility(
+                c.floatingSidebar || (window?.sidebarVisible != false && !fits),
+                Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd),
+                enter = slideInHorizontally(tween(210)) { if (left) -it else it } + fadeIn(),
+                exit = slideOutHorizontally(tween(220)) { if (left) -it else it } + fadeOut(),
+            ) {
+                val colors = LocalSpaceColors.current
+                Box(
+                    Modifier
+                        .padding(8.dp)
+                        .width(sidebarWidth)
+                        .fillMaxHeight()
+                        .shadow(28.dp, RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(colors.backgroundBrush())
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val e = awaitPointerEvent()
+                                    if (e.type == PointerEventType.Exit && window?.sidebarVisible == false) c.floatingSidebar = false
+                                }
+                            }
+                        },
+                ) {
+                    Sidebar(c, Modifier.fillMaxSize())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SidebarWithHandle(c: WindowController, width: Dp, left: Boolean) {
+    val density = LocalDensity.current
+    var dragWidth by remember(width) { mutableFloatStateOf(width.value) }
+    Box(Modifier.width(dragWidth.dp).fillMaxHeight()) {
+        Sidebar(c, Modifier.fillMaxSize())
+        Box(
+            Modifier
+                .align(if (left) Alignment.CenterEnd else Alignment.CenterStart)
+                .width(10.dp)
+                .fillMaxHeight()
+                .pointerHoverIcon(PointerIcon(android.view.PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW))
+                .pointerInput(left) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = { c.app.settings.update { it.copy(sidebarWidthDp = dragWidth.toInt().coerceIn(164, 380)) } },
+                    ) { change, dx ->
+                        change.consume()
+                        val d = with(density) { dx.toDp().value }
+                        dragWidth = (dragWidth + if (left) d else -d).coerceIn(164f, 380f)
+                    }
+                },
+        )
+    }
+}
+
+@Composable
+private fun NoticeBar(c: WindowController, modifier: Modifier) {
+    val notice = c.notice
+    LaunchedEffect(notice?.id) {
+        if (notice != null) {
+            delay(if (notice.action != null) 5000 else 2200)
+            if (c.notice?.id == notice.id) c.notice = null
+        }
+    }
+    AnimatedVisibility(notice != null, modifier.navigationBarsPadding().padding(bottom = if (c.compact) 72.dp else 20.dp),
+        enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+        val n = notice ?: return@AnimatedVisibility
+        Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 10.dp, color = Color(0xFF28251F), modifier = Modifier.widthIn(max = 460.dp).padding(horizontal = 16.dp)) {
+            Row(Modifier.padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(n.text, color = Color(0xFFFFFDF7), modifier = Modifier.padding(vertical = 12.dp).weight(1f, fill = false))
+                if (n.action != null && n.actionLabel != null) {
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = { c.notice = null; n.action.invoke() }) { Text(n.actionLabel, color = Color(0xFFF2C14E)) }
+                } else Spacer(Modifier.width(10.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RenameDialog(c: WindowController) {
+    val target = c.renameTarget ?: return
+    val s = c.store.current
+    when (target) {
+        is MenuTarget.TabItem -> {
+            val tab = s.tab(target.id) ?: return
+            TextInputDialog("Rename Tab", tab.customTitle ?: tab.title, label = "Title", onDismiss = { c.renameTarget = null }) { c.store.renameTab(tab.id, it) }
+        }
+        is MenuTarget.FolderItem -> {
+            val folder = s.folder(target.id) ?: return
+            TextInputDialog("Rename Folder", folder.name, onDismiss = { c.renameTarget = null }) { v -> c.store.updateFolder(folder.id) { it.copy(name = v.ifBlank { "Folder" }) } }
+        }
+        is MenuTarget.SpaceItem -> {
+            val space = s.space(target.id) ?: return
+            TextInputDialog("Rename Space", space.name, onDismiss = { c.renameTarget = null }) { v -> c.store.updateSpace(space.id) { it.copy(name = v.ifBlank { "Space" }) } }
+        }
+    }
+}
+
+/** Fullscreen video (and other custom views) cover the whole window. */
+@Composable
+private fun FullscreenLayer(c: WindowController) {
+    val id = c.focusedTabId() ?: return
+    val session = c.engine.session(id)
+    val view = session.fullscreenView
+    LaunchedEffect(view) { c.activity?.setFullscreenMode(view != null) }
+    if (view == null) return
+    AndroidView(
+        factory = { ctx ->
+            FrameLayout(ctx).apply {
+                setBackgroundColor(android.graphics.Color.BLACK)
+                (view.parent as? ViewGroup)?.removeView(view)
+                addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            }
+        },
+        onRelease = { frame -> frame.removeAllViews() },
+        modifier = Modifier.fillMaxSize(),
+    )
+}

@@ -1,0 +1,214 @@
+package app.strata.browser.ui.site
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.strata.browser.model.TabKind
+import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.components.Favicon
+import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.theme.LocalSpaceColors
+import app.strata.browser.util.Urls
+
+@Composable
+fun SiteControls(c: WindowController) {
+    if (!c.siteControls) return
+    val session = c.focusedSession() ?: run { c.siteControls = false; return }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (c.compact) 0.28f else 0.0f)).browserClickable({ c.siteControls = false }),
+        contentAlignment = if (c.compact) Alignment.BottomCenter else Alignment.TopStart,
+    ) {
+        Surface(
+            Modifier
+                .padding(start = if (c.compact) 0.dp else 12.dp, top = if (c.compact) 0.dp else 52.dp)
+                .widthIn(max = if (c.compact) 640.dp else 340.dp)
+                .fillMaxWidth()
+                .heightIn(max = 640.dp)
+                .browserClickable({}),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = if (c.compact) 0.dp else 24.dp, bottomEnd = if (c.compact) 0.dp else 24.dp),
+            shadowElevation = 14.dp,
+            color = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp).navigationBarsPadding()) {
+                Content(c, session)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Content(c: WindowController, session: app.strata.browser.engine.TabSession) {
+    val colors = LocalSpaceColors.current
+    val url = session.url
+    val host = Urls.displayHost(url)
+    val tab = c.store.current.tab(session.tabId)
+    var refresh by remember { mutableIntStateOf(0) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Favicon(url, session.favicon, 32.dp, colors.accent)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(host.ifBlank { "New Tab" }, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val secure = Urls.isSecure(url)
+                Icon(if (secure) Icons.Rounded.Lock else Icons.Rounded.LockOpen, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(4.dp))
+                Text(if (secure) "Connection is secure" else "Connection is not secure", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Tile(Icons.Rounded.Link, "Copy Link", Modifier.weight(1f)) { c.copyLink(); c.siteControls = false }
+        Tile(Icons.Rounded.Share, "Share", Modifier.weight(1f)) { c.share(); c.siteControls = false }
+        Tile(Icons.Rounded.PushPin, if (tab?.kind == TabKind.PIN) "Unpin" else "Pin Tab", Modifier.weight(1f)) { tab?.let { c.togglePin(it.id) }; c.siteControls = false }
+        Tile(Icons.Rounded.Search, "Find", Modifier.weight(1f)) { c.siteControls = false; c.openFind() }
+    }
+    Spacer(Modifier.height(12.dp))
+    // Ads and trackers
+    val enabled = remember(refresh, url) { c.siteBlockingEnabled() }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Shield, null, tint = if (enabled) colors.accent else MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(if (enabled) "Blocking on $host" else "Allowed on $host", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (enabled) "${session.blocked} ads and trackers blocked · ${c.engine.levelFor(session.tabId, url).name.lowercase().replaceFirstChar { it.uppercase() }}"
+                else "Ads and trackers are allowed on this site",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(enabled, { c.toggleSiteBlocking(); refresh++ })
+    }
+    Spacer(Modifier.height(10.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Toggle(Icons.Rounded.ChromeReaderMode, "Reader", c.reader != null, Modifier.weight(1f)) { c.siteControls = false; c.toggleReader() }
+        Toggle(Icons.Rounded.DesktopWindows, "Desktop Site", session.desktop, Modifier.weight(1f)) { c.toggleDesktop(); c.siteControls = false }
+        Toggle(Icons.Rounded.HideSource, "Block Element", false, Modifier.weight(1f)) { c.blockElement() }
+    }
+    Spacer(Modifier.height(10.dp))
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Zoom", Modifier.padding(start = 8.dp).weight(1f), fontSize = 14.sp)
+        app.strata.browser.ui.components.ChromeButton(Icons.Rounded.Remove, "Zoom out", { c.zoom(-1) }, tint = MaterialTheme.colorScheme.onSurface)
+        Text("${session.zoom}%", Modifier.width(56.dp).browserClickable({ c.zoom(0) }), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+        app.strata.browser.ui.components.ChromeButton(Icons.Rounded.Add, "Zoom in", { c.zoom(1) }, tint = MaterialTheme.colorScheme.onSurface)
+    }
+    Spacer(Modifier.height(10.dp))
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        ActionRow(Icons.Rounded.Code, "Copy Link as Markdown") { c.copyLink(markdown = true); c.siteControls = false }
+        ActionRow(Icons.Rounded.Print, "Print or Save as PDF…") { c.siteControls = false; c.print() }
+        ActionRow(Icons.Rounded.SaveAlt, "Save Web Archive") { c.siteControls = false; c.saveWebArchive() }
+        ActionRow(Icons.Rounded.ContentCopy, "Duplicate Tab") { c.siteControls = false; tab?.let { t -> c.store.duplicateTab(t.id)?.let { c.select(it.id) } } }
+        ActionRow(Icons.Rounded.Archive, "Archive Tab") { c.siteControls = false; tab?.let { c.close(it.id) } }
+        ActionRow(Icons.Rounded.Refresh, "Reload (Ignore Cache)") { c.siteControls = false; c.reload(bypass = true) }
+        ActionRow(Icons.Rounded.Cookie, "Clear Cookies and Site Data") { c.siteControls = false; c.clearSiteData() }
+        ActionRow(Icons.Rounded.AppShortcut, "Add to Home Screen") { c.siteControls = false; c.activity?.addToHomeScreen(session) }
+    }
+    SitePermissions(c, session)
+}
+
+@Composable
+private fun SitePermissions(c: WindowController, session: app.strata.browser.engine.TabSession) {
+    val host = Urls.host(session.url) ?: return
+    val space = c.currentSpace()
+    var version by remember { mutableIntStateOf(0) }
+    val saved = remember(version, host) { c.app.history.siteSettings(space.storageId, host) }
+    val keys = listOf("camera" to "Camera", "microphone" to "Microphone", "location" to "Location", "popups" to "Pop-ups")
+    Spacer(Modifier.height(12.dp))
+    Text("PERMISSIONS", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        for ((key, label) in keys) {
+            val value = saved[key]
+            Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f), fontSize = 14.sp)
+                val next = when (value) { null -> "allow"; "allow" -> "deny"; else -> null }
+                Text(
+                    when (value) { "allow" -> "Allow"; "deny" -> "Block"; else -> if (key == "popups") "Default (Block)" else "Ask" },
+                    color = MaterialTheme.colorScheme.primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).browserClickable({
+                        c.app.history.setSiteSetting(space.storageId, host, key, next); version++
+                    }).padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tile(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.height(66.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).browserClickable(onClick, label = label),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, null, Modifier.size(21.dp))
+        Spacer(Modifier.height(4.dp))
+        Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun Toggle(icon: ImageVector, label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val colors = LocalSpaceColors.current
+    Column(
+        modifier.height(72.dp).clip(RoundedCornerShape(14.dp))
+            .background(if (on) colors.accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+            .browserClickable(onClick, label = label),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, null, Modifier.size(21.dp))
+        Spacer(Modifier.height(4.dp))
+        Text(label, fontSize = 11.sp, maxLines = 1)
+        Text(if (on) "On" else "Off", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ActionRow(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(46.dp).browserClickable(onClick, label = label).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(12.dp))
+        Text(label, fontSize = 14.sp)
+    }
+}

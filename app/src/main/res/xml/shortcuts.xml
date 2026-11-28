@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="new_tab" android:enabled="true" android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutShortLabel="@string/new_tab">
+        <intent android:action="app.strata.browser.NEW_TAB"
+            android:targetPackage="app.strata.browser" android:targetClass="app.strata.browser.BrowserActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="new_window" android:enabled="true" android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutShortLabel="@string/new_window">
+        <intent android:action="app.strata.browser.NEW_WINDOW"
+            android:targetPackage="app.strata.browser" android:targetClass="app.strata.browser.BrowserActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="private" android:enabled="true" android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutShortLabel="@string/private_browsing">
+        <intent android:action="app.strata.browser.PRIVATE"
+            android:targetPackage="app.strata.browser" android:targetClass="app.strata.browser.BrowserActivity" />
+    </shortcut>
+</shortcuts>

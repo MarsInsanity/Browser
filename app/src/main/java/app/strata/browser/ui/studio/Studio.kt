@@ -1,0 +1,410 @@
+package app.strata.browser.ui.studio
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.strata.browser.data.SearchEngines
+import app.strata.browser.model.BlockingLevel
+import app.strata.browser.model.Space
+import app.strata.browser.model.SpaceTheme
+import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.components.ConfirmDialog
+import app.strata.browser.ui.components.SpaceIcon
+import app.strata.browser.ui.components.Symbols
+import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.theme.Palettes
+import app.strata.browser.ui.theme.SpaceThemes
+import app.strata.browser.ui.theme.backgroundBrush
+
+private val EMOJI = listOf("🏠", "💼", "🎓", "🎨", "🧪", "🎮", "🎵", "📚", "✈️", "🛒", "💰", "📰", "🌿", "🔥", "⭐", "🌙", "☀️", "🚀", "❤️", "🐾", "☕", "🏋️", "🧘", "🍳", "🔒", "🧠", "💡", "📷", "🎬", "⚽", "🌊", "🏔️")
+
+@Composable
+fun StudioOverlay(c: WindowController) {
+    val id = c.studioSpaceId ?: return
+    val state by c.store.state.collectAsState()
+    val space = state.space(id) ?: run { c.studioSpaceId = null; return }
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)).browserClickable({ c.studioSpaceId = null }),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            Modifier.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 720.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 860.dp).browserClickable({}),
+            shape = RoundedCornerShape(if (c.compact) 0.dp else 24.dp),
+            shadowElevation = 18.dp,
+        ) {
+            StudioContent(c, space)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StudioContent(c: WindowController, space: Space) {
+    var tab by remember { mutableIntStateOf(0) }
+    var editing by remember { mutableStateOf<String?>(null) } // "bg0".."bg2", "accent"
+    var confirmDelete by remember { mutableStateOf(false) }
+    val theme = space.theme
+    val resolved = SpaceThemes.resolve(theme)
+    fun setTheme(t: SpaceTheme) = c.store.updateSpace(space.id) { it.copy(theme = t) }
+
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        // Stage
+        Box(Modifier.fillMaxWidth().height(170.dp).background(resolved.backgroundBrush()), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(72.dp).clip(RoundedCornerShape(22.dp)).background(resolved.content.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                    SpaceIcon(space.icon, space.name, 48.dp, resolved.content)
+                }
+                Spacer(Modifier.height(10.dp))
+                Box(Modifier.clip(RoundedCornerShape(14.dp)).background(resolved.accent).padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    Text(space.name, color = resolved.onAccent, fontWeight = FontWeight.Bold)
+                }
+            }
+            Row(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                TextButton(onClick = {
+                    val p = Palettes.all.random()
+                    setTheme(Palettes.themeFor(p).copy(pattern = theme.pattern))
+                }) { Text("Shuffle", color = resolved.content) }
+                TextButton(onClick = { c.studioSpaceId = null }) { Text("Done", color = resolved.content, fontWeight = FontWeight.Bold) }
+            }
+        }
+        Column(Modifier.padding(20.dp)) {
+            OutlinedTextField(space.name, { v -> c.store.updateSpace(space.id) { it.copy(name = v.take(40)) } }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(14.dp))
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf("Appearance", "Browsing", "Privacy").forEachIndexed { i, label ->
+                    SegmentedButton(selected = tab == i, onClick = { tab = i }, shape = SegmentedButtonDefaults.itemShape(i, 3)) { Text(label) }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            when (tab) {
+                0 -> {
+                    Label("Colors")
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        theme.background.forEachIndexed { i, color ->
+                            Well("Background ${if (theme.background.size > 1) i + 1 else ""}".trim(), Color(color), editing == "bg$i") { editing = if (editing == "bg$i") null else "bg$i" }
+                        }
+                        if (theme.background.size < 3) {
+                            Box(Modifier.size(40.dp).clip(CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape).browserClickable({
+                                setTheme(theme.copy(background = theme.background + theme.background.last(), paletteId = null))
+                            }), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Add, "Add gradient stop") }
+                        }
+                        if (theme.background.size > 1) {
+                            Box(Modifier.size(40.dp).clip(CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape).browserClickable({
+                                setTheme(theme.copy(background = theme.background.dropLast(1), paletteId = null)); editing = null
+                            }), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Remove, "Remove gradient stop") }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Well("Accent", Color(theme.accent.first()), editing == "accent") { editing = if (editing == "accent") null else "accent" }
+                    }
+                    editing?.let { which ->
+                        val current = if (which == "accent") theme.accent.first() else theme.background[which.removePrefix("bg").toInt().coerceAtMost(theme.background.lastIndex)]
+                        ColorPicker(Color(current)) { picked ->
+                            val v = picked.toArgb().toLong() and 0xFFFFFFFFL
+                            if (which == "accent") setTheme(theme.copy(accent = listOf(v), paletteId = null))
+                            else {
+                                val idx = which.removePrefix("bg").toInt()
+                                setTheme(theme.copy(background = theme.background.toMutableList().also { if (idx < it.size) it[idx] = v }, paletteId = null))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Label("Presets")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (p in Palettes.all) {
+                            val t = Palettes.themeFor(p)
+                            val r = SpaceThemes.resolve(t)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(72.dp).browserClickable({ setTheme(t.copy(pattern = theme.pattern)) })) {
+                                Box(
+                                    Modifier.size(64.dp, 40.dp).clip(RoundedCornerShape(10.dp)).background(r.backgroundBrush())
+                                        .then(if (theme.paletteId == p.id) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp)) else Modifier),
+                                ) {
+                                    Box(Modifier.align(Alignment.BottomEnd).padding(7.dp).size(10.dp).clip(CircleShape).background(r.accent))
+                                }
+                                Text(p.name, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Label("Icon")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (e in EMOJI) IconCell(space.icon == e, { c.store.updateSpace(space.id) { it.copy(icon = e) } }) { Text(e, fontSize = 22.sp) }
+                        for ((name, vec) in Symbols.all) IconCell(space.icon == "sym:$name", { c.store.updateSpace(space.id) { it.copy(icon = "sym:$name") } }) {
+                            Icon(vec, name, Modifier.size(22.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Label("More Customization")
+                    SliderRow("Texture", theme.texture) { setTheme(theme.copy(texture = it)) }
+                    SliderRow("Readability fade", theme.readabilityFade) { setTheme(theme.copy(readabilityFade = it)) }
+                    SliderRow("Gradient angle", theme.angle / 180f) { setTheme(theme.copy(angle = it * 180f)) }
+                    Text("Text", fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        val opts = listOf<Pair<String, Boolean?>>("Automatic" to null, "Light" to true, "Dark" to false)
+                        opts.forEachIndexed { i, (label, v) ->
+                            SegmentedButton(selected = theme.lightText == v, onClick = { setTheme(theme.copy(lightText = v)) }, shape = SegmentedButtonDefaults.itemShape(i, opts.size)) { Text(label) }
+                        }
+                    }
+                }
+                1 -> {
+                    Label("Search engine")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(space.settings.searchEngine == null, { c.store.updateSpaceSettings(space.id) { it.copy(searchEngine = null) } }, label = { Text("Default") })
+                        for (e in SearchEngines.builtIn) {
+                            FilterChip(space.settings.searchEngine == e.id, { c.store.updateSpaceSettings(space.id) { it.copy(searchEngine = e.id) } }, label = { Text(e.name) })
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Label("Ads and trackers")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(space.settings.blocking == null, { c.store.setSpaceBlocking(space.id, null) }, label = { Text("Default") })
+                        for (level in BlockingLevel.entries) {
+                            FilterChip(space.settings.blocking == level, {
+                                c.store.setSpaceBlocking(space.id, level); c.app.blocker.prepare(level)
+                            }, label = { Text(level.name.lowercase().replaceFirstChar { it.uppercase() }) })
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Label("Desktop site")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf<Pair<String, Boolean?>>("Default" to null, "Always" to true, "Never" to false).forEach { (label, v) ->
+                            FilterChip(space.settings.desktopMode == v, { c.store.updateSpaceSettings(space.id) { it.copy(desktopMode = v) } }, label = { Text(label) })
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Label("Clean up open tabs")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(12 to "After 12 Hours", 24 to "After 24 Hours", 168 to "After 7 Days", 720 to "After 30 Days", 0 to "Never").forEach { (h, label) ->
+                            FilterChip(space.settings.cleanupHours == h, { c.store.updateSpaceSettings(space.id) { it.copy(cleanupHours = h) } }, label = { Text(label) })
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Label("Keep history")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever").forEach { (d, label) ->
+                            FilterChip(space.settings.retentionDays == d, { c.store.updateSpaceSettings(space.id) { it.copy(retentionDays = d) } }, label = { Text(label) })
+                        }
+                    }
+                }
+                else -> {
+                    val others = c.store.current.orderedSpaces().filter { !it.isPrivate && it.id != space.id }
+                    Label("Sub-Space")
+                    Text("Sub-Spaces share sign-ins, cookies, history and site permissions with another Space while keeping their own tabs and look.",
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(space.storageId == space.id, { c.store.setSharedStorage(space.id, null); c.engine.let { e -> c.store.current.tabsIn(space.id).forEach { e.unload(it.id) } } },
+                            label = { Text("Own website data") })
+                        for (o in others) {
+                            FilterChip(space.storageId == o.storageId && space.storageId != space.id, {
+                                c.store.setSharedStorage(space.id, o.id)
+                                c.store.current.tabsIn(space.id).forEach { c.engine.unload(it.id) }
+                            }, label = { Text("Share with ${o.name}") })
+                        }
+                    }
+                    if (!app.strata.browser.engine.Profiles.supported) {
+                        Text("Your Android System WebView doesn't support separate profiles yet; update it from the Play Store to isolate Spaces.",
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Require fingerprint or screen lock", fontSize = 14.sp)
+                            Text("Locks again when Strata goes to the background.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(space.settings.lockWithBiometrics, { v -> c.store.updateSpaceSettings(space.id) { it.copy(lockWithBiometrics = v) } })
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    TextButton(onClick = {
+                        app.strata.browser.engine.Profiles.clearData(space)
+                        c.app.history.clearHistory(space.storageId)
+                        c.notice = app.strata.browser.ui.Notice("Website data cleared for ${space.name}")
+                    }) { Text("Clear Website Data and History") }
+                    if (c.store.current.spaces.count { !it.isPrivate } > 1) {
+                        TextButton(onClick = { confirmDelete = true }) { Text("Delete Space…", color = MaterialTheme.colorScheme.error) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+    if (confirmDelete) {
+        ConfirmDialog(
+            "Delete “${space.name}”?",
+            "This removes its tabs, pins, folders, Archive and, unless shared with a Sub-Space, its history, cookies and website data.",
+            confirm = "Delete", danger = true,
+            onConfirm = {
+                c.studioSpaceId = null
+                val shared = c.store.current.spaces.any { it.id != space.id && it.storageId == space.storageId }
+                c.store.current.tabsIn(space.id).forEach { c.engine.close(it.id) }
+                c.store.deleteSpace(space.id)
+                if (!shared) {
+                    c.app.history.wipeStorage(space.storageId)
+                    app.strata.browser.engine.Profiles.clearData(space)
+                    app.strata.browser.engine.Profiles.delete(space)
+                }
+            },
+            onDismiss = { confirmDelete = false },
+        )
+    }
+}
+
+@Composable
+private fun Label(text: String) {
+    Text(text.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 8.dp))
+}
+
+@Composable
+private fun Well(label: String, color: Color, active: Boolean, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(40.dp).clip(CircleShape).background(color)
+                .border(if (active) 3.dp else 1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape)
+                .browserClickable(onClick, label = label),
+        )
+        Text(label, fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
+    }
+}
+
+@Composable
+private fun IconCell(selected: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+            .browserClickable(onClick),
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+@Composable
+private fun SliderRow(label: String, value: Float, onChange: (Float) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 14.sp, modifier = Modifier.width(140.dp))
+        Slider(value.coerceIn(0f, 1f), onChange, Modifier.weight(1f))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ColorPicker(initial: Color, onPick: (Color) -> Unit) {
+    val hsv = remember(initial) { FloatArray(3).also { android.graphics.Color.colorToHSV(initial.toArgb(), it) } }
+    var h by remember(initial) { mutableStateOf(hsv[0]) }
+    var s by remember(initial) { mutableStateOf(hsv[1]) }
+    var v by remember(initial) { mutableStateOf(hsv[2]) }
+    fun emit() = onPick(Color(android.graphics.Color.HSVToColor(floatArrayOf(h, s, v))))
+    Column(Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (t in Palettes.tinctures) {
+                Box(Modifier.size(30.dp).clip(CircleShape).background(Color(t)).browserClickable({ onPick(Color(t)) }))
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(Brush.horizontalGradient((0..6).map { Color(android.graphics.Color.HSVToColor(floatArrayOf(it * 60f, 1f, 1f))) })))
+        Slider(h / 360f, { h = it * 360f; emit() })
+        Text("Saturation", fontSize = 12.sp)
+        Slider(s, { s = it; emit() })
+        Text("Brightness", fontSize = 12.sp)
+        Slider(v, { v = it; emit() })
+    }
+}
+
+/** First step for a new Space: name, icon and color set. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun NewSpaceDialog(c: WindowController) {
+    if (!c.newSpaceDialog) return
+    var name by remember { mutableStateOf("") }
+    var icon by remember { mutableStateOf(EMOJI.random()) }
+    var palette by remember { mutableStateOf(Palettes.all.random()) }
+    var shareWith by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { c.newSpaceDialog = false },
+        title = { Text("New Space") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(name, { name = it.take(40) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(12.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (e in EMOJI.take(16)) IconCell(icon == e, { icon = e }) { Text(e, fontSize = 20.sp) }
+                }
+                Spacer(Modifier.height(12.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (p in Palettes.all) {
+                        val r = SpaceThemes.resolve(Palettes.themeFor(p))
+                        Box(
+                            Modifier.size(44.dp, 30.dp).clip(RoundedCornerShape(8.dp)).background(r.backgroundBrush())
+                                .then(if (palette == p) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)) else Modifier)
+                                .browserClickable({ palette = p }, label = p.name),
+                        ) { Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).size(8.dp).clip(CircleShape).background(r.accent)) }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("Website data", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(shareWith == null, { shareWith = null }, label = { Text("Separate") })
+                    for (o in c.store.current.orderedSpaces().filter { !it.isPrivate }) {
+                        FilterChip(shareWith == o.id, { shareWith = o.id }, label = { Text("Sub-Space of ${o.name}") })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val sp = c.store.createSpace(name.ifBlank { "Space" }, icon, Palettes.themeFor(palette), shareStorageWith = shareWith)
+                c.newSpaceDialog = false
+                c.switchSpace(sp.id)
+            }) { Text("Create") }
+        },
+        dismissButton = { TextButton(onClick = { c.newSpaceDialog = false }) { Text("Cancel") } },
+    )
+}

@@ -1,0 +1,118 @@
+package app.strata.browser.ui.theme
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import app.strata.browser.model.SpaceTheme
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+
+data class Palette(
+    val id: String,
+    val name: String,
+    val background: List<Long>,
+    val accent: List<Long>,
+    val angle: Float = 90f,
+    val texture: Float = 0f,
+)
+
+/** The thirteen Space color sets plus the private browsing look. */
+object Palettes {
+    val all = listOf(
+        Palette("harbor", "Harbor", listOf(0xFF172238, 0xFF2E4B68, 0xFF5A9BC8), listOf(0xFFF2C14E), angle = 75f),
+        Palette("blossom", "Blossom", listOf(0xFFFED0DC, 0xFFFFD8C6), listOf(0xFFC76174)),
+        Palette("lagoon", "Lagoon", listOf(0xFFC0EDDF, 0xFFBAE7F5), listOf(0xFF0089A0)),
+        Palette("lilac", "Lilac", listOf(0xFFDFD4F8, 0xFFCCDFFF), listOf(0xFF8168BE)),
+        Palette("linen", "Linen", listOf(0xFFF6E5CF, 0xFFFDDDCF), listOf(0xFFBF6E3E), texture = 0.5f),
+        Palette("sunset", "Sunset", listOf(0xFFF6886C, 0xFFF3AE58), listOf(0xFFFFF7EB), texture = 0.2f),
+        Palette("ocean", "Ocean", listOf(0xFF359BD9, 0xFF36BABA), listOf(0xFFDFFCFD)),
+        Palette("orchid", "Orchid", listOf(0xFFA563D1, 0xFFDF6AA6), listOf(0xFFFFF0FD)),
+        Palette("citrus", "Citrus", listOf(0xFFB4DB68, 0xFFEDDA63), listOf(0xFF34622A)),
+        Palette("midnight", "Midnight", listOf(0xFF17274B, 0xFF362B60), listOf(0xFFB4D5F8), texture = 0.2f),
+        Palette("forest", "Forest", listOf(0xFF0A3723, 0xFF004442), listOf(0xFFB9DDB1), texture = 0.25f),
+        Palette("ember", "Ember", listOf(0xFF52151A, 0xFF6F1B0D), listOf(0xFFF3C898), texture = 0.35f),
+        Palette("plum", "Plum", listOf(0xFF411A3E, 0xFF3F2B5F), listOf(0xFFEBCCE8)),
+    )
+
+    val private = Palette("private", "Private", listOf(0xFF3B1F52, 0xFF5A2E7A), listOf(0xFF944CC2))
+
+    /** Colors offered in the custom color wells. */
+    val tinctures = listOf(
+        0xFF14263B, 0xFF4A4094, 0xFF386BA3, 0xFF59A8D6, 0xFF1F7D85, 0xFF638F6B,
+        0xFFE0AB40, 0xFFD94533, 0xFFB8406B, 0xFFD1B88F, 0xFF172238, 0xFFFBF5E6,
+    )
+
+    val folderColors = listOf(
+        "Slate" to 0xFF6E7A8A, "Ink" to 0xFF14263B, "Indigo" to 0xFF4A4094, "Ocean" to 0xFF386BA3,
+        "Sky" to 0xFF59A8D6, "Teal" to 0xFF1F7D85, "Sage" to 0xFF638F6B, "Gold" to 0xFFE0AB40,
+        "Ember" to 0xFFD94533, "Rose" to 0xFFB8406B, "Sand" to 0xFFD1B88F,
+    )
+
+    fun themeFor(p: Palette) = SpaceTheme(background = p.background, accent = p.accent, texture = p.texture, paletteId = p.id, angle = p.angle)
+
+    fun byId(id: String?) = all.firstOrNull { it.id == id }
+}
+
+/** Resolved colors for drawing a Space's chrome. */
+data class SpaceColors(
+    val background: List<Color>,
+    val accent: Color,
+    val angle: Float,
+    val texture: Float,
+    /** True when sidebar content should use light (white) ink. */
+    val lightContent: Boolean,
+    val fade: Float,
+) {
+    val content: Color get() = if (lightContent) Color(0xFFFFFDF7) else Color(0xFF172238)
+    val contentSecondary: Color get() = content.copy(alpha = 0.62f)
+    val base: Color get() = background.first()
+    val onAccent: Color get() = if (accent.luminance() > 0.5f) Color(0xFF172238) else Color.White
+}
+
+object SpaceThemes {
+    fun resolve(theme: SpaceTheme, customAccent: Long? = null): SpaceColors {
+        val bg = theme.background.ifEmpty { listOf(0xFF2B3A5C) }.map { Color(it) }
+        val accent = Color(customAccent ?: theme.accent.firstOrNull() ?: 0xFF2B6CC4)
+        val light = theme.lightText ?: prefersLightText(bg, theme.readabilityFade)
+        return SpaceColors(bg, accent, theme.angle, theme.texture, light, theme.readabilityFade)
+    }
+
+    /**
+     * Picks the text tone whose weakest contrast against every painted background color is
+     * highest (ties favor light text). The accent never affects sidebar text.
+     */
+    fun prefersLightText(colors: List<Color>, fade: Float): Boolean {
+        val o = min(fade * 0.55f, 0.7f)
+        var minWhite = Double.MAX_VALUE
+        var minBlack = Double.MAX_VALUE
+        for (c in colors) {
+            val underLight = mix(c, Color.Black, o)
+            val underDark = mix(c, Color.White, o)
+            minWhite = min(minWhite, contrast(Color.White, underLight))
+            minBlack = min(minBlack, contrast(Color(0xFF172238), underDark))
+        }
+        return minWhite >= minBlack
+    }
+
+    private fun mix(a: Color, b: Color, t: Float) = Color(
+        red = a.red + (b.red - a.red) * t, green = a.green + (b.green - a.green) * t, blue = a.blue + (b.blue - a.blue) * t,
+    )
+
+    /** APCA-style lightness contrast (absolute Lc). */
+    fun contrast(text: Color, bg: Color): Double {
+        fun y(c: Color): Double {
+            fun ch(v: Float) = v.toDouble().pow(2.4)
+            return 0.2126729 * ch(c.red) + 0.7151522 * ch(c.green) + 0.0721750 * ch(c.blue)
+        }
+        fun clamp(v: Double) = if (v > 0.022) v else v + (0.022 - v).pow(1.414)
+        val yt = clamp(y(text))
+        val yb = clamp(y(bg))
+        val lc = if (yb > yt) (yb.pow(0.56) - yt.pow(0.57)) * 1.14 else (yb.pow(0.65) - yt.pow(0.62)) * 1.14
+        return kotlin.math.abs(lc * 100)
+    }
+
+    fun lighten(c: Color, amount: Float) = mix(c, Color.White, amount)
+    fun darken(c: Color, amount: Float) = mix(c, Color.Black, amount)
+
+    fun clamp01(v: Float) = max(0f, min(1f, v))
+}
