@@ -88,8 +88,36 @@ private fun PageView(c: WindowController) {
     val colors = LocalSpaceColors.current
     Column(Modifier.fillMaxSize().background(colors.base).imePadding()) {
         PageArea(c, Modifier.weight(1f).fillMaxWidth().statusBarsPadding())
-        Box(Modifier.background(colors.backgroundBrush()).navigationBarsPadding()) {
+        Column(Modifier.background(colors.backgroundBrush()).navigationBarsPadding()) {
+            SplitCards(c)
             CompactToolbar(c)
+        }
+    }
+}
+
+/** On narrow screens a Split View shows one card at a time; these chips switch between cards. */
+@Composable
+private fun SplitCards(c: WindowController) {
+    val state by c.store.state.collectAsState()
+    val colors = LocalSpaceColors.current
+    val selected = state.tab(c.selectedTabId(c.currentSpace(state).id, state)) ?: return
+    val group = state.split(selected.splitGroupId) ?: return
+    val focused = c.focusedTabId(state)
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+        for (id in group.tabIds) {
+            val tab = state.tab(id) ?: continue
+            val active = id == focused
+            Row(
+                Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(16.dp))
+                    .background(if (active) colors.content.copy(alpha = 0.22f) else colors.content.copy(alpha = 0.08f))
+                    .browserClickable({ c.store.focusInSplit(group.id, id) }, label = tab.displayTitle)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                app.strata.browser.ui.components.Favicon(tab.url, c.engine.peekSession(id)?.favicon, 14.dp, colors.accent)
+                Spacer(Modifier.width(6.dp))
+                Text(tab.displayTitle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.content)
+            }
         }
     }
 }
