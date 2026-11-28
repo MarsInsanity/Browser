@@ -645,7 +645,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun levelIn(space: Space?, url: String?): BlockingLevel {
         val base = space?.settings?.blocking ?: app.settings.current.blocking
         if (base == BlockingLevel.OFF) return base
-        val host = Urls.host(url) ?: return base
+        // No real host is longer than 253 characters (a page's frames can pass any address).
+        val host = Urls.host(url)?.takeIf { it.length <= 253 } ?: return base
         val storage = space?.storageId ?: return base
         val site = app.history.siteSettings(storage, host)["blocking"]
         return if (site == "off") BlockingLevel.OFF else base

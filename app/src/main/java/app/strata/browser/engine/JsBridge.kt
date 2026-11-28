@@ -42,10 +42,11 @@ class JsBridge(
     /** Cosmetic resources for a frame at [url], at the blocking level of the top-level page [top]. */
     @JavascriptInterface
     fun cosmetic(url: String?, top: String?): String? {
-        url ?: return null
-        val level = levelFor(top?.takeIf { it.startsWith("http") } ?: session.pageUrlForBlocking.ifEmpty { url })
+        // Pages call this too, with any strings: the rules depend only on the start of an address.
+        val frame = url?.take(MAX_URL) ?: return null
+        val level = levelFor(top?.takeIf { it.startsWith("http") }?.take(MAX_URL) ?: session.pageUrlForBlocking.ifEmpty { frame })
         if (level == BlockingLevel.OFF) return null
-        return blocker.cosmetic(level, url)
+        return blocker.cosmetic(level, frame)
     }
 
     @JavascriptInterface
@@ -186,6 +187,7 @@ class JsBridge(
 
     companion object {
         private const val MAX_INPUT = 200_000
+        private const val MAX_URL = 8192
         private const val MAX_FRAMES = 32
         private val FRAME_ID = Regex("[a-z0-9]{1,16}")
         private val random = SecureRandom()

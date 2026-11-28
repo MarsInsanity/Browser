@@ -2,6 +2,11 @@ package app.strata.browser
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.data.HistoryDb
+import app.strata.browser.engine.JsBridge
+import app.strata.browser.engine.TabSession
+import app.strata.browser.model.BlockingLevel
+import app.strata.browser.model.TabKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -50,6 +55,36 @@ class PrivacyTest {
         awaitWrites()
         assertEquals(1, rows("site_settings", normal.storageId))
         h.clearSiteSettings(normal.storageId, "cam.example")
+    }
+
+    @Test
+    fun pagesCantGrowTheSiteSettingsCacheWithoutBound() {
+        // Every frame can ask for cosmetics naming any top-level address, and each new host was cached.
+        val h = app.history
+        repeat(4200) { h.siteSettings("s", "host$it.example") }
+        val cache = HistoryDb::class.java.getDeclaredField("siteCache").apply { isAccessible = true }.get(h) as Map<*, *>
+        assertTrue("${cache.size}", cache.size <= 4096)
+        // Settings written past the bound still read back at once.
+        h.setSiteSetting("s", "late.example", "blocking", "off")
+        assertEquals("off", h.siteSettings("s", "late.example")["blocking"])
+        h.clearSiteSettings("s", "late.example")
+
+        val asked = mutableListOf<String>()
+        val s = TabSession("bridge-long").apply { pageUrlForBlocking = "https://news.test/story" }
+        val events = object : JsBridge.Events {
+            override fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int) {}
+            override fun onElementPicked(session: TabSession, selector: String, host: String) {}
+            override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {}
+        }
+        val bridge = JsBridge(s, app.blocker, levelFor = { asked += it; BlockingLevel.OFF }, zoomFor = { 100 }, events = events)
+        val huge = "https://" + "a".repeat(1_000_000) + ".example/"
+        bridge.cosmetic(huge, huge)
+        assertTrue(asked.single().length <= 8192)
+        // A host no DNS name can have isn't looked up (or cached) at all.
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://news.test/", TabKind.TEMP)
+        app.engine.levelFor(tab.id, "https://" + "b".repeat(300) + ".example/")
+        assertTrue(cache.keys.none { (it as String).contains("b".repeat(300)) })
     }
 
     @Test

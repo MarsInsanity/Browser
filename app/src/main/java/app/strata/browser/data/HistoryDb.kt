@@ -277,6 +277,9 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
             "SELECT key, value FROM site_settings WHERE storage_id=? AND host=?", arrayOf(storageId, host),
         ).use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) } }
         // A change made meanwhile (setSiteSetting, possibly before its write landed) wins over this read.
+        // Lookups come from pages too (any host a frame names): past a bound, reads aren't cached.
+        // Writes always are, so a setting never reads back stale.
+        if (siteCache.size >= 4096) return siteCache[k] ?: map
         return siteCache.putIfAbsent(k, map) ?: map
     }
 
