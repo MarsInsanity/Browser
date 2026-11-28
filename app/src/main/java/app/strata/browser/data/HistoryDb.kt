@@ -267,8 +267,8 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         val map = readableDatabase.rawQuery(
             "SELECT key, value FROM site_settings WHERE storage_id=? AND host=?", arrayOf(storageId, host),
         ).use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) } }
-        siteCache[k] = map
-        return map
+        // A change made meanwhile (setSiteSetting, possibly before its write landed) wins over this read.
+        return siteCache.putIfAbsent(k, map) ?: map
     }
 
     fun setSiteSetting(storageId: String, host: String, key: String, value: String?) {
