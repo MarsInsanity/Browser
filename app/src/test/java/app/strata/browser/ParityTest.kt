@@ -11,12 +11,16 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.rightClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.data.PinLayout
 import app.strata.browser.engine.BrowserWebView
+import app.strata.browser.input.Shortcuts
 import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
@@ -534,5 +538,35 @@ class ParityTest {
         val items = c.sidebarItems(space.id, store.current, false)
         val row = items.indexOfFirst { it is SidebarItem.FolderRow && it.folder.id == news.id }
         assertTrue(row >= 0 && items.any { it is SidebarItem.TabRow && it.tab.id == a.id })
+    }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test
+    fun escRejectsThePalettesCompletionSoReturnRunsWhatWasTyped() {
+        val store = app.store
+        val space = store.createSpace("Completion", "🔤", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-completion")
+        c.switchSpace(space.id)
+        app.history.recordVisit(space.storageId, "https://newsweek.test/", "Magazine")
+        app.history.awaitWrites()
+        // The window's shortcuts leave the palette's keys to it.
+        c.palette = PaletteMode.NEW_TAB
+        fun key(code: Int, ctrl: Boolean = false) =
+            android.view.KeyEvent(0, 0, android.view.KeyEvent.ACTION_DOWN, code, 0, if (ctrl) android.view.KeyEvent.META_CTRL_ON or android.view.KeyEvent.META_CTRL_LEFT_ON else 0)
+        for (k in listOf(key(android.view.KeyEvent.KEYCODE_ESCAPE), key(android.view.KeyEvent.KEYCODE_N, ctrl = true), key(android.view.KeyEvent.KEYCODE_P, ctrl = true))) {
+            assertTrue("$k", !Shortcuts.handle(c, k))
+        }
+        assertEquals(PaletteMode.NEW_TAB, c.palette)
+        compose.setContent { BrowserScreen(c) }
+        val field = compose.onNode(androidx.compose.ui.test.hasSetTextAction())
+        field.performTextInput("news")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("newsweek.test").fetchSemanticsNodes().isNotEmpty() }
+        field.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Escape) }
+        compose.waitForIdle()
+        assertEquals("the first Esc only rejects the completion", PaletteMode.NEW_TAB, c.palette)
+        field.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
+        compose.waitForIdle()
+        val opened = store.current.tab(c.selectedTabId(space.id))!!
+        assertTrue(opened.url, opened.url.contains("news") && !opened.url.contains("newsweek"))
     }
 }

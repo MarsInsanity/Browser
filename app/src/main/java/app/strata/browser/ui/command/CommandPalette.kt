@@ -317,6 +317,8 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
     val listState = rememberLazyListState()
     val query = field.text
     val typedSinceOpen = query != c.paletteText
+    // Esc or Delete rejects the gray completion (Return then runs what was typed); typing brings it back.
+    var allowCompletion by remember(mode) { mutableStateOf(true) }
 
     LaunchedEffect(query, space.storageId) {
         history = if (query.isBlank() || space.isPrivate) emptyList()
@@ -344,7 +346,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
         if (mode == PaletteMode.EDIT && !typedSinceOpen) buildSections(c, "", history, emptyList()) else buildSections(c, query, history, suggestions)
     }
     val flat = sections.flatMap { it.items }
-    val completion = if (typedSinceOpen && field.selection.collapsed && field.selection.end == query.length) completionFor(query, history, c.store.current.tabsIn(space.id)) else null
+    val completion = if (allowCompletion && typedSinceOpen && field.selection.collapsed && field.selection.end == query.length) completionFor(query, history, c.store.current.tabsIn(space.id)) else null
 
     fun run(item: PaletteItem, where: OpenIn) {
         c.palette = null
@@ -434,7 +436,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
                         }
                         BasicTextField(
                             field,
-                            { field = it },
+                            { if (it.text != field.text) allowCompletion = it.text.length > field.text.length; field = it },
                             singleLine = true,
                             textStyle = TextStyle(fontSize = 19.sp, color = MaterialTheme.colorScheme.onSurface),
                             cursorBrush = SolidColor(colors.accent),
@@ -453,7 +455,8 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
                                         Key.Tab, Key.DirectionRight, Key.MoveEnd -> if (completion != null) {
                                             field = TextFieldValue(completion, TextRange(completion.length)); true
                                         } else false
-                                        Key.Escape -> { c.palette = null; true }
+                                        Key.Escape -> { if (completion != null) allowCompletion = false else c.palette = null; true }
+                                        Key.Backspace -> if (completion != null) { allowCompletion = false; true } else false
                                         Key.Enter, Key.NumPadEnter -> {
                                             submit(
                                                 when {

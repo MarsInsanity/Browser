@@ -678,7 +678,10 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (::controller.isInitialized && Shortcuts.handle(controller, event)) return true
-        return super.dispatchKeyEvent(event)
+        if (super.dispatchKeyEvent(event)) return true
+        // Esc the palette's field didn't get (focus was elsewhere) still closes it.
+        return ::controller.isInitialized && controller.palette != null && event.action == KeyEvent.ACTION_DOWN &&
+            event.keyCode == KeyEvent.KEYCODE_ESCAPE && controller.handleBack()
     }
 
     // Touch or pointer: buttons that only show on hover with a mouse or trackpad are always there after a touch.
