@@ -20,6 +20,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -31,7 +32,10 @@ import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
 import app.strata.browser.ui.Notice
 import app.strata.browser.ui.PaletteMode
+import app.strata.browser.ui.Utility
 import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.sidebar.MenuEntry
+import androidx.compose.material.icons.rounded.Delete
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.PagePromptDialog
 import app.strata.browser.ui.settings.Page
@@ -281,6 +285,40 @@ class AccessibilityTest {
         compose.waitForIdle()
         org.junit.Assert.assertTrue(c.engine.session(tab.id).audioMuted)
         compose.onNodeWithContentDescription("Unmute tab").assertExists()
+    }
+
+    @Test
+    fun deleteMenuItemsReadOnDarkMenus() {
+        var menu = androidx.compose.ui.graphics.Color.Unspecified
+        compose.setContent {
+            StrataTheme(AppSettings(themeMode = ThemeMode.DARK)) {
+                menu = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer
+                androidx.compose.material3.DropdownMenu(true, {}) {
+                    MenuEntry("Delete Tab", androidx.compose.material.icons.Icons.Rounded.Delete, danger = true) {}
+                }
+            }
+        }
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText("Delete Tab").fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+        val red = layouts.single().layoutInput.style.color
+        val ratio = androidx.core.graphics.ColorUtils.calculateContrast(red.toArgb(), menu.toArgb())
+        // Ink.danger was 2.3:1 on the dark menu.
+        org.junit.Assert.assertTrue("Delete on the dark menu: $ratio", ratio >= 4.5)
+    }
+
+    @Test
+    fun clearHistoryIsDrawnInTheSpaceTextColour() {
+        val c = WindowController(app, "a11y-clear-history")
+        app.history.recordVisit(c.currentSpace().storageId, "https://example.org/", "Example page")
+        app.history.awaitWrites()
+        c.utility = Utility.HISTORY
+        compose.setContent { BrowserScreen(c) }
+        compose.waitUntil(5000) { compose.onAllNodesWithText("Clear History…").fetchSemanticsNodes().isNotEmpty() }
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText("Clear History…").fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+        // A fixed coral (#E9604B) read 1.1-2.7:1 on most Spaces; the Space's own ink is what its text tone was chosen for.
+        val color = layouts.single().layoutInput.style.color
+        org.junit.Assert.assertTrue("$color", color == androidx.compose.ui.graphics.Color(0xFFFFFDF7) || color == androidx.compose.ui.graphics.Color(0xFF172238))
     }
 
     @Test

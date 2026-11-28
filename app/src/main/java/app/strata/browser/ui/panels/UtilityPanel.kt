@@ -169,8 +169,7 @@ private fun ArchiveList(c: WindowController, query: String) {
             }
         }
         item(key = "clear") {
-            Text("Clear Archive", color = Color(0xFFE9604B), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(16.dp).browserClickable({ c.app.history.clearArchive(space.id) }))
+            ClearAction("Clear Archive") { c.app.history.clearArchive(space.id) }
         }
     }
 }
@@ -203,8 +202,7 @@ private fun HistoryList(c: WindowController, query: String) {
             }
         }
         item(key = "clear") {
-            Text("Clear History…", color = Color(0xFFE9604B), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(16.dp).browserClickable({ c.app.history.clearHistory(space.storageId) }))
+            ClearAction("Clear History…") { c.app.history.clearHistory(space.storageId) }
         }
     }
 }
@@ -256,6 +254,23 @@ private fun DownloadList(c: WindowController, query: String) {
                 }
             }
         }
+    }
+}
+
+/**
+ * In the Space's text colour with a clear icon: a fixed coral read 1.1-2.7:1 on most Space
+ * backgrounds (Ocean, Orchid, Sunset, the pastels, Harbor's bright end).
+ */
+@Composable
+private fun ClearAction(text: String, onClick: () -> Unit) {
+    val colors = LocalSpaceColors.current
+    Row(
+        Modifier.padding(8.dp).clip(RoundedCornerShape(10.dp)).browserClickable(onClick).padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.DeleteSweep, null, Modifier.size(16.dp), tint = colors.content)
+        Spacer(Modifier.width(6.dp))
+        Text(text, color = colors.content, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

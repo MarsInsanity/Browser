@@ -917,8 +917,9 @@ private fun BottomChrome(c: WindowController) {
 @Composable
 fun MenuEntry(text: String, icon: ImageVector, danger: Boolean = false, onClick: () -> Unit) {
     DropdownMenuItem(
-        text = { Text(text, color = if (danger) Ink.danger else Color.Unspecified) },
-        leadingIcon = { Icon(icon, null, tint = if (danger) Ink.danger else LocalContentColor.current) },
+        // The theme's error red: Ink.danger is for light surfaces and read 2.3:1 on dark menus.
+        text = { Text(text, color = if (danger) androidx.compose.material3.MaterialTheme.colorScheme.error else Color.Unspecified) },
+        leadingIcon = { Icon(icon, null, tint = if (danger) androidx.compose.material3.MaterialTheme.colorScheme.error else LocalContentColor.current) },
         onClick = onClick,
     )
 }
