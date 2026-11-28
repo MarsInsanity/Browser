@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -163,10 +164,11 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
         Switch(enabled, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize())
     }
     Spacer(Modifier.height(10.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Toggle(Icons.Rounded.ChromeReaderMode, "Reader", c.reader != null, Modifier.weight(1f)) { c.siteControls = false; c.toggleReader() }
-        Toggle(Icons.Rounded.DesktopWindows, "Desktop Site", session.desktop, Modifier.weight(1f)) { c.toggleDesktop(); c.siteControls = false }
-        Toggle(Icons.Rounded.HideSource, "Block Element", null, Modifier.weight(1f)) { c.blockElement() }
+    // One height for the three, though Block Element has no On/Off line.
+    Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Toggle(Icons.Rounded.ChromeReaderMode, "Reader", c.reader != null, Modifier.weight(1f).fillMaxHeight()) { c.siteControls = false; c.toggleReader() }
+        Toggle(Icons.Rounded.DesktopWindows, "Desktop Site", session.desktop, Modifier.weight(1f).fillMaxHeight()) { c.toggleDesktop(); c.siteControls = false }
+        Toggle(Icons.Rounded.HideSource, "Block Element", null, Modifier.weight(1f).fillMaxHeight()) { c.blockElement() }
     }
     Spacer(Modifier.height(10.dp))
     Row(
