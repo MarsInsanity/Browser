@@ -90,10 +90,14 @@ class TabSession(val tabId: String) {
 
     fun resetForNavigation(newUrl: String) {
         url = newUrl
-        pageUrlForBlocking = newUrl
+        // The blocking context normally switched when the main-frame request was made (TabEngine.intercept),
+        // and the count since then belongs to this page. A page that never asked the network starts from zero.
+        if (pageUrlForBlocking != newUrl) {
+            pageUrlForBlocking = newUrl
+            blockedCounter.set(0)
+        }
         error = null
-        blocked = 0
-        blockedCounter.set(0)
+        blocked = blockedCounter.get()
         themeColor = null
         media = MediaState()
         hoverUrl = null

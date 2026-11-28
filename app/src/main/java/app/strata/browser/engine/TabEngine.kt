@@ -189,8 +189,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         return st.space(st.tab(tabId)?.spaceId) ?: peekSpaces[tabId]?.let { st.space(it) }
     }
 
-    /** Peek and Quick Window pages have no Tab yet; remember which Space they belong to. */
-    private val peekSpaces = HashMap<String, String>()
+    /** Peek and Quick Window pages have no Tab yet; remember which Space they belong to. Read from network threads. */
+    private val peekSpaces = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     // ---- Attaching ------------------------------------------------------------------------
 
@@ -317,6 +317,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 if (s.webView !== wv) return@whenBlockerReady
                 // Restoring navigates right away: register the scriptlets first.
                 prepareScriptlets(s, url)
+                s.pageUrlForBlocking = url
+                s.levelCache = levelFor(s.tabId, url)
                 val restored = restoreState(s.tabId)?.let { runCatching { wv.restoreState(it) }.getOrNull() }
                 if (restored == null || restored.size == 0) {
                     if (url != Urls.NEW_TAB) load(s, url)
@@ -421,6 +423,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
                     override fun onNavigationRedirected(navigation: Navigation) {
                         prepareScriptlets(s, navigation.url)
+                        if (s.pageUrlForBlocking != navigation.url) beginDocument(s, navigation.url, resetCount = false)
+                    }
+
+                    override fun onNavigationCompleted(navigation: Navigation) {
+                        // A download or a 204 doesn't replace the page: back to the one that is shown.
+                        if (navigation.isSameDocument || navigation.didCommit() || s.pageUrlForBlocking != navigation.url) return
+                        val shown = s.webView?.url ?: s.url
+                        if (Urls.isHttp(shown) && shown != navigation.url) beginDocument(s, shown, resetCount = false)
                     }
                 })
             }
@@ -537,10 +547,25 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
     }
 
+    /**
+     * Switches a tab's blocking context (the page subresources are matched against, its level and
+     * the blocked count) to a new top-level document. Called for the main-frame request itself, on
+     * the network thread, so it happens before any subresource of the new document is requested;
+     * the posted page callbacks arrive after the renderer has started on them.
+     */
+    private fun beginDocument(s: TabSession, url: String, resetCount: Boolean = true) {
+        s.levelCache = levelFor(s.tabId, url)
+        s.pageUrlForBlocking = url
+        if (resetCount) s.blockedCounter.set(0)
+    }
+
     private fun intercept(s: TabSession, request: WebResourceRequest): WebResourceResponse? {
-        if (request.isForMainFrame) return null
         val url = request.url.toString()
         if (!url.startsWith("http")) return null
+        if (request.isForMainFrame) {
+            beginDocument(s, url)
+            return null
+        }
         val page = s.pageUrlForBlocking
         val level = s.levelCache
         if (level == BlockingLevel.OFF) return null
@@ -658,6 +683,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             wv.evaluateJavascript(Uri.decode(url.removePrefix("javascript:")), null)
             return
         }
+        if (Urls.isHttp(url)) s.pageUrlForBlocking = url
         wv.loadUrl(url, extraHeaders())
     }
 
@@ -1103,6 +1129,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                         return true
                     }
                     prepareScriptlets(s, url)
+                    // A redirect is not intercepted as a new main-frame request: switch the blocking context here.
+                    if (request.isRedirect) beginDocument(s, url, resetCount = false)
                     return false
                 }
                 "about", "data", "blob", "javascript", "file", "content" -> return false
@@ -1247,6 +1275,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val tab = app.store.openTab(space.id, Urls.NEW_TAB, TabKind.TEMP, openerId = app.store.current.tab(s.tabId)?.id)
             val ns = session(tab.id)
             val wv = create(ns, host, loadInitial = false)
+            // Until its first request, a pop-up belongs to its opener (about:blank inherits the opener's origin).
+            ns.pageUrlForBlocking = s.pageUrlForBlocking
+            ns.levelCache = levelFor(ns.tabId, s.pageUrlForBlocking.ifEmpty { s.url })
             (resultMsg.obj as WebView.WebViewTransport).webView = wv
             resultMsg.sendToTarget()
             host.onTabOpenedFromPage(tab.id, background = !app.settings.current.switchToNewLinkTabs && isUserGesture && !isDialog)

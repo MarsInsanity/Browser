@@ -72,4 +72,32 @@ class BlockingTest {
             assertEquals(emptyMap<String, String>(), db.siteSettings("s", host))
         }
     }
+
+    @Test
+    fun aNewDocumentIsMatchedAgainstItselfFromItsFirstRequest() {
+        val (s, wv) = openPage("https://news.test/", "blocking-context")
+        val client = shadowOf(wv).webViewClient
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        assertEquals("a new tab is matched against its page, not as first-party requests", "https://news.test/", s.pageUrlForBlocking)
+        app.history.setSiteSetting(space.storageId, "off.test", "blocking", "off")
+        s.blockedCounter.set(7)
+
+        // The main-frame request comes before any subresource of the new document (and long before
+        // the posted onPageStarted): the page, its level and its count switch right there.
+        client.shouldInterceptRequest(wv, request("https://off.test/article", mainFrame = true))
+        assertEquals("https://off.test/article", s.pageUrlForBlocking)
+        assertEquals(BlockingLevel.OFF, s.levelCache)
+        assertEquals(0, s.blockedCounter.get())
+
+        // Blocks counted before the page callback belong to the new page.
+        s.blockedCounter.set(2)
+        client.onPageStarted(wv, "https://off.test/article", null)
+        assertEquals(2, s.blocked)
+
+        // A cross-site redirect switches the context before its document loads.
+        client.shouldOverrideUrlLoading(wv, request("https://news.test/next", mainFrame = true, redirect = true))
+        assertEquals("https://news.test/next", s.pageUrlForBlocking)
+        org.junit.Assert.assertNotEquals(BlockingLevel.OFF, s.levelCache)
+        app.history.setSiteSetting(space.storageId, "off.test", "blocking", null)
+    }
 }
