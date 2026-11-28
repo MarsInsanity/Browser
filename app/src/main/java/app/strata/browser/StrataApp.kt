@@ -118,7 +118,10 @@ class StrataApp : Application() {
     /** Finds or creates the private browsing Space. */
     fun privateSpace(): Space {
         store.current.spaces.firstOrNull { it.isPrivate }?.let { return it }
-        return store.createSpace("Private", "🕶️", Palettes.themeFor(Palettes.private), isPrivate = true)
+        val sp = store.createSpace("Private", "🕶️", Palettes.themeFor(Palettes.private), isPrivate = true)
+        // Like Crest, private browsing searches with DuckDuckGo unless changed in its Studio.
+        store.updateSpaceSettings(sp.id) { it.copy(searchEngine = "duckduckgo", cleanupHours = 0) }
+        return store.current.space(sp.id) ?: sp
     }
 
     /** Closes every private tab and wipes the private profile. */
