@@ -625,10 +625,23 @@ class WindowController(val app: StrataApp, val windowId: String) {
             engine.close(t.id)
         }
         val snapshot = victims
-        store.removeTabs(victims.map { it.id }.toSet())
+        val ids = victims.map { it.id }.toSet()
+        val splits = s.splits.filter { g -> g.tabIds.any { it in ids } }
+        store.removeTabs(ids)
         if (all) store.clearSelection(windowId, spaceId)
         notice = Notice("${snapshot.size} tabs cleared", "Undo") {
-            store.update { st -> st.copy(tabs = st.tabs + snapshot.filter { st.tab(it.id) == null }.map { it.copy(splitGroupId = null) }) }
+            store.update { st ->
+                val tabs = st.tabs + snapshot.filter { st.tab(it.id) == null }.map { it.copy(splitGroupId = null) }
+                // Splits come back too, when all their cards are still there and in no other split.
+                val back = splits.filter { g ->
+                    g.tabIds.all { id -> tabs.any { it.id == id && it.spaceId == g.spaceId && it.kind != TabKind.PIN && (it.splitGroupId == null || it.splitGroupId == g.id) } }
+                }
+                val groupOf = back.flatMap { g -> g.tabIds.map { it to g.id } }.toMap()
+                st.copy(
+                    tabs = tabs.map { t -> groupOf[t.id]?.let { t.copy(splitGroupId = it) } ?: t },
+                    splits = st.splits.filter { g -> back.none { it.id == g.id } } + back,
+                )
+            }
             snapshot.forEach { app.history.removeArchived(it.id) }
         }
     }

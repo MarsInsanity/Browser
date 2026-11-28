@@ -472,4 +472,24 @@ class ParityTest {
         val back = store.current.tabsIn(space.id).single { it.url == old.url }
         assertEquals(back.id, c.selectedTabId(space.id))
     }
+
+    @Test
+    fun undoingClearPutsSplitsBackTogether() {
+        val store = app.store
+        val space = store.createSpace("Clear splits", "🪟", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-clear-splits")
+        c.switchSpace(space.id)
+        val a = store.openTab(space.id, "https://a.test/", TabKind.TEMP, title = "A")
+        val b = store.openTab(space.id, "https://b.test/", TabKind.TEMP, title = "B")
+        val shown = store.openTab(space.id, "https://shown.test/", TabKind.TEMP, title = "Shown")
+        val group = store.createSplit(listOf(a.id, b.id))!!
+        c.select(shown.id)
+        c.clearOtherTabs(space.id)
+        assertNull(store.current.split(group.id))
+        c.notice!!.action!!.invoke()
+        assertEquals(listOf(a.id, b.id), store.current.split(group.id)?.tabIds)
+        assertEquals(group.id, store.current.tab(a.id)!!.splitGroupId)
+        assertEquals(group.id, store.current.tab(b.id)!!.splitGroupId)
+        assertTrue(c.sidebarItems(space.id, store.current, false).any { it is SidebarItem.SplitRow && it.groupId == group.id })
+    }
 }
