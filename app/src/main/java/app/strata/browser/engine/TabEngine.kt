@@ -767,14 +767,30 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
     }
 
-    /** Applies desktop/mobile UA when a tab first shows in a window; never reloads silently. */
+    /**
+     * Applies the desktop or mobile site for the window a tab shows in. With the Automatic setting
+     * a window resized between phone and wide sizes changes it: a loaded page then reloads in the
+     * new mode (a loading one switches on its next navigation). Per-site choices never change.
+     */
     private fun updateDesktopMode(s: TabSession, host: WindowHost) {
         val wv = s.webView ?: return
         val desktop = desktopFor(s, host)
-        if (desktop != s.desktop && !s.loading && s.progress == 0) {
-            s.desktop = desktop
-            UserAgents.apply(wv, desktop, host.isCompact, s.compatIdentity)
-        }
+        if (desktop == s.desktop) return
+        s.desktop = desktop
+        UserAgents.apply(wv, desktop, host.isCompact, s.compatIdentity)
+        if (s.loading || !Urls.isHttp(s.url)) return
+        val current = wv.url ?: return
+        // Mobile sites often live on their own host (en.m.wikipedia.org, m.youtube.com): go back
+        // to the address that was opened, or drop the mobile label, so desktop really is desktop.
+        val original = runCatching { wv.copyBackForwardList().currentItem?.originalUrl }.getOrNull()
+        var target = original?.takeIf { Urls.isHttp(it) && Urls.sameSite(it, current) } ?: current
+        if (desktop) target = desktopAddress(target)
+        if (target != current) load(s, target) else wv.reload()
+    }
+
+    /** The window changed between phone and wide sizes: update the tabs it shows. */
+    fun refreshDesktopModes(host: WindowHost) {
+        sessions.values.filter { it.hostWindowId == host.windowId }.forEach { updateDesktopMode(it, host) }
     }
 
     fun toggleDesktop(tabId: String) {
@@ -1408,6 +1424,15 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {}
 
     companion object {
+        /** A mobile-site address with the mobile host label removed (en.m.wikipedia.org → en.wikipedia.org). */
+        fun desktopAddress(url: String): String {
+            val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return url
+            val host = uri.host ?: return url
+            val stripped = host.replace(Regex("(^|\\.)(m|mobile)\\."), "$1")
+            if (stripped == host || !stripped.contains('.')) return url
+            return uri.buildUpon().encodedAuthority(stripped + if (uri.port != -1) ":${uri.port}" else "").build().toString()
+        }
+
         private const val MEDIA_GRACE_MS = 30_000L
         private const val BLOCKER_WAIT_MS = 4000L
         private const val MAX_SCRIPTLET_ORIGINS = 24

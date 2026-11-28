@@ -652,7 +652,7 @@ private fun Advanced(app: StrataApp, s: AppSettings, set: ((AppSettings) -> AppS
     }
     Section("Pages") {
         Choice("Desktop site", listOf(DesktopMode.AUTO to "Automatic", DesktopMode.ALWAYS to "Always", DesktopMode.NEVER to "Never"), s.desktopMode,
-            "Automatic requests desktop sites in wide windows and mobile sites in phone-sized windows.") { v -> set { it.copy(desktopMode = v) } }
+            "Automatic requests desktop sites in wide windows and mobile sites in phone-sized windows, and switches when a window is resized.") { v -> set { it.copy(desktopMode = v) } }
         Divider()
         Toggle("Dark pages", s.forceDarkPages, "Darken pages that have no dark theme (when Strata is dark)") { v -> set { it.copy(forceDarkPages = v) } }
         Divider()

@@ -83,6 +83,11 @@ Version = `0.1.<run number>`.
   keeps telling WebView its window is visible (`syncMediaVisibility`) and `TabEngine.detach` parks a
   playing tab in the window's `mediaHolder` instead of removing it. Don't call `onPause()` on those.
 - Never rely on `resolveActivity` for external links (Android 11+ package visibility); try and catch.
+- Window chrome spacing comes from `windowChromeInsets` (safe-drawing insets, incl. desktop captions);
+  floating windows (`WindowController.floatingWindow`, smaller than the screen both ways) also keep room
+  for the window handle/resize bar HyperOS draws over the content without reporting insets.
+- Desktop mode Automatic follows the window: `TabEngine.refreshDesktopModes` runs when a window crosses
+  600dp and reloads pages in the other mode (from the original address, minus `m.`/`mobile.`).
 - Password managers (Bitwarden) fill pages through the Android autofill framework. Compose's semantic
   autofill stays off (`ComposeUiFlags.isSemanticAutofillEnabled = false` in `StrataApp`): with it on, the
   Compose host reports its text fields as virtual children and Android skips the WebViews entirely.

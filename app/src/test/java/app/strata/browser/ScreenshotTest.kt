@@ -266,6 +266,17 @@ class ScreenshotTest {
     }
 
     @Test
+    fun compactFloatingWindow() {
+        // A floating (freeform) window: room at the top for the system's window handle and at the
+        // bottom for its resize bar.
+        RuntimeEnvironment.setQualifiers("w420dp-h640dp-port")
+        val c = seeded()
+        c.floatingWindow = true
+        compose.setContent { BrowserScreen(c) }
+        compose.onRoot().captureRoboImage("screenshots/compact-floating.png")
+    }
+
+    @Test
     fun rightClickMenu() {
         val c = seeded()
         val tab = c.store.current.tabs.first { it.title == "The Verge" }

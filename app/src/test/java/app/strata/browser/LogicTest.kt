@@ -2,6 +2,7 @@ package app.strata.browser
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.data.DesktopMode
 import app.strata.browser.engine.BrowserWebView
 import app.strata.browser.ui.customtab.CustomTabConfig
 import app.strata.browser.ui.customtab.SheetMode
@@ -36,6 +37,47 @@ class LogicTest {
             .addMenuItem("Save to app", pi)
         if (sheet) builder.setInitialActivityHeightPx(900)
         return builder.build().intent.setData(android.net.Uri.parse(url)).setPackage(app.packageName)
+    }
+
+    @Test
+    fun resizingAWindowSwitchesBetweenMobileAndDesktopSites() {
+        val e = app.strata.browser.engine.TabEngine
+        assertEquals("https://en.wikipedia.org/wiki/DHL", e.desktopAddress("https://en.m.wikipedia.org/wiki/DHL"))
+        assertEquals("https://youtube.com/watch?v=1", e.desktopAddress("https://m.youtube.com/watch?v=1"))
+        assertEquals("https://twitter.com/a", e.desktopAddress("https://mobile.twitter.com/a"))
+        assertEquals("https://example.com/m.html", e.desktopAddress("https://example.com/m.html"))
+        assertEquals("https://m.com/", e.desktopAddress("https://m.com/"))
+
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        app.settings.update { it.copy(desktopMode = DesktopMode.AUTO) }
+        var compact = true
+        val host = object : WindowHost {
+            override val windowId = "resize-window"
+            override val activityContext: android.content.Context = app
+            override val isCompact get() = compact
+            override fun showContextMenu(session: TabSession, info: ContextInfo) {}
+            override fun showFileChooser(callback: android.webkit.ValueCallback<Array<android.net.Uri>>, params: android.webkit.WebChromeClient.FileChooserParams) = false
+            override fun onTabOpenedFromPage(tabId: String, background: Boolean) {}
+            override fun peek(url: String, source: TabSession) {}
+            override fun requestAndroidPermissions(permissions: Array<String>, onResult: (Boolean) -> Unit) {}
+            override fun onSwipeNavigate(session: TabSession, back: Boolean) {}
+            override fun onElementPicked(session: TabSession, selector: String, host: String) {}
+            override fun openLinkFromPage(session: TabSession, url: String, background: Boolean) {}
+        }
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://en.m.wikipedia.org/wiki/DHL", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val s = app.engine.session(tab.id)
+        org.junit.Assert.assertFalse("a phone-sized window gets the mobile site", s.desktop)
+        s.url = tab.url
+        s.loading = false
+        // Full screen: the desktop site, from the desktop address.
+        compact = false
+        app.engine.refreshDesktopModes(host)
+        assertTrue(s.desktop)
+        assertEquals("https://en.wikipedia.org/wiki/DHL", org.robolectric.Shadows.shadowOf(s.webView).lastLoadedUrl)
+        app.engine.unregisterHost(host)
     }
 
     @Test

@@ -1,5 +1,7 @@
 package app.strata.browser.ui.theme
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -145,4 +147,18 @@ fun SystemBars(lightIcons: Boolean) {
         c.isAppearanceLightNavigationBars = !lightIcons
         window.decorView.setBackgroundColor(Color.Transparent.toArgb())
     }
+}
+
+/**
+ * Top and bottom space the browser chrome keeps clear: the system bars and a desktop window's
+ * caption (as reported), and in a floating window at least room for the window handle that some
+ * systems (HyperOS) draw over the top of the content without reporting it, and their resize bar.
+ */
+@androidx.compose.runtime.Composable
+fun windowChromeInsets(floating: Boolean): Pair<androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp> {
+    val insets = WindowInsets.safeDrawing
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val top = with(density) { insets.getTop(this).toDp() }
+    val bottom = with(density) { insets.getBottom(this).toDp() }
+    return if (floating) maxOf(top, 30.dp) to maxOf(bottom, 14.dp) else top to bottom
 }

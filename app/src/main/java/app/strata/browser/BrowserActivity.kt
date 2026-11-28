@@ -119,6 +119,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         val blank = intent.getBooleanExtra(EXTRA_BLANK, false)
         app.store.ensureWindow(windowId, isBlank = blank)
         controller = WindowController(app, windowId).also { it.activity = this }
+        updateWindowShape()
         app.engine.registerHost(this)
         app.store.updateWindow(windowId) { it.copy(closedAt = null) }
         pruneWindows()
@@ -608,8 +609,34 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         }
     }
 
+    /** Freeform / floating window: smaller than the screen in both directions (split screen isn't). */
+    private fun isFloatingWindow(): Boolean {
+        if (!isInMultiWindowMode || Build.VERSION.SDK_INT < 30) return false
+        val bounds = windowManager.currentWindowMetrics.bounds
+        val max = windowManager.maximumWindowMetrics.bounds
+        return bounds.width() < max.width() - 2 && bounds.height() < max.height() - 2
+    }
+
+    private fun updateWindowShape() {
+        if (!::controller.isInitialized) return
+        controller.floatingWindow = controller.customTab == null && isFloatingWindow()
+        // Known before the first composition, so a restored page loads in the right mode first time.
+        controller.compact = app.settings.current.compactLayout || resources.configuration.screenWidthDp < 600
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateWindowShape()
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        updateWindowShape()
+    }
+
     override fun onResume() {
         super.onResume()
+        updateWindowShape()
         if (::controller.isInitialized) app.engine.registerHost(this)
     }
 

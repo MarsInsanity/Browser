@@ -27,6 +27,11 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,6 +101,17 @@ fun BrowserScreen(c: WindowController) {
             BoxWithConstraints(Modifier.fillMaxSize().then(if (sheet) Modifier else Modifier.background(colors.backgroundBrush()))) {
                 val compact = settings.compactLayout || maxWidth < 600.dp
                 SideEffect { c.compact = compact }
+                // Resized between phone and wide sizes (e.g. floating window ↔ full screen): once it
+                // settles, pages switch between mobile and desktop sites.
+                var lastCompact by remember { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
+                LaunchedEffect(compact) {
+                    val previous = lastCompact
+                    lastCompact = compact
+                    if (previous != null && previous != compact) {
+                        delay(700)
+                        c.activity?.let { c.engine.refreshDesktopModes(it) }
+                    }
+                }
                 when {
                     c.customTab != null -> app.strata.browser.ui.customtab.CustomTabLayout(c)
                     compact -> CompactLayout(c)
@@ -130,7 +146,8 @@ private fun WideLayout(c: WindowController, width: Dp) {
     val docked = window?.sidebarVisible != false && fits
     val left = settings.sidebarEdge == SidebarEdge.LEFT
     val b = metrics.border
-    Box(Modifier.fillMaxSize().systemBarsPadding()) {
+    val (topInset, bottomInset) = app.strata.browser.ui.theme.windowChromeInsets(c.floatingWindow)
+    Box(Modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
         Row(Modifier.fillMaxSize()) {
             if (docked && left) SidebarWithHandle(c, sidebarWidth, left)
             val pageShape = RoundedCornerShape(if (b > 0.dp) metrics.pageCorner else 0.dp)

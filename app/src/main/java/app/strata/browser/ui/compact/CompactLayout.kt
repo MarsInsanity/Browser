@@ -80,7 +80,8 @@ fun CompactLayout(c: WindowController) {
 @Composable
 private fun TabViewer(c: WindowController) {
     val colors = LocalSpaceColors.current
-    Box(Modifier.fillMaxSize().background(colors.backgroundBrush()).statusBarsPadding().navigationBarsPadding().padding(top = 10.dp, start = 6.dp, end = 6.dp, bottom = 4.dp)) {
+    val (top, bottom) = app.strata.browser.ui.theme.windowChromeInsets(c.floatingWindow)
+    Box(Modifier.fillMaxSize().background(colors.backgroundBrush()).padding(top = top + 10.dp, bottom = bottom + 6.dp, start = 6.dp, end = 6.dp)) {
         Sidebar(c, Modifier.fillMaxSize(), showNav = false)
     }
 }
@@ -88,9 +89,12 @@ private fun TabViewer(c: WindowController) {
 @Composable
 private fun PageView(c: WindowController) {
     val colors = LocalSpaceColors.current
-    Column(Modifier.fillMaxSize().background(colors.base).imePadding()) {
-        PageArea(c, Modifier.weight(1f).fillMaxWidth().statusBarsPadding())
-        Column(Modifier.background(colors.backgroundBrush()).navigationBarsPadding()) {
+    val (top, bottom) = app.strata.browser.ui.theme.windowChromeInsets(c.floatingWindow)
+    Column(Modifier.fillMaxSize().background(colors.backgroundBrush()).imePadding()) {
+        // The status bar, a window caption, or a floating window's handle sit in this strip, not on the page.
+        Spacer(Modifier.fillMaxWidth().height(top))
+        PageArea(c, Modifier.weight(1f).fillMaxWidth())
+        Column(Modifier.padding(bottom = bottom)) {
             SplitCards(c)
             CompactToolbar(c)
         }
@@ -133,7 +137,7 @@ private fun CompactToolbar(c: WindowController) {
     var dragX by remember { mutableFloatStateOf(0f) }
     val settle by animateFloatAsState(dragX, tween(150), label = "drag")
     CompositionLocalProvider(LocalContentColor provides colors.content) {
-        Row(Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(70.dp).padding(start = 14.dp, end = 14.dp, top = 9.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.clip(RoundedCornerShape(24.dp)).background(colors.content.copy(alpha = 0.10f)).padding(2.dp)) {
                 ChromeButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", { c.back() }, enabled = s?.canGoBack == true, size = 44.dp)
                 if (s?.canGoForward == true) ChromeButton(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", { c.forward() }, size = 44.dp)
