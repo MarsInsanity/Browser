@@ -40,7 +40,6 @@
   const sel = root.querySelector('.sel');
   const hint = root.querySelector('.hint');
   const blockBtn = root.querySelector('[data-a="block"]');
-  const bar = root.querySelector('.bar');
   document.documentElement.appendChild(host);
 
   let target = null;
@@ -111,16 +110,23 @@
 
   function reposition() { if (target) show(target); }
 
+  // Clicks on the bar stay out of the page. Stopped any earlier (on .bar), they would never get here.
   root.addEventListener('click', (e) => {
+    e.stopPropagation();
     const a = e.target && e.target.getAttribute && e.target.getAttribute('data-a');
     if (!a) return;
-    e.stopPropagation();
     if (a === 'cancel') cleanup();
     else if (a === 'up' && target && target.parentElement && target.parentElement !== document.body) { trail.push(target); show(target.parentElement); }
     else if (a === 'down' && target) { const next = trail.pop() || target.firstElementChild; if (next) show(next); }
     else if (a === 'block' && target) {
       const s = selectorFor(target);
       target.style.setProperty('display', 'none', 'important');
+      // The new rule applies to the whole page right away: single-page apps re-create the element.
+      try {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(s + '{display:none!important}');
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+      } catch (err) {}
       try { B.picked(NONCE, s, location.hostname); } catch (err) {}
       cleanup();
     }
@@ -129,6 +135,5 @@
   document.addEventListener('click', pick, true);
   document.addEventListener('pointermove', hover, true);
   window.addEventListener('scroll', reposition, true);
-  bar.addEventListener('click', (e) => e.stopPropagation());
   window.__strataPicker = { cancel: cleanup };
 })();

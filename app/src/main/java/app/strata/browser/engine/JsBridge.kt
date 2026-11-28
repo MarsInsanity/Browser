@@ -36,10 +36,11 @@ class JsBridge(
     @Volatile var pickerNonce: String? = null
     @Volatile var blobNonce: String? = null
 
+    /** Cosmetic resources for a frame at [url], at the blocking level of the top-level page [top]. */
     @JavascriptInterface
-    fun cosmetic(url: String?): String? {
+    fun cosmetic(url: String?, top: String?): String? {
         url ?: return null
-        val level = levelFor(url)
+        val level = levelFor(top?.takeIf { it.startsWith("http") } ?: session.pageUrlForBlocking.ifEmpty { url })
         if (level == BlockingLevel.OFF) return null
         return blocker.cosmetic(level, url)
     }

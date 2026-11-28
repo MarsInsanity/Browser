@@ -220,10 +220,10 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                     Spacer(Modifier.height(12.dp))
                     Label("Ads and trackers")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(space.settings.blocking == null, { strata.store.setSpaceBlocking(space.id, null) }, label = { Text("Default") })
+                        FilterChip(space.settings.blocking == null, { strata.store.setSpaceBlocking(space.id, null); strata.engine.refreshBlockingLevels() }, label = { Text("Default") })
                         for (level in BlockingLevel.entries) {
                             FilterChip(space.settings.blocking == level, {
-                                strata.store.setSpaceBlocking(space.id, level); strata.blocker.prepare(level)
+                                strata.store.setSpaceBlocking(space.id, level); strata.blocker.prepare(level); strata.engine.refreshBlockingLevels()
                             }, label = { Text(level.name.lowercase().replaceFirstChar { it.uppercase() }) })
                         }
                     }

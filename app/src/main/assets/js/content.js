@@ -112,11 +112,44 @@
   function addStyle(css) {
     if (!css) return null;
     const el = document.createElement('style');
-    el.setAttribute('data-strata', '');
     el.textContent = css;
     whenRoot(() => root().appendChild(el));
     return el;
   }
+
+  // Cosmetic rules go into constructed style sheets adopted by the document: not in the DOM (no
+  // marker for pages to find or remove, no mutations to wake observers) and not subject to a
+  // page's style-src CSP. One rule per selector: an invalid one only drops itself.
+  const adopted = [];
+  const adopt = () => {
+    try {
+      const list = document.adoptedStyleSheets;
+      const missing = adopted.filter((sh) => !list.includes(sh));
+      if (missing.length) document.adoptedStyleSheets = [...list, ...missing];
+    } catch (e) {}
+  };
+  function hideSheet() {
+    if (typeof CSSStyleSheet === 'function' && 'adoptedStyleSheets' in document) {
+      try {
+        const sheet = new CSSStyleSheet();
+        adopted.push(sheet);
+        adopt();
+        return {
+          set: (rules) => { try { sheet.replaceSync(rules.join('\n')); } catch (e) {} },
+          add: (rules) => { for (const r of rules) { try { sheet.insertRule(r, sheet.cssRules.length); } catch (e) {} } },
+        };
+      } catch (e) {}
+    }
+    // Older WebViews: a plain style element.
+    let el = null;
+    const all = [];
+    const write = () => { if (!el) el = addStyle(all.join('\n')); else el.textContent = all.join('\n'); };
+    return { set: (rules) => { all.length = 0; all.push(...rules); write(); }, add: (rules) => { all.push(...rules); write(); } };
+  }
+  const hideRule = (sel) => (sel.indexOf('{') < 0 && sel.indexOf('}') < 0 ? sel + '{display:none!important}' : null);
+  // A page that replaces document.adoptedStyleSheets drops ours: put them back.
+  document.addEventListener('DOMContentLoaded', adopt);
+  window.addEventListener('load', adopt);
 
   function sameOriginAsTop() {
     if (isTop) return true;
@@ -124,40 +157,165 @@
   }
 
   // ---- Cosmetic filtering ---------------------------------------------------------------------
+  // Whether blocking is on is decided by the top-level page (its per-site switch), as for the
+  // page's network requests; the rules themselves are the frame's own.
+  const topUrl = isTop ? location.href
+    : (location.ancestorOrigins && location.ancestorOrigins.length ? location.ancestorOrigins[location.ancestorOrigins.length - 1] + '/' : '');
+  // about:blank and srcdoc frames (ads written into friendly frames, editors, mail bodies) have no
+  // address of their own: they get the rules, exceptions and generichide of the page that made them.
+  const pageUrl = (() => {
+    if (/^https?:/i.test(location.href)) return location.href;
+    try {
+      for (let w = window; w !== w.parent;) { w = w.parent; if (/^https?:/i.test(w.location.href)) return w.location.href; }
+    } catch (e) {}
+    return location.ancestorOrigins && location.ancestorOrigins.length ? location.ancestorOrigins[0] + '/' : location.href;
+  })();
+  // uBO lists nest operators in :has() and :not() ("li:has(> span:has-text(Sponsored))"). The
+  // engine only splits top-level ones, so these arrive as one selector no browser parses. They are
+  // compiled into chains here: the operators become steps, and a :has(...) or :not(...) holding
+  // one becomes a test that runs its own chain from each node ("if" / "if-not", as in uBO).
+  const PROC = /:(has-text|upward|matches-css(-before|-after)?|matches-attr|matches-path|min-text-length|xpath)\(/;
+  const PROC_OPS = new Set(['has-text', 'upward', 'matches-css', 'matches-css-before', 'matches-css-after', 'matches-attr', 'matches-path', 'min-text-length', 'xpath']);
+  // The index of the quote that ends the string starting at i, or -1.
+  const endOfString = (s, i) => {
+    for (let j = i + 1; j < s.length; j++) {
+      if (s[j] === '\\') j++;
+      else if (s[j] === s[i]) return j;
+    }
+    return -1;
+  };
+  // The index of the ")" that ends an argument starting at i, or -1.
+  const endOfArg = (s, i) => {
+    const open = [')'];
+    for (; i < s.length; i++) {
+      const c = s[i];
+      if (c === '\\') i++;
+      else if (c === '"' || c === "'") { i = endOfString(s, i); if (i < 0) return -1; }
+      else if (c === '(' || c === '[' || c === '{') open.push(c === '(' ? ')' : c === '[' ? ']' : '}');
+      else if (c === open[open.length - 1]) { open.pop(); if (!open.length) return i; }
+    }
+    return -1;
+  };
+  const PSEUDO = /:([\w-]+)\(/y;
+  function compile(sel) {
+    const ops = [];
+    let css = '';
+    for (let i = 0; i < sel.length;) {
+      const c = sel[i];
+      if (c === '\\') { css += sel.slice(i, i + 2); i += 2; continue; }
+      if (c === '"' || c === "'") {
+        const j = endOfString(sel, i);
+        if (j < 0) return null;
+        css += sel.slice(i, j + 1);
+        i = j + 1;
+        continue;
+      }
+      if (c === ',') return null; // a selector list: not a chain
+      PSEUDO.lastIndex = i;
+      const m = c === ':' ? PSEUDO.exec(sel) : null;
+      if (!m) { css += c; i++; continue; }
+      const start = i + m[0].length;
+      const end = endOfArg(sel, start);
+      if (end < 0) return null;
+      const name = m[1], arg = sel.slice(start, end);
+      let op = null;
+      if (PROC_OPS.has(name)) {
+        op = { type: name, arg };
+      } else if ((name === 'has' || name === 'not') && PROC.test(arg)) {
+        const sub = compile(arg);
+        if (!sub || !sub.length) return null;
+        if (name === 'not') {
+          // :not() is about the node itself.
+          if (sub[0].type === 'css-selector') sub[0] = { type: 'self', arg: sub[0].arg };
+        } else if (sub[0].type !== 'css-selector') {
+          sub.unshift({ type: 'css-selector', arg: ' *' });
+        } else if (!/^\s*[>+~]/.test(sub[0].arg)) {
+          sub[0] = { type: 'css-selector', arg: ' ' + sub[0].arg }; // :has(a) means a descendant
+        }
+        op = { type: name === 'has' ? 'if' : 'if-not', sub };
+      }
+      if (op) {
+        if (/[\s>+~]$/.test(css)) css += '*'; // "div > :has-text(x)"
+        if (css) ops.push({ type: 'css-selector', arg: css });
+        css = '';
+        ops.push(op);
+      } else {
+        css += sel.slice(i, end + 1);
+      }
+      i = end + 1;
+    }
+    if (css) ops.push({ type: 'css-selector', arg: css });
+    return ops;
+  }
+  // A rule's operator list with nested operators compiled, or null if one can't be.
+  function expand(selector) {
+    const out = [];
+    for (const op of selector) {
+      if (op.type !== 'css-selector' || !PROC.test(op.arg)) { out.push(op); continue; }
+      const ops = compile(op.arg);
+      if (!ops) return null;
+      out.push(...ops);
+    }
+    if (out.length && (out[0].type === 'if' || out[0].type === 'if-not')) out.unshift({ type: 'css-selector', arg: '*' });
+    return out;
+  }
+
   let res = null;
   try {
-    const raw = B.cosmetic(location.href);
+    const raw = B.cosmetic(pageUrl, topUrl);
     if (raw) res = JSON.parse(raw);
   } catch (e) { res = null; }
 
   if (res) {
-    if (res.hide && res.hide.length) {
+    const nested = [];
+    const hide = (res.hide || []).filter((sel) => {
+      if (!PROC.test(sel)) return true;
+      const ops = expand([{ type: 'css-selector', arg: sel }]);
+      if (!ops || (ops.length === 1 && ops[0].type === 'css-selector')) return true;
+      nested.push({ selector: ops });
+      return false;
+    });
+    if (hide.length) {
       // One rule per selector: the CSS parser drops an invalid rule on its own, whereas one
       // unsupported selector in a grouped list voids every selector in that group.
-      addStyle(res.hide.filter((sel) => sel.indexOf('{') < 0 && sel.indexOf('}') < 0)
-        .map((sel) => sel + '{display:none!important}').join('\n'));
+      hideSheet().set(hide.map(hideRule).filter(Boolean));
     }
     // The top frame (and same-origin frames) get scriptlets from the native per-navigation
-    // injection, which is not subject to the page's CSP. Cross-origin frames run them here.
+    // injection, which is not subject to the page's CSP. Cross-origin frames run them here. One
+    // whose origin also has a native registration (an embed of a site visited earlier) gets both:
+    // whichever copy runs first sets the flag (TabEngine.runOnce wraps the native one the same way).
     if (res.script && !sameOriginAsTop()) {
-      try { (0, Function)(res.script)(); } catch (e) {
+      const once = "(function(){if(window['__BRIDGE__sl'])return;Object.defineProperty(window,'__BRIDGE__sl',{value:1});var scriptletGlobals={};\n" + res.script + '\n})();';
+      try { (0, Function)(once)(); } catch (e) {
         try {
           const s = document.createElement('script');
-          s.textContent = res.script;
+          s.textContent = once;
           whenRoot(() => { root().appendChild(s); s.remove(); });
         } catch (e2) {}
       }
     }
-    if (res.procedural && res.procedural.length) procedural(res.procedural);
+    if ((res.procedural && res.procedural.length) || nested.length) procedural(res.procedural || [], nested);
     if (!res.generichide) generic(res.exceptions || []);
   }
 
-  function procedural(list) {
-    const rules = [];
+  function procedural(list, nested) {
+    const rules = nested.slice();
     for (const raw of list) {
-      try { rules.push(JSON.parse(raw)); } catch (e) {}
+      try {
+        const rule = JSON.parse(raw);
+        const selector = Array.isArray(rule.selector) ? expand(rule.selector) : null;
+        if (selector) { rule.selector = selector; rules.push(rule); }
+      } catch (e) {}
     }
     if (!rules.length) return;
+
+    // A feed item's textContent is costly: computed once per pass, however many rules look at it.
+    let texts = new Map();
+    const textOf = (n) => {
+      let t = texts.get(n);
+      if (t === undefined) { t = n.textContent || ''; texts.set(n, t); }
+      return t;
+    };
 
     const textMatcher = (arg) => {
       if (arg.length > 2 && arg.startsWith('/') && arg.lastIndexOf('/') > 0) {
@@ -165,6 +323,73 @@
         try { const re = new RegExp(arg.slice(1, end), arg.slice(end + 1)); return (t) => re.test(t); } catch (e) {}
       }
       return (t) => t.includes(arg);
+    };
+    // A literal must match whole (uBO's :matches-attr), a /regex/ anywhere.
+    const exactMatcher = (arg) => {
+      const unquoted = arg.length >= 2 && (arg[0] === '"' || arg[0] === "'") && arg[arg.length - 1] === arg[0] ? arg.slice(1, -1) : arg;
+      if (unquoted.length > 2 && unquoted.startsWith('/') && unquoted.lastIndexOf('/') > 0) return textMatcher(unquoted);
+      return (t) => t === unquoted;
+    };
+    // :matches-attr(name="value"): either side a literal or a /regex/, the value optional.
+    const attrMatcher = (arg) => {
+      const s = String(arg).trim();
+      let i = 0;
+      if (s[0] === '/') {
+        for (i = 1; i < s.length && !(s[i] === '/' && s[i - 1] !== '\\'); i++);
+        for (i++; i < s.length && /[a-z]/i.test(s[i]); i++);
+      } else if (s[0] === '"' || s[0] === "'") {
+        i = s.indexOf(s[0], 1) + 1 || s.length;
+      } else {
+        i = s.indexOf('=') < 0 ? s.length : s.indexOf('=');
+      }
+      const name = exactMatcher(s.slice(0, i).trim());
+      const rest = s.slice(i).trim();
+      const value = rest.startsWith('=') ? exactMatcher(rest.slice(1).trim()) : null;
+      return (n) => {
+        for (const a of n.attributes) if (name(a.name) && (!value || value(a.value))) return true;
+        return false;
+      };
+    };
+
+    // The first compound selector of a relative one (" + ul li" -> "+", "ul", " li").
+    const splitRelative = (sel) => {
+      let i = 0;
+      while (i < sel.length && /\s/.test(sel[i])) i++;
+      let comb = i > 0 ? ' ' : '';
+      if (sel[i] === '>' || sel[i] === '+' || sel[i] === '~') {
+        comb = sel[i++];
+        while (i < sel.length && /\s/.test(sel[i])) i++;
+      }
+      const start = i;
+      let depth = 0, quote = '';
+      for (; i < sel.length; i++) {
+        const c = sel[i];
+        if (c === '\\') { i++; continue; }
+        if (quote) { if (c === quote) quote = ''; continue; }
+        if (c === '"' || c === "'") quote = c;
+        else if (c === '(' || c === '[') depth++;
+        else if (c === ')' || c === ']') depth--;
+        else if (depth === 0 && (/\s/.test(c) || c === '>' || c === '+' || c === '~')) break;
+      }
+      return { comb, compound: sel.slice(start, i), rest: sel.slice(i) };
+    };
+    // A CSS segment after a procedural operator continues from the nodes matched so far
+    // ("A:has-text(x) + B", "A:has-text(x) > B", "A:has-text(x):not(.b)"), as in uBO and Brave.
+    const relative = (n, sel) => {
+      const t = sel.trimStart();
+      if (t[0] === '>' || (t !== sel && t[0] !== '+' && t[0] !== '~')) return Array.from(n.querySelectorAll(':scope ' + t));
+      const { comb, compound, rest } = splitRelative(sel);
+      if (!compound) return [];
+      let found = [];
+      if (comb === '+') {
+        const x = n.nextElementSibling;
+        if (x && x.matches(compound)) found.push(x);
+      } else if (comb === '~') {
+        for (let x = n.nextElementSibling; x; x = x.nextElementSibling) if (x.matches(compound)) found.push(x);
+      } else if (n.matches(compound)) {
+        found.push(n);
+      }
+      return rest.trim() ? found.flatMap((f) => relative(f, rest)) : found;
     };
 
     const step = (nodes, op) => {
@@ -175,16 +400,25 @@
             try { document.querySelectorAll(op.arg).forEach((n) => out.add(n)); } catch (e) {}
           } else {
             for (const n of nodes) {
-              try {
-                if (n.matches(op.arg)) out.add(n);
-                else n.querySelectorAll(op.arg).forEach((c) => out.add(c));
-              } catch (e) {}
+              try { relative(n, op.arg).forEach((c) => out.add(c)); } catch (e) {}
             }
           }
           break;
+        case 'matches-path': {
+          // Checked on every pass, so single-page apps changing route are followed.
+          if (textMatcher(op.arg)(location.pathname + location.search)) {
+            for (const n of nodes || [document.documentElement]) out.add(n);
+          }
+          break;
+        }
+        case 'matches-attr': {
+          const m = attrMatcher(op.arg);
+          for (const n of nodes || []) if (m(n)) out.add(n);
+          break;
+        }
         case 'has-text': {
           const m = textMatcher(op.arg);
-          for (const n of nodes || []) if (m(n.textContent || '')) out.add(n);
+          for (const n of nodes || []) if (m(textOf(n))) out.add(n);
           break;
         }
         case 'upward': {
@@ -201,7 +435,7 @@
         }
         case 'min-text-length': {
           const k = parseInt(op.arg, 10) || 0;
-          for (const n of nodes || []) if ((n.textContent || '').length >= k) out.add(n);
+          for (const n of nodes || []) if (textOf(n).length >= k) out.add(n);
           break;
         }
         case 'matches-css': case 'matches-css-before': case 'matches-css-after': {
@@ -223,44 +457,139 @@
           }
           break;
         }
+        case 'if': case 'if-not': {
+          // A :has(...) or :not(...) holding operators: its chain, run from each node.
+          for (const n of nodes || []) {
+            const found = run(op.sub, new Set([n]));
+            if (found === null) return null;
+            if ((found.size > 0) === (op.type === 'if')) out.add(n);
+          }
+          break;
+        }
+        case 'self':
+          for (const n of nodes || []) {
+            try { if (n.matches(op.arg)) out.add(n); } catch (e) {}
+          }
+          break;
         default:
           return null; // unsupported operator: skip the rule
       }
       return out;
     };
+    // The nodes a chain selects (from the document, or from the given nodes), or null if it has
+    // an unsupported operator.
+    const run = (ops, nodes = null) => {
+      for (const op of ops) {
+        nodes = step(nodes, op);
+        if (nodes === null || nodes.size === 0) break;
+      }
+      return nodes;
+    };
 
+    // A rule that is one plain CSS selector (with a :style() or nothing) goes into the style sheet,
+    // from document start. The others mark the nodes they match with random per-page attributes
+    // that the sheet styles. Each pass recomputes every rule's matches and unmarks the nodes that
+    // stopped matching (a recycled feed cell); a page writing an element's style can't undo a mark.
+    const token = () => { let t = ''; for (let i = 0; i < 10; i++) t += String.fromCharCode(97 + Math.floor(Math.random() * 26)); return t; };
+    // :not() of two different ids excludes no element: it only raises the rule's specificity, so
+    // the page's own rules don't outrank it (the inline styles used before outranked them too).
+    const strong = ':not(#' + token() + '#' + token() + ')';
+    const ruleOf = (sel, decl) => (/[{}]/.test(sel + decl) ? null : sel + '{' + decl + '}');
+    const hideAttr = token();
+    const css = [ruleOf('[' + hideAttr + ']' + strong, 'display:none!important')];
+    const styleAttrs = new Map();
+    const dynamic = [];
+    for (const rule of rules) {
+      const a = rule.action;
+      const only = rule.selector.length === 1 && rule.selector[0].type === 'css-selector' ? rule.selector[0].arg : null;
+      if (only !== null && (!a || a.type === 'style')) {
+        const decl = a ? a.arg : 'display:none!important';
+        css.push(ruleOf(only, decl));
+        if (only.indexOf('::') < 0) css.push(ruleOf(':is(' + only + ')' + strong, decl));
+        continue;
+      }
+      if (a && a.type === 'style') {
+        const at = token();
+        const r = ruleOf('[' + at + ']' + strong, a.arg);
+        if (!r) continue;
+        css.push(r);
+        styleAttrs.set(rule, at);
+      }
+      dynamic.push(rule);
+    }
+    hideSheet().add(css.filter(Boolean));
+    if (!dynamic.length) return;
+
+    let hidden = new Set();
+    const styled = new Map();
+    const stripped = new WeakMap(); // node -> the :remove-attr() / :remove-class() actions it got
+    const mark = (n, at) => { if (!n.hasAttribute(at)) n.setAttribute(at, ''); };
+    const strip = (n, a) => {
+      try {
+        if (a.type === 'remove-attr') { if (n.hasAttribute(a.arg)) n.removeAttribute(a.arg); }
+        else if (n.classList.contains(a.arg)) n.classList.remove(a.arg);
+      } catch (e) {}
+    };
     const apply = () => {
-      for (const rule of rules) {
-        if (!Array.isArray(rule.selector)) continue;
-        let nodes = null;
-        for (const op of rule.selector) {
-          nodes = step(nodes, op);
-          if (nodes === null || nodes.size === 0) break;
-        }
-        if (!nodes) continue;
-        const action = rule.action;
-        for (const n of nodes) {
-          if (n.__strataDone) continue;
-          n.__strataDone = true;
-          if (!action) n.style.setProperty('display', 'none', 'important');
-          else if (action.type === 'remove') n.remove();
-          else if (action.type === 'style') n.style.cssText += ';' + action.arg;
-          else if (action.type === 'remove-attr') n.removeAttribute(action.arg);
-          else if (action.type === 'remove-class') n.classList.remove(action.arg);
+      texts = new Map();
+      const hiding = new Set();
+      for (const rule of dynamic) {
+        const nodes = run(rule.selector) || new Set();
+        const a = rule.action;
+        if (!a) {
+          nodes.forEach((n) => hiding.add(n));
+        } else if (a.type === 'style') {
+          const at = styleAttrs.get(rule);
+          for (const n of nodes) mark(n, at);
+          for (const n of styled.get(rule) || []) if (!nodes.has(n)) n.removeAttribute(at);
+          styled.set(rule, nodes);
+        } else if (a.type === 'remove') {
+          for (const n of nodes) n.remove();
+        } else if (a.type === 'remove-attr' || a.type === 'remove-class') {
+          for (const n of nodes) {
+            const got = stripped.get(n) || [];
+            if (!got.includes(a)) { got.push(a); stripped.set(n, got); }
+            strip(n, a);
+          }
         }
       }
+      for (const n of hiding) mark(n, hideAttr);
+      for (const n of hidden) if (!hiding.has(n)) n.removeAttribute(hideAttr);
+      hidden = hiding;
+      texts = new Map();
     };
+    const watched = new Set();
+    for (const rule of dynamic) {
+      const a = rule.action;
+      if (a && a.type === 'remove-attr') watched.add(a.arg);
+      else if (a && a.type === 'remove-class') watched.add('class');
+    }
 
     let queued = false;
     const schedule = () => {
+      adopt();
       if (queued) return;
       queued = true;
       setTimeout(() => { queued = false; apply(); }, 120);
     };
-    document.addEventListener('DOMContentLoaded', () => {
+    const start = () => {
       apply();
-      new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
-    });
+      // Only additions can bring new matches; removals include our own :remove() actions.
+      new MutationObserver((records) => { if (records.some((r) => r.addedNodes.length)) schedule(); })
+        .observe(document.documentElement, { childList: true, subtree: true });
+      // A page putting a removed attribute or class back (a paywall blur re-added on scroll)
+      // loses it again at once.
+      if (watched.size) {
+        try {
+          new MutationObserver((records) => {
+            for (const r of records) for (const a of stripped.get(r.target) || []) strip(r.target, a);
+          }).observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: [...watched] });
+        } catch (e) {}
+      }
+    };
+    // content.js can also run after parsing (the evaluateJavascript fallback of old WebViews).
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+    else start();
   }
 
   function generic(exceptions) {
@@ -271,7 +600,6 @@
     const exc = exceptions.join('\n');
     let timer = 0;
     let sheet = null;
-    const selectors = [];
 
     const flush = () => {
       timer = 0;
@@ -283,10 +611,8 @@
       let out = null;
       try { out = B.hidden(c, i, exc); } catch (e) {}
       if (!out) return;
-      selectors.push(...out.split('\n'));
-      const css = selectors.filter((sel) => sel.indexOf('{') < 0 && sel.indexOf('}') < 0)
-        .map((sel) => sel + '{display:none!important}').join('\n');
-      if (sheet) sheet.textContent = css; else sheet = addStyle(css);
+      if (!sheet) sheet = hideSheet();
+      sheet.add(out.split('\n').map(hideRule).filter(Boolean));
     };
 
     const collect = (el) => {
@@ -310,6 +636,7 @@
     whenRoot(() => {
       scan(document.documentElement);
       new MutationObserver((records) => {
+        adopt();
         for (const r of records) {
           if (r.type === 'attributes') collect(r.target);
           else for (const n of r.addedNodes) if (n.nodeType === 1) scan(n);

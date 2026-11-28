@@ -78,22 +78,32 @@ class TabSession(val tabId: String) {
     @Volatile var pageUrlForBlocking: String = ""
     @Volatile var levelCache: app.strata.browser.model.BlockingLevel = app.strata.browser.model.BlockingLevel.BALANCED
     internal val blockedCounter = AtomicInteger(0)
+    internal val blockedPostPending = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** Scriptlet registrations by origin (key = level and blocker generation, handler). Main thread only. */
     internal val scriptlets = LinkedHashMap<String, Pair<String, ScriptHandler?>>()
     internal var lastLoadedAt: Long = 0
     internal var lastCrashAt: Long = 0
     @Volatile var lastJsMenuAt: Long = 0
+    /** The last address opened without its tracking parameters (a redirect that puts them back isn't stripped again). Main thread. */
+    internal var lastStrippedUrl: String? = null
+    /** A site the lists block that the user chose to open anyway ("Continue once"), until the tab leaves it. */
+    @Volatile var allowedDocumentHost: String? = null
     /** Using the sign-in compatibility identity (see TabEngine.handleSignInRejection). */
     @Volatile var compatIdentity: Boolean = false
     var lastHiddenAt: Long = System.currentTimeMillis()
 
     fun resetForNavigation(newUrl: String) {
         url = newUrl
-        pageUrlForBlocking = newUrl
-        error = null
-        blocked = 0
-        blockedCounter.set(0)
+        // The blocking context normally switched when the main-frame request was made (TabEngine.intercept),
+        // and the count since then belongs to this page. A page that never asked the network starts from zero.
+        if (pageUrlForBlocking != newUrl) {
+            pageUrlForBlocking = newUrl
+            blockedCounter.set(0)
+        }
+        // A blocked page requested anyway commits a placeholder at its address: keep its notice.
+        if ((error as? PageError.Blocked)?.url != newUrl) error = null
+        blocked = blockedCounter.get()
         themeColor = null
         media = MediaState()
         hoverUrl = null

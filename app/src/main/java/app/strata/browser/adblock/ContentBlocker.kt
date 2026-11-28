@@ -82,9 +82,11 @@ class ContentBlocker(private val context: Context, private val settings: Setting
     }
 
     private fun install(level: BlockingLevel, handle: Long) {
-        val old = lock.write { engines.put(level, handle) }
-        scriptletCache.clear()
-        generation++
+        val old = lock.write {
+            scriptletCache.clear()
+            generation++
+            engines.put(level, handle)
+        }
         if (old != null && old != 0L) AdblockNative.nativeDestroy(old)
         _ready.update { it + level }
     }
@@ -180,15 +182,23 @@ class ContentBlocker(private val context: Context, private val settings: Setting
     }
 
     /** The scriptlet bundle for a page, cached per host. */
-    fun scriptlets(level: BlockingLevel, url: String): String {
-        if (level == BlockingLevel.OFF) return ""
-        val host = runCatching { android.net.Uri.parse(url).host }.getOrNull() ?: return ""
-        val key = "${level.ordinal}|$host"
-        scriptletCache[key]?.let { return it }
-        val json = cosmetic(level, url) ?: return ""
+    fun scriptlets(level: BlockingLevel, url: String): String = scriptletBundle(level, url).first
+
+    /**
+     * The scriptlet bundle for a page and the [generation] of the engine it came from, read
+     * together: a bundle computed by an engine that a list update is replacing is never cached or
+     * labelled as the new engine's.
+     */
+    fun scriptletBundle(level: BlockingLevel, url: String): Pair<String, Int> {
+        val current = generation
+        if (level == BlockingLevel.OFF) return "" to current
+        val host = runCatching { android.net.Uri.parse(url).host }.getOrNull() ?: return "" to current
+        scriptletCache["$current|${level.ordinal}|$host"]?.let { return it to current }
+        val (json, gen) = lock.read { engines[level]?.let { AdblockNative.nativeUrlCosmetic(it, url) } to generation }
+        json ?: return "" to gen
         val script = runCatching { JSONObject(json).optString("script") }.getOrDefault("")
-        if (lock.read { engines.containsKey(level) }) scriptletCache[key] = script
-        return script
+        scriptletCache["$gen|${level.ordinal}|$host"] = script
+        return script to gen
     }
 
     fun hiddenSelectors(level: BlockingLevel, classes: String, ids: String, exceptions: String): String? {

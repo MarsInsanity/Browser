@@ -189,8 +189,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         return st.space(st.tab(tabId)?.spaceId) ?: peekSpaces[tabId]?.let { st.space(it) }
     }
 
-    /** Peek and Quick Window pages have no Tab yet; remember which Space they belong to. */
-    private val peekSpaces = HashMap<String, String>()
+    /** Peek and Quick Window pages have no Tab yet; remember which Space they belong to. Read from network threads. */
+    private val peekSpaces = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     // ---- Attaching ------------------------------------------------------------------------
 
@@ -303,6 +303,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val ctx = MutableContextWrapper(host?.activityContext ?: app)
         val wv = BrowserWebView(ctx, s.tabId)
         if (space != null) Profiles.apply(wv, space)
+        filterServiceWorkers(space)
         configure(wv, s, space, host)
         if (s.audioMuted && WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(wv, true)
         s.webView = wv
@@ -317,9 +318,15 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 if (s.webView !== wv) return@whenBlockerReady
                 // Restoring navigates right away: register the scriptlets first.
                 prepareScriptlets(s, url)
+                s.pageUrlForBlocking = url
+                s.levelCache = levelFor(s.tabId, url)
                 val restored = restoreState(s.tabId)?.let { runCatching { wv.restoreState(it) }.getOrNull() }
                 if (restored == null || restored.size == 0) {
                     if (url != Urls.NEW_TAB) load(s, url)
+                } else {
+                    // Nothing is in the back/forward cache after a restore: the neighbouring entries
+                    // (also reached by page-initiated history.back()) load as fresh documents.
+                    prepareHistory(s, restored, (0 until restored.size).sortedBy { kotlin.math.abs(it - restored.currentIndex) }.take(RESTORED_ENTRIES))
                 }
             }
         }
@@ -421,6 +428,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
                     override fun onNavigationRedirected(navigation: Navigation) {
                         prepareScriptlets(s, navigation.url)
+                        if (s.pageUrlForBlocking != navigation.url) beginDocument(s, navigation.url, resetCount = false)
+                    }
+
+                    override fun onNavigationCompleted(navigation: Navigation) {
+                        // A download or a 204 doesn't replace the page: back to the one that is shown.
+                        if (navigation.isSameDocument || navigation.didCommit() || s.pageUrlForBlocking != navigation.url) return
+                        val shown = s.webView?.url ?: s.url
+                        if (Urls.isHttp(shown) && shown != navigation.url) beginDocument(s, shown, resetCount = false)
                     }
                 })
             }
@@ -497,8 +512,18 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     // ---- Blocking -------------------------------------------------------------------------
 
-    fun levelFor(tabId: String, url: String?): BlockingLevel {
-        val space = spaceOf(tabId)
+    fun levelFor(tabId: String, url: String?): BlockingLevel = levelIn(spaceOf(tabId), url)
+
+    /**
+     * The global or a Space's blocking level changed: open pages block requests at the new level
+     * right away, as their cosmetics and Site Controls already do (single-page apps never load
+     * another document to pick it up). Scriptlets follow on the next navigation or reload.
+     */
+    fun refreshBlockingLevels() {
+        for (s in sessions.values) if (s.webView != null) s.levelCache = levelFor(s.tabId, s.pageUrlForBlocking.ifEmpty { s.url })
+    }
+
+    private fun levelIn(space: Space?, url: String?): BlockingLevel {
         val base = space?.settings?.blocking ?: app.settings.current.blocking
         if (base == BlockingLevel.OFF) return base
         val host = Urls.host(url) ?: return base
@@ -515,10 +540,25 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      * added once a navigation is under way can miss the new document. Registrations are therefore
      * made before navigations start and kept per origin (each one only runs on its own origin);
      * one is replaced when the blocking level or the blocker changes.
+     *
+     * Returns true when [url]'s own origin got scriptlets it didn't have: a navigation already
+     * under way (a redirect) would start its document without them. [navigation] is false when
+     * [url] is only a history entry that may be shown later.
      */
-    private fun prepareScriptlets(s: TabSession, url: String?) {
-        if (!docStartSupported || url == null || !Urls.isHttp(url)) return
-        val wv = s.webView ?: return
+    private fun prepareScriptlets(s: TabSession, url: String?, navigation: Boolean = true): Boolean {
+        if (!docStartSupported || url == null || !Urls.isHttp(url)) return false
+        val wv = s.webView ?: return false
+        if (levelFor(s.tabId, url) == BlockingLevel.OFF) {
+            if (!navigation) return false
+            // Registrations apply to every frame of their origin: on a page with blocking off, the
+            // ones made for earlier pages (youtube.com, ...) must not run in its embedded frames.
+            // Pages with blocking on register theirs again.
+            for (entry in s.scriptlets.values) entry.second?.let { runCatching { it.remove() } }
+            s.scriptlets.clear()
+            return false
+        }
+        val own = Urls.originOf(url)
+        var added = false
         for (origin in scriptletOrigins(url)) {
             val level = levelFor(s.tabId, "$origin/")
             if (!app.blocker.isReady(level)) continue
@@ -526,50 +566,163 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val existing = s.scriptlets.remove(origin)
             if (existing?.first == key) { s.scriptlets[origin] = existing; continue }
             existing?.second?.let { runCatching { it.remove() } }
-            val code = app.blocker.scriptlets(level, "$origin/")
-            val handler = if (code.isEmpty()) null else runCatching { WebViewCompat.addDocumentStartJavaScript(wv, code, setOf(origin)) }.getOrNull()
+            // Labelled with the generation the bundle really came from (a list update may be installing).
+            val (code, generation) = app.blocker.scriptletBundle(level, "$origin/")
+            val handler = if (code.isEmpty()) null else runCatching { WebViewCompat.addDocumentStartJavaScript(wv, runOnce(code), setOf(origin)) }.getOrNull()
             if (code.isNotEmpty() && handler == null) continue // failed: try again on the next navigation
-            s.scriptlets[origin] = key to handler // an empty bundle is remembered too
+            s.scriptlets[origin] = "$level|$generation" to handler // an empty bundle is remembered too
+            if (handler != null && origin == own) added = true
         }
-        while (s.scriptlets.size > MAX_SCRIPTLET_ORIGINS) {
-            val oldest = s.scriptlets.keys.first()
+        // Least recently used first. Only live registrations count toward the cap: the many origins
+        // with empty bundles (siblings, mostly) must not push out the scriptlets of a site in the history.
+        while (s.scriptlets.values.count { it.second != null } > MAX_SCRIPTLET_ORIGINS) {
+            val oldest = s.scriptlets.entries.first { it.value.second != null }.key
             s.scriptlets.remove(oldest)?.second?.let { runCatching { it.remove() } }
+        }
+        while (s.scriptlets.size > MAX_SCRIPTLET_ENTRIES) {
+            s.scriptlets.remove(s.scriptlets.keys.first())?.second?.let { runCatching { it.remove() } }
+        }
+        return added
+    }
+
+    /** Registers scriptlets for the history entries at [indices], once per origin. */
+    private fun prepareHistory(s: TabSession, list: android.webkit.WebBackForwardList, indices: Iterable<Int>) {
+        val seen = HashSet<String>()
+        for (i in indices) {
+            val url = list.getItemAtIndex(i)?.url ?: continue
+            if (seen.add(Urls.originOf(url) ?: continue)) prepareScriptlets(s, url, navigation = false)
         }
     }
 
+    /**
+     * Switches a tab's blocking context (the page subresources are matched against, its level and
+     * the blocked count) to a new top-level document. Called for the main-frame request itself, on
+     * the network thread, so it happens before any subresource of the new document is requested;
+     * the posted page callbacks arrive after the renderer has started on them.
+     */
+    private fun beginDocument(s: TabSession, url: String, resetCount: Boolean = true) {
+        s.levelCache = levelFor(s.tabId, url)
+        s.pageUrlForBlocking = url
+        if (resetCount) s.blockedCounter.set(0)
+        if (s.allowedDocumentHost != null && Urls.host(url) != s.allowedDocumentHost) s.allowedDocumentHost = null
+    }
+
+    /** The lists' verdict on [url] as a top-level page (`$document` rules, `$removeparam`). */
+    private fun documentVerdict(level: BlockingLevel, url: String): String? =
+        if (level == BlockingLevel.OFF || !Urls.isHttp(url)) null else app.blocker.match(level, url, url, AdblockNative.TYPE_DOCUMENT)
+
+    /** Scam, malware and ad landing pages the lists block outright, unless "Continue once" let this site through. */
+    private fun blocksDocument(s: TabSession, url: String, verdict: String?): Boolean =
+        verdict != null && (verdict[0] == 'B' || verdict[0] == 'R') && Urls.host(url) != s.allowedDocumentHost
+
+    /** "Go back" on a blocked page: to the page before it, or just away from the notice when it never loaded. */
+    fun leaveBlocked(tabId: String) {
+        val s = sessions[tabId] ?: return
+        val blocked = s.error as? PageError.Blocked ?: return
+        s.error = null
+        val wv = s.webView ?: return
+        if (wv.url == blocked.url && wv.canGoBack()) goBack(tabId)
+    }
+
+    /** "Continue once": opens a blocked page for this visit to its site. */
+    fun continueBlocked(tabId: String) {
+        val s = sessions[tabId] ?: return
+        val blocked = s.error as? PageError.Blocked ?: return
+        s.allowedDocumentHost = Urls.host(blocked.url)
+        s.error = null
+        val wv = s.webView ?: return
+        if (wv.url == blocked.url) reload(tabId) else load(s, blocked.url)
+    }
+
     private fun intercept(s: TabSession, request: WebResourceRequest): WebResourceResponse? {
-        if (request.isForMainFrame) return null
         val url = request.url.toString()
         if (!url.startsWith("http")) return null
+        if (request.isForMainFrame) {
+            beginDocument(s, url)
+            // Navigations the browser starts itself (restores, back/forward, reloads) only show up here.
+            if (!blocksDocument(s, url, documentVerdict(s.levelCache, url))) return null
+            countBlocked(s)
+            main.post { s.error = PageError.Blocked(url) }
+            return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(BLOCKED_PAGE))
+        }
         val page = s.pageUrlForBlocking
         val level = s.levelCache
         if (level == BlockingLevel.OFF) return null
         val type = requestType(request, url)
-        val verdict = app.blocker.match(level, url, page.ifEmpty { url }, type) ?: return null
-        return when (verdict[0]) {
-            'B' -> {
-                countBlocked(s)
-                if (type == AdblockNative.TYPE_SUBDOCUMENT) {
-                    WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                } else {
-                    WebResourceResponse("text/plain", "utf-8", 204, "Blocked", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(ByteArray(0)))
-                }
+        val verdict = verdictFor(level, url, page.ifEmpty { url }, type) ?: return null
+        return blockedResponse(verdict, type)?.also { countBlocked(s) }
+    }
+
+    /** What a blocked ("B") or redirected ("R") request gets instead; null lets it through. */
+    private fun blockedResponse(verdict: String, type: Int): WebResourceResponse? = when (verdict[0]) {
+        'B' -> {
+            if (type == AdblockNative.TYPE_SUBDOCUMENT) {
+                WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(ByteArray(0)))
+            } else {
+                WebResourceResponse("text/plain", "utf-8", 204, "Blocked", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(ByteArray(0)))
             }
-            'R' -> {
-                countBlocked(s)
-                val data = verdict.substring(1)
-                val mime = data.removePrefix("data:").substringBefore(';')
-                val bytes = runCatching { Base64.decode(data.substringAfter("base64,"), Base64.DEFAULT) }.getOrDefault(ByteArray(0))
-                WebResourceResponse(mime, "utf-8", 200, "OK", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(bytes))
-            }
-            else -> null
         }
+        'R' -> {
+            val data = verdict.substring(1)
+            val mime = data.removePrefix("data:").substringBefore(';')
+            val bytes = runCatching { Base64.decode(data.substringAfter("base64,"), Base64.DEFAULT) }.getOrDefault(ByteArray(0))
+            WebResourceResponse(mime, "utf-8", 200, "OK", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(bytes))
+        }
+        else -> null
+    }
+
+    /** Service worker controllers that already filter their requests (one per WebView profile). Main thread. */
+    private val swFiltered = java.util.Collections.newSetFromMap(java.util.WeakHashMap<Any, Boolean>())
+
+    /**
+     * Requests made from service workers (their scripts and importScripts, fetches a worker makes
+     * itself or re-issues for the pages it controls) go to the profile's ServiceWorkerClient, never
+     * to a tab's WebViewClient: filter them there, in the Space the profile belongs to.
+     */
+    private fun filterServiceWorkers(space: Space?) {
+        space ?: return
+        val spaceId = space.id
+        runCatching {
+            if (Profiles.supported) {
+                val controller = Profiles.profile(space)?.serviceWorkerController ?: return
+                if (!swFiltered.add(controller)) return
+                controller.setServiceWorkerClient(object : android.webkit.ServiceWorkerClient() {
+                    override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? =
+                        try { interceptWorker(spaceId, request) } catch (t: Throwable) { null }
+                })
+            } else if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)
+            ) {
+                val controller = androidx.webkit.ServiceWorkerControllerCompat.getInstance()
+                if (!swFiltered.add(controller)) return
+                controller.setServiceWorkerClient(object : androidx.webkit.ServiceWorkerClientCompat() {
+                    override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? =
+                        try { interceptWorker(spaceId, request) } catch (t: Throwable) { null }
+                })
+            }
+        }.onFailure { Log.w(TAG, "Service worker filtering unavailable", it) }
+    }
+
+    /** A service worker request (worker thread). The page it is made for is its Referer, when it has one. */
+    private fun interceptWorker(spaceId: String, request: WebResourceRequest): WebResourceResponse? {
+        val url = request.url.toString()
+        if (!url.startsWith("http")) return null
+        val headers = request.requestHeaders
+        val page = (headers["Referer"] ?: headers["referer"])?.takeIf { Urls.isHttp(it) } ?: url
+        val level = levelIn(app.store.current.space(spaceId), page)
+        if (level == BlockingLevel.OFF) return null
+        val type = requestType(request, url)
+        val verdict = verdictFor(level, url, page, type) ?: return null
+        return blockedResponse(verdict, type)?.also { app.blocker.countBlocked() }
     }
 
     private fun countBlocked(s: TabSession) {
-        val n = s.blockedCounter.incrementAndGet()
+        s.blockedCounter.incrementAndGet()
         app.blocker.countBlocked()
-        if (n == 1 || n % 5 == 0) main.post { s.blocked = s.blockedCounter.get() }
+        // Coalesced: every block shows within a moment (ads lazy-loaded after the page), one post at a time.
+        if (s.blockedPostPending.compareAndSet(false, true)) {
+            main.postDelayed({ s.blockedPostPending.set(false); s.blocked = s.blockedCounter.get() }, BLOCKED_BADGE_DELAY_MS)
+        }
     }
 
     private fun requestType(request: WebResourceRequest, url: String): Int {
@@ -590,7 +743,11 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             accept.startsWith("text/css") -> return AdblockNative.TYPE_STYLESHEET
             accept.startsWith("image/") -> return AdblockNative.TYPE_IMAGE
             accept.startsWith("text/html") || accept.startsWith("application/xhtml") -> return AdblockNative.TYPE_SUBDOCUMENT
+            accept.startsWith("application/json") || accept.startsWith("text/event-stream") ||
+                accept.substringBefore(',').substringBefore(';').trim().let { it.startsWith("application/") && it.endsWith("+json") } -> return AdblockNative.TYPE_XHR
         }
+        // Only fetch and XHR (sendBeacon included) send other methods; form posts into frames ask for HTML.
+        if (!request.method.equals("GET", ignoreCase = true) && !request.method.equals("HEAD", ignoreCase = true)) return AdblockNative.TYPE_XHR
         val path = url.substringBefore('?').substringBefore('#').lowercase()
         val ext = path.substringAfterLast('/').substringAfterLast('.', "")
         return when (ext) {
@@ -601,8 +758,21 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             "mp4", "webm", "m3u8", "mp3", "m4a", "ogg", "ts", "m4s", "mpd", "aac" -> AdblockNative.TYPE_MEDIA
             "json" -> AdblockNative.TYPE_XHR
             "html", "htm" -> AdblockNative.TYPE_SUBDOCUMENT
-            else -> AdblockNative.TYPE_OTHER
+            else -> if (accept.isEmpty() || accept.startsWith("*/*")) TYPE_AMBIGUOUS else AdblockNative.TYPE_OTHER
         }
+    }
+
+    /**
+     * The lists' verdict on a subresource. A [TYPE_AMBIGUOUS] one (a GET for anything from an
+     * address that doesn't tell: fetch/XHR, or a script served from .php or an extensionless URL)
+     * is matched as both XHR and script, so exceptions scoped to either apply: it is let through if
+     * either is, and otherwise blocked (or redirected) as before.
+     */
+    private fun verdictFor(level: BlockingLevel, url: String, page: String, type: Int): String? {
+        if (type != TYPE_AMBIGUOUS) return app.blocker.match(level, url, page, type)
+        val xhr = app.blocker.match(level, url, page, AdblockNative.TYPE_XHR) ?: return null
+        val script = app.blocker.match(level, url, page, AdblockNative.TYPE_SCRIPT) ?: return null
+        return if (script[0] == 'R') script else xhr
     }
 
     // ---- Sign-in compatibility ------------------------------------------------------------
@@ -645,21 +815,35 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     // ---- Navigation API -------------------------------------------------------------------
 
-    fun load(s: TabSession, url: String) {
+    fun load(s: TabSession, url: String, referrer: String? = null) {
         val wv = s.webView
         if (wv == null) {
             s.url = url
             app.store.updateTab(s.tabId) { it.copy(url = url) }
             return
         }
-        prepareScriptlets(s, url)
-        s.levelCache = levelFor(s.tabId, url)
         if (url.startsWith("javascript:")) {
             wv.evaluateJavascript(Uri.decode(url.removePrefix("javascript:")), null)
             return
         }
-        wv.loadUrl(url, extraHeaders())
+        val level = levelFor(s.tabId, url)
+        val verdict = documentVerdict(level, url)
+        if (blocksDocument(s, url, verdict)) {
+            s.error = PageError.Blocked(url)
+            return
+        }
+        // Links from other apps, Custom Tabs, shares, new and background tabs, Peek and typed
+        // addresses never pass through shouldOverrideUrlLoading: strip their tracking parameters here.
+        val target = strippedUrl(verdict)?.also { s.lastStrippedUrl = it } ?: url
+        prepareScriptlets(s, target)
+        s.levelCache = level
+        if (Urls.isHttp(target)) s.pageUrlForBlocking = target
+        wv.loadUrl(target, if (referrer == null) extraHeaders() else extraHeaders() + ("Referer" to referrer))
     }
+
+    /** The address without its tracking parameters, when the lists remove some and stripping is on. */
+    private fun strippedUrl(verdict: String?): String? =
+        if (verdict != null && verdict.startsWith("W") && app.settings.current.stripTrackingParams) verdict.substring(1) else null
 
     fun load(tabId: String, url: String) {
         val s = session(tabId)
@@ -677,17 +861,19 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun extraHeaders(): Map<String, String> =
         if (app.settings.current.doNotTrack) mapOf("DNT" to "1", "Sec-GPC" to "1") else emptyMap()
 
+    // Chromium skips entries added without a user gesture (client-side redirectors such as t.co), so
+    // the page Back or Forward shows can be a few entries away: register the next few.
     fun goBack(tabId: String) {
         val wv = sessions[tabId]?.webView ?: return
         val list = wv.copyBackForwardList()
-        if (list.currentIndex > 0) list.getItemAtIndex(list.currentIndex - 1)?.url?.let { prepareScriptlets(session(tabId), it) }
+        prepareHistory(session(tabId), list, (list.currentIndex - 1 downTo maxOf(0, list.currentIndex - HISTORY_STEP_ENTRIES)))
         if (wv.canGoBack()) wv.goBack()
     }
 
     fun goForward(tabId: String) {
         val wv = sessions[tabId]?.webView ?: return
         val list = wv.copyBackForwardList()
-        if (list.currentIndex < list.size - 1) list.getItemAtIndex(list.currentIndex + 1)?.url?.let { prepareScriptlets(session(tabId), it) }
+        prepareHistory(session(tabId), list, (list.currentIndex + 1..minOf(list.size - 1, list.currentIndex + HISTORY_STEP_ENTRIES)))
         if (wv.canGoForward()) wv.goForward()
     }
 
@@ -703,6 +889,17 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
         s.error = null
         if (bypassCache) wv.clearCache(false)
+        reloadDocument(s, wv)
+    }
+
+    /**
+     * A reload starts a new document: register its scriptlets for the current level and lists
+     * first (the Site Controls blocking switch and list updates reload to apply), as for any navigation.
+     */
+    private fun reloadDocument(s: TabSession, wv: WebView) {
+        val u = wv.url ?: s.url
+        s.levelCache = levelFor(s.tabId, u)
+        prepareScriptlets(s, u)
         wv.reload()
     }
 
@@ -718,8 +915,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     fun goToHistoryIndex(tabId: String, index: Int) {
         val wv = sessions[tabId]?.webView ?: return
-        val current = wv.copyBackForwardList().currentIndex
-        wv.goBackOrForward(index - current)
+        val list = wv.copyBackForwardList()
+        list.getItemAtIndex(index)?.url?.let { prepareScriptlets(session(tabId), it) }
+        wv.goBackOrForward(index - list.currentIndex)
     }
 
     fun evaluate(tabId: String, script: String, callback: ((String?) -> Unit)? = null) {
@@ -808,7 +1006,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val original = runCatching { wv.copyBackForwardList().currentItem?.originalUrl }.getOrNull()
         var target = original?.takeIf { Urls.isHttp(it) && Urls.sameSite(it, current) } ?: current
         if (desktop) target = desktopAddress(target)
-        if (target != current) load(s, target) else wv.reload()
+        if (target != current) load(s, target) else reloadDocument(s, wv)
     }
 
     /** The window changed between phone and wide sizes: update the tabs it shows. */
@@ -824,7 +1022,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val host = Urls.host(s.url)
         if (space != null && host != null) app.history.setSiteSetting(space.storageId, host, "desktop", if (s.desktop) "on" else "off")
         UserAgents.apply(wv, s.desktop, hostFor(s)?.isCompact == true, s.compatIdentity)
-        wv.reload()
+        reloadDocument(s, wv)
     }
 
     // ---- Unload / close -------------------------------------------------------------------
@@ -1081,34 +1279,53 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 "http", "https" -> {
                     val prefs = app.settings.current
                     val level = levelFor(s.tabId, url)
-                    if (prefs.stripTrackingParams && level != BlockingLevel.OFF) {
-                        val v = app.blocker.match(level, url, url, AdblockNative.TYPE_DOCUMENT)
-                        if (v != null && v.startsWith("W")) {
-                            view.loadUrl(v.substring(1))
-                            return true
-                        }
+                    val v = documentVerdict(level, url)
+                    if (blocksDocument(s, url, v)) {
+                        countBlocked(s)
+                        s.error = PageError.Blocked(url)
+                        return true
+                    }
+                    // The address to open: without tracking parameters (unless a redirect puts back the ones
+                    // just stripped, which would loop) and upgraded to HTTPS. Everything below applies to it.
+                    var target = url
+                    strippedUrl(v)?.takeIf { !(request.isRedirect && it == s.lastStrippedUrl) }?.let {
+                        target = it
+                        s.lastStrippedUrl = it
                     }
                     if (prefs.httpsUpgrade && scheme == "http" && Urls.host(url)?.let { !it.endsWith(".local") && it != "localhost" && !it[0].isDigit() } == true) {
-                        view.loadUrl("https://" + url.removePrefix("http://"))
-                        return true
+                        target = "https://" + target.removePrefix("http://")
                     }
                     // Cross-site links from pinned and saved tabs open in Peek.
                     val tab = app.store.current.tab(s.tabId)
                     if (tab != null && tab.kind != TabKind.TEMP && prefs.peekCrossSiteFromPinned && request.hasGesture() &&
-                        !request.isRedirect && !Urls.sameSite(url, s.url) && Urls.isHttp(s.url)
+                        !request.isRedirect && !Urls.sameSite(target, s.url) && Urls.isHttp(s.url)
                     ) {
-                        hostFor(s)?.let { it.peek(url, s); return true }
+                        hostFor(s)?.let { it.peek(target, s); return true }
                     }
                     // Sign-in compatibility: switch identity before the request is made (cancel and reload).
-                    val wantCompat = wantsCompatIdentity(s, url)
+                    val wantCompat = wantsCompatIdentity(s, target)
                     if (wantCompat != s.compatIdentity) {
                         s.compatIdentity = wantCompat
                         UserAgents.apply(view as BrowserWebView, s.desktop, hostFor(s)?.isCompact == true, wantCompat)
-                        prepareScriptlets(s, url)
+                        load(s, target)
+                        return true
+                    }
+                    if (target != url) {
+                        // Cancel and open the clean address, through load() so its scriptlets are registered
+                        // first and DNT/GPC are sent. The page that linked stays the referrer (never to http).
+                        val referrer = s.url.takeIf { Urls.isHttp(it) && !request.isRedirect && !(it.startsWith("https:") && target.startsWith("http:")) }
+                        load(s, target, referrer)
+                        return true
+                    }
+                    // A redirect to a site whose scriptlets weren't registered yet (youtu.be to YouTube, a
+                    // link shortener, http to https) would create its document without them: restart it
+                    // as a new navigation now that they are. At most once per origin, so it can't loop.
+                    if (prepareScriptlets(s, url) && request.isRedirect && request.method.equals("GET", ignoreCase = true)) {
                         view.loadUrl(url, extraHeaders())
                         return true
                     }
-                    prepareScriptlets(s, url)
+                    // A redirect is not intercepted as a new main-frame request: switch the blocking context here.
+                    if (request.isRedirect) beginDocument(s, url, resetCount = false)
                     return false
                 }
                 "about", "data", "blob", "javascript", "file", "content" -> return false
@@ -1136,7 +1353,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 // Old WebView: inject as early as we can (after commit).
                 view.evaluateJavascript(contentScript, null)
                 val code = app.blocker.scriptlets(s.levelCache, url)
-                if (code.isNotEmpty()) view.evaluateJavascript(code, null)
+                if (code.isNotEmpty()) view.evaluateJavascript(runOnce(code), null)
             }
             app.store.updateTab(s.tabId) { it.copy(url = url) }
         }
@@ -1159,7 +1376,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.canGoForward = view.canGoForward()
             app.store.updateTab(s.tabId) { it.copy(url = url) }
             val space = spaceOf(s.tabId)
-            if (!isReload && space != null && !space.isPrivate && Urls.isHttp(url) && app.store.current.tab(s.tabId) != null) {
+            val blocked = (s.error as? PageError.Blocked)?.url == url
+            if (!isReload && !blocked && space != null && !space.isPrivate && Urls.isHttp(url) && app.store.current.tab(s.tabId) != null) {
                 app.history.recordVisit(space.storageId, url, view.title ?: "")
             }
         }
@@ -1253,6 +1471,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val tab = app.store.openTab(space.id, Urls.NEW_TAB, TabKind.TEMP, openerId = app.store.current.tab(s.tabId)?.id)
             val ns = session(tab.id)
             val wv = create(ns, host, loadInitial = false)
+            // Until its first request, a pop-up belongs to its opener (about:blank inherits the opener's origin).
+            ns.pageUrlForBlocking = s.pageUrlForBlocking
+            ns.levelCache = levelFor(ns.tabId, s.pageUrlForBlocking.ifEmpty { s.url })
             (resultMsg.obj as WebView.WebViewTransport).webView = wv
             resultMsg.sendToTarget()
             host.onTabOpenedFromPage(tab.id, background = !app.settings.current.switchToNewLinkTabs && isUserGesture && !isDialog)
@@ -1465,20 +1686,49 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             return uri.buildUpon().encodedAuthority(stripped + if (uri.port != -1) ":${uri.port}" else "").build().toString()
         }
 
+        /**
+         * A scriptlet bundle that runs at most once per frame. A cross-origin frame whose origin also
+         * has a native registration gets the bundle from it and from content.js's fallback, which
+         * wraps its copy the same way: whichever runs first sets the flag. uBO's scriptlets expect the
+         * `scriptletGlobals` its injector declares (safeSelf() reads it).
+         */
+        fun runOnce(code: String, name: String = JsBridge.NAME): String =
+            "(function(){if(window['${name}sl'])return;Object.defineProperty(window,'${name}sl',{value:1});var scriptletGlobals={};\n$code\n})();"
+
         private const val MEDIA_GRACE_MS = 30_000L
         private const val BLOCKER_WAIT_MS = 4000L
         private const val MAX_SCRIPTLET_ORIGINS = 24
+        private const val MAX_SCRIPTLET_ENTRIES = 96
+        private const val HISTORY_STEP_ENTRIES = 3
+        private const val RESTORED_ENTRIES = 4
+        private const val BLOCKED_BADGE_DELAY_MS = 250L
+        /** A subresource whose request doesn't tell XHR/fetch from script (see verdictFor). */
+        private const val TYPE_AMBIGUOUS = -1
+        /** Stands in for a blocked page that was requested anyway (the Blocked notice covers it). */
+        private val BLOCKED_PAGE = "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><title>Blocked</title>".toByteArray()
 
-        /** The origins whose scriptlets a navigation to [url] may need: its own, plus www./m. siblings. */
+        /**
+         * The origins whose scriptlets a navigation to [url] may need, its usual redirect targets
+         * included: its own, its www./m. siblings (or the mobile or desktop host of a deeper one, as
+         * en.wikipedia.org and en.m.wikipedia.org), and for an http:// address the https:// ones.
+         */
         fun scriptletOrigins(url: String): List<String> {
             val origin = Urls.originOf(url) ?: return emptyList()
             val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return listOf(origin)
             val host = uri.host ?: return listOf(origin)
             val base = Urls.baseDomain(host) ?: return listOf(origin)
-            if (host != base && host != "www.$base" && host != "m.$base") return listOf(origin)
             val scheme = uri.scheme ?: return listOf(origin)
+            val hosts = linkedSetOf(host)
+            if (host == base || host == "www.$base" || host == "m.$base") {
+                hosts += listOf(base, "www.$base", "m.$base")
+            } else {
+                val desktop = Uri.parse(desktopAddress("https://$host/")).host ?: host
+                if (desktop != host) hosts += desktop
+                else if (host.count { it == '.' } == base.count { it == '.' } + 1) hosts += host.removeSuffix(".$base") + ".m.$base"
+            }
             val port = if (uri.port != -1) ":${uri.port}" else ""
-            return listOf(origin) + listOf(base, "www.$base", "m.$base").filter { it != host }.map { "$scheme://$it$port" }
+            val schemes = if (scheme.equals("http", ignoreCase = true)) listOf(scheme, "https") else listOf(scheme)
+            return schemes.flatMap { sc -> hosts.map { "$sc://$it$port" } }
         }
 
         private const val TAG = "TabEngine"

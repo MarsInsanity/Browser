@@ -226,7 +226,7 @@ pub extern "system" fn Java_app_strata_browser_adblock_AdblockNative_nativeUrlCo
         let Some(url) = read_string(&mut env, &url) else {
             return std::ptr::null_mut();
         };
-        let res = engine.url_cosmetic_resources(&url);
+        let res = core::url_cosmetic_resources(engine, &url);
         let payload = CosmeticPayload {
             hide: res.hide_selectors.iter().collect(),
             procedural: res.procedural_actions.iter().collect(),
@@ -270,6 +270,7 @@ pub extern "system" fn Java_app_strata_browser_adblock_AdblockNative_nativeHidde
         if selectors.is_empty() {
             return std::ptr::null_mut();
         }
+        let selectors: Vec<String> = selectors.into_iter().map(|s| core::restore_procedural_args(s, false)).collect();
         new_jstring(&mut env, &selectors.join("\n"))
     })
 }

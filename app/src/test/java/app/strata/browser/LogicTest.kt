@@ -290,7 +290,17 @@ class LogicTest {
         assertEquals(listOf("https://www.youtube.com", "https://youtube.com", "https://m.youtube.com"), o.scriptletOrigins("https://www.youtube.com/watch?v=1"))
         assertEquals(listOf("https://youtube.com", "https://www.youtube.com", "https://m.youtube.com"), o.scriptletOrigins("https://youtube.com/"))
         assertEquals(listOf("https://www.bbc.co.uk", "https://bbc.co.uk", "https://m.bbc.co.uk"), o.scriptletOrigins("https://www.bbc.co.uk/news"))
-        assertEquals(listOf("https://music.youtube.com"), o.scriptletOrigins("https://music.youtube.com/"))
+        assertEquals(listOf("https://music.youtube.com", "https://music.m.youtube.com"), o.scriptletOrigins("https://music.youtube.com/"))
+        assertEquals(listOf("https://en.wikipedia.org", "https://en.m.wikipedia.org"), o.scriptletOrigins("https://en.wikipedia.org/wiki/A"))
+        assertEquals(listOf("https://en.m.wikipedia.org", "https://en.wikipedia.org"), o.scriptletOrigins("https://en.m.wikipedia.org/wiki/A"))
+        assertEquals(listOf("https://a.b.example.com"), o.scriptletOrigins("https://a.b.example.com/"))
+        // youtu.be links (apps, Custom Tabs) redirect to YouTube: registered before the redirect starts its document.
+        assertEquals(listOf("https://youtu.be", "https://www.youtu.be", "https://m.youtu.be"), o.scriptletOrigins("https://youtu.be/ID"))
+        // http:// links and bookmarks are usually upgraded by the server.
+        assertEquals(
+            listOf("http://youtube.com", "http://www.youtube.com", "http://m.youtube.com", "https://youtube.com", "https://www.youtube.com", "https://m.youtube.com"),
+            o.scriptletOrigins("http://youtube.com/watch?v=1"),
+        )
         assertEquals(emptyList<String>(), o.scriptletOrigins("about:blank"))
     }
 

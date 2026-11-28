@@ -13,6 +13,8 @@ const LISTS: &[(&str, bool)] = &[
     ("ubo-quick-fixes", true),
     ("ubo-unbreak", true),
     ("brave-unbreak", false),
+    ("ubo-privacy", true),
+    ("ubo-badware", true),
 ];
 
 fn main() {
@@ -38,7 +40,7 @@ fn main() {
             continue;
         }
         let url = &rest[i];
-        let res = engine.url_cosmetic_resources(url);
+        let res = strata_adblock::core::url_cosmetic_resources(&engine, url);
         println!("\n== {url}");
         println!("hide selectors: {}, procedural: {}, exceptions: {}, generichide: {}", res.hide_selectors.len(), res.procedural_actions.len(), res.exceptions.len(), res.generichide);
         let mut hide: Vec<_> = res.hide_selectors.iter().collect();
