@@ -44,7 +44,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.FilterChip
+import app.strata.browser.ui.components.CheckChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +64,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -177,8 +185,8 @@ internal fun SettingsRoot(app: StrataApp, start: Page?, onClose: () -> Unit) {
 @Composable
 private fun TopBar(title: String, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).browserClickable(onBack, label = "Back"), contentAlignment = Alignment.Center) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).browserClickable(onBack, label = "Back", keyboard = true), contentAlignment = Alignment.Center) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, null)
         }
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
     }
@@ -191,7 +199,7 @@ private fun Destinations(selected: Page?, onSelect: (Page) -> Unit) {
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(14.dp))
                     .background(if (p == selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
-                    .browserClickable({ onSelect(p) }).padding(horizontal = 12.dp, vertical = 10.dp),
+                    .browserClickable({ onSelect(p) }, keyboard = true, selected = p == selected).padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(p.tint), contentAlignment = Alignment.Center) {
@@ -227,25 +235,30 @@ private fun Note(text: String) {
 }
 
 @Composable
-private fun Toggle(title: String, checked: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).browserClickable({ onChange(!checked) }).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Toggle(title: String, checked: Boolean, subtitle: String? = null, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    // The whole row is the switch, so accessibility services read its title with the state.
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .pointerHoverIcon(PointerIcon.Hand).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 15.sp)
             subtitle?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        Switch(checked, onChange)
+        Switch(checked, onCheckedChange = null, enabled = enabled, modifier = Modifier.minimumInteractiveComponentSize())
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun <T> Choice(title: String, options: List<Pair<T, String>>, selected: T, subtitle: String? = null, onSelect: (T) -> Unit) {
+private fun <T> Choice(title: String, options: List<Pair<T, String>>, selected: T, subtitle: String? = null, swatch: ((T) -> Color)? = null, onSelect: (T) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Text(title, fontSize = 15.sp)
         subtitle?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Spacer(Modifier.height(6.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            for ((value, label) in options) FilterChip(selected == value, { onSelect(value) }, label = { Text(label) })
+            for ((value, label) in options) CheckChip(selected == value, { onSelect(value) }, label = { Text(label) }, swatch = swatch?.invoke(value))
         }
     }
 }
@@ -257,20 +270,21 @@ private fun SliderSetting(title: String, value: Float, range: ClosedFloatingPoin
             Text(title, fontSize = 15.sp, modifier = Modifier.weight(1f))
             Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Slider(value, onChange, valueRange = range, steps = steps)
+        // Read as "Sidebar width, 260 dp" rather than an unnamed "44 percent".
+        Slider(value, onChange, Modifier.semantics { contentDescription = title; stateDescription = label }, valueRange = range, steps = steps)
     }
 }
 
 @Composable
 private fun ActionItem(title: String, subtitle: String? = null, danger: Boolean = false, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().heightIn(min = 50.dp).browserClickable(onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
+    Column(Modifier.fillMaxWidth().heightIn(min = 50.dp).browserClickable(onClick, keyboard = true).padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(title, fontSize = 15.sp, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
         subtitle?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
 @Composable
-private fun Divider() = HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+private fun Divider() = HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
 // ---- Pages ------------------------------------------------------------------------------------
 
@@ -408,7 +422,8 @@ private fun Appearance(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Un
         Divider()
         Toggle("Follow Space accent", s.followSpaceAccent, "Off uses one accent color for tabs, pins and the address field in every Space") { v -> set { it.copy(followSpaceAccent = v) } }
         if (!s.followSpaceAccent) {
-            Choice("Accent", Palettes.tinctures.map { it to "■" }, s.customAccent ?: 0L) { v -> set { it.copy(customAccent = v) } }
+            // Each chip shows its color and name (they were twelve identical black squares).
+            Choice("Accent", Palettes.tinctures.map { it to Palettes.tinctureName(it) }, s.customAccent ?: 0L, swatch = { Color(it) }) { v -> set { it.copy(customAccent = v) } }
         }
         Divider()
         Toggle("Animate pages when switching Spaces", s.animateSpacePages) { v -> set { it.copy(animateSpacePages = v) } }
@@ -520,7 +535,7 @@ private fun Spaces(app: StrataApp, session: SessionState) {
         spaces.forEachIndexed { i, sp ->
             val parent = spaces.firstOrNull { it.id != sp.id && it.storageId == sp.storageId && it.storageId == it.id }
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 60.dp).browserClickable({ editing = sp.id }, label = "Edit ${sp.name}")
+                Modifier.fillMaxWidth().heightIn(min = 60.dp).browserClickable({ editing = sp.id }, label = "Edit ${sp.name}", keyboard = true)
                     .padding(start = if (parent != null) 44.dp else 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -659,6 +674,7 @@ private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set:
                 Toggle(
                     list.name, inLevel || list.id in s.extraLists,
                     if (inLevel) "${list.description} · included in ${s.blocking.name.lowercase()}" else list.description,
+                    enabled = !inLevel,
                 ) { on ->
                     if (inLevel) return@Toggle
                     set { it.copy(extraLists = if (on) it.extraLists + list.id else it.extraLists - list.id) }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -29,6 +30,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -171,7 +174,7 @@ private fun SplitCards(c: WindowController) {
             val tab = state.tab(id) ?: continue
             val active = id == focused
             Row(
-                Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(16.dp))
+                Modifier.weight(1f).heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp))
                     .background(if (active) colors.content.copy(alpha = 0.22f) else colors.content.copy(alpha = 0.08f))
                     .browserClickable({ c.store.focusInSplit(group.id, id) }, label = tab.displayTitle)
                     .padding(horizontal = 10.dp),
@@ -241,9 +244,9 @@ private fun CompactToolbar(c: WindowController, swipe: TabSwipe, sheet: TabSheet
                             if (axis == 1) swipe.drag(c, total.x)
                         }
                     }
-                    .browserClickable({ c.editAddress() }, onContextMenu = { c.newTab() }),
+                    .browserClickable({ c.editAddress() }, onContextMenu = { c.newTab() }, menuLabel = "New Tab"),
             ) {
-                if (progress > 0f) Box(Modifier.fillMaxSize().fillMaxWidth(progress).background(colors.accent.copy(alpha = 0.55f)))
+                if (progress > 0f) Box(Modifier.fillMaxSize().fillMaxWidth(progress).background(colors.accent.copy(alpha = colors.loadingFill)))
                 // The neighbouring tab's address slides in alongside, as the page does.
                 swipe.target?.let { next ->
                     Row(
@@ -292,11 +295,24 @@ private fun CompactToolbar(c: WindowController, swipe: TabSwipe, sheet: TabSheet
             var newMenu by remember { mutableStateOf(false) }
             Box(Modifier.clip(RoundedCornerShape(24.dp)).background(colors.content.copy(alpha = 0.10f)).padding(2.dp)) {
                 Box(
-                    Modifier.size(44.dp).browserClickable({ c.tabViewer = true }, onContextMenu = { newMenu = true }, label = "Tabs"),
+                    Modifier.size(44.dp).browserClickable({ c.tabViewer = true }, onContextMenu = { newMenu = true }, label = "Tabs", state = "$count open"),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.CropSquare, null, Modifier.size(22.dp))
-                    Text(if (count > 99) ":D" else "$count", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.offset(1.dp, (-1).dp))
+                    // The square and its count are sized in dp, like the icon it replaces: sp digits grew
+                    // with the font size and spilled over the outline (the button says the count).
+                    val digits = with(density) { 9.dp.toSp() }
+                    Box(
+                        Modifier.defaultMinSize(14.5.dp, 14.5.dp).border(1.8.dp, LocalContentColor.current, RoundedCornerShape(2.5.dp)).padding(horizontal = 2.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (count > 99) ":D" else "$count", maxLines = 1, softWrap = false,
+                            style = androidx.compose.ui.text.TextStyle(
+                                fontSize = digits, lineHeight = digits, fontWeight = FontWeight.Bold,
+                                lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both),
+                            ),
+                        )
+                    }
                 }
                 NewMenu(c, newMenu) { newMenu = false }
             }

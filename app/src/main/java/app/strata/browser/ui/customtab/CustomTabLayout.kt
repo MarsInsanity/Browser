@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -19,6 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Lock
@@ -50,12 +53,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.ChromeButton
@@ -78,7 +81,7 @@ fun CustomTabLayout(c: WindowController) {
     LaunchedEffect(state) { c.syncCustomTabStack(state) }
     val session = c.focusedTabId(state)?.let { c.engine.session(it) }
     val barColor = cfg.toolbarColor?.let { Color(it) } ?: MaterialTheme.colorScheme.surface
-    val onBar = if (barColor.luminance() > 0.45f) Color(0xFF1C1B1F) else Color.White
+    val onBar = app.strata.browser.ui.theme.SpaceThemes.inkOn(barColor, Color(0xFF1C1B1F))
     val sheet = cfg.partial && !c.customTabExpanded
     SystemBars(lightIcons = onBar == Color.White)
     val shape: Shape = when {
@@ -135,18 +138,19 @@ private fun Toolbar(c: WindowController, cfg: CustomTabConfig, session: app.stra
     val url = session?.url.orEmpty()
     val title = session?.title.orEmpty().takeIf { cfg.showTitle && it.isNotBlank() && it != url }
     var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Grows with large font sizes rather than cutting off the site address under the title.
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         val close = cfg.closeIcon
         if (close != null) {
             Box(Modifier.size(44.dp).browserClickable({ c.activity?.finish() }, label = "Close"), contentAlignment = Alignment.Center) {
-                Image(remember(close) { close.asImageBitmap() }, "Close", Modifier.size(24.dp))
+                Image(remember(close) { close.asImageBitmap() }, null, Modifier.size(24.dp))
             }
         } else {
             ChromeButton(Icons.Rounded.Close, "Close", { c.activity?.finish() }, size = 44.dp, iconSize = 22.dp)
         }
         Spacer(Modifier.width(4.dp))
         Column(Modifier.weight(1f)) {
-            if (title != null) Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (title != null) Text(title, fontSize = 15.sp, lineHeight = 1.25.em, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (Urls.isSecure(url)) {
                     Icon(Icons.Rounded.Lock, null, Modifier.size(12.dp), tint = LocalContentColor.current.copy(alpha = 0.7f))
@@ -154,7 +158,7 @@ private fun Toolbar(c: WindowController, cfg: CustomTabConfig, session: app.stra
                 }
                 Text(
                     Urls.displayHost(url).ifBlank { url }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontSize = if (title != null) 12.sp else 15.sp,
+                    fontSize = if (title != null) 12.sp else 15.sp, lineHeight = 1.25.em,
                     color = LocalContentColor.current.copy(alpha = if (title != null) 0.7f else 1f),
                     fontWeight = if (title != null) FontWeight.Normal else FontWeight.SemiBold,
                 )
@@ -163,7 +167,7 @@ private fun Toolbar(c: WindowController, cfg: CustomTabConfig, session: app.stra
         cfg.actionButton?.let { action ->
             val icon = action.icon
             Box(Modifier.size(44.dp).browserClickable({ c.activity?.sendCustomTabAction(action, url) }, label = action.label), contentAlignment = Alignment.Center) {
-                if (icon != null) Image(remember(icon) { icon.asImageBitmap() }, action.label, Modifier.size(24.dp))
+                if (icon != null) Image(remember(icon) { icon.asImageBitmap() }, null, Modifier.size(24.dp))
                 else Text(action.label.take(2), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
@@ -176,6 +180,11 @@ private fun Toolbar(c: WindowController, cfg: CustomTabConfig, session: app.stra
                     DropdownMenuItem(text = { Text(item.label) }, onClick = act { c.activity?.sendCustomTabAction(item, url) })
                 }
                 if (cfg.menuItems.isNotEmpty()) HorizontalDivider()
+                // The sheet otherwise only grows or shrinks by dragging its toolbar.
+                if (cfg.partial) {
+                    if (c.customTabExpanded) MenuEntry("Collapse", Icons.Rounded.CloseFullscreen, onClick = act { c.activity?.setCustomTabExpanded(false) })
+                    else MenuEntry("Expand", Icons.Rounded.OpenInFull, onClick = act { c.activity?.setCustomTabExpanded(true) })
+                }
                 MenuEntry("Open in Strata", Icons.Rounded.OpenInBrowser, onClick = act { c.openCustomTabInBrowser() })
                 MenuEntry("Copy Link", Icons.Rounded.ContentCopy, onClick = act { c.copyLink() })
                 if (!cfg.showShare) MenuEntry("Share…", Icons.Rounded.Share, onClick = act { c.share() })

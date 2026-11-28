@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -67,7 +68,7 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
     var query by remember(utility) { mutableStateOf("") }
     Column(modifier) {
         Text(
-            when (utility) { Utility.ARCHIVE -> "Archive"; Utility.HISTORY -> "History"; Utility.DOWNLOADS -> "Downloads"; Utility.DEVICES -> "Other Devices" },
+            utility.title,
             fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp),
         )
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -79,7 +80,7 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
                     Box(
                         Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(17.dp))
                             .background(if (selected) colors.content.copy(alpha = 0.16f) else Color.Transparent)
-                            .browserClickable({ c.utility = u }),
+                            .browserClickable({ c.utility = u }, label = u.title, selected = selected),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -89,7 +90,7 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
                                 Utility.DOWNLOADS -> Icons.Rounded.Download
                                 Utility.DEVICES -> Icons.Rounded.Devices
                             },
-                            u.name.lowercase(), Modifier.size(18.dp), tint = if (selected) colors.content else colors.contentSecondary,
+                            null, Modifier.size(18.dp), tint = if (selected) colors.content else colors.contentSecondary,
                         )
                     }
                 }
@@ -104,7 +105,7 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
             Spacer(Modifier.width(8.dp))
             BasicTextField(
                 query, { query = it }, singleLine = true,
-                textStyle = TextStyle(color = colors.content, fontSize = 14.sp), cursorBrush = SolidColor(colors.accent),
+                textStyle = TextStyle(color = colors.content, fontSize = 14.sp), cursorBrush = SolidColor(colors.accentOn(colors.base, colors.content)),
                 modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
                     if (query.isEmpty()) Text("Search ${utility.name.lowercase().replaceFirstChar { it.uppercase() }}…", color = colors.contentSecondary, fontSize = 14.sp)
@@ -119,6 +120,10 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
             Utility.DEVICES -> app.strata.browser.ui.sync.DevicesList(c)
         }
     }
+}
+
+private val Utility.title: String get() = when (this) {
+    Utility.ARCHIVE -> "Archive"; Utility.HISTORY -> "History"; Utility.DOWNLOADS -> "Downloads"; Utility.DEVICES -> "Other Devices"
 }
 
 @Composable
@@ -168,8 +173,7 @@ private fun ArchiveList(c: WindowController, query: String) {
             }
         }
         item(key = "clear") {
-            Text("Clear Archive", color = Color(0xFFE9604B), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(16.dp).browserClickable({ c.app.history.clearArchive(space.id) }))
+            ClearAction("Clear Archive") { c.app.history.clearArchive(space.id) }
         }
     }
 }
@@ -202,8 +206,7 @@ private fun HistoryList(c: WindowController, query: String) {
             }
         }
         item(key = "clear") {
-            Text("Clear History…", color = Color(0xFFE9604B), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(16.dp).browserClickable({ c.app.history.clearHistory(space.storageId) }))
+            ClearAction("Clear History…") { c.app.history.clearHistory(space.storageId) }
         }
     }
 }
@@ -258,6 +261,23 @@ private fun DownloadList(c: WindowController, query: String) {
     }
 }
 
+/**
+ * In the Space's text colour with a clear icon: a fixed coral read 1.1-2.7:1 on most Space
+ * backgrounds (Ocean, Orchid, Sunset, the pastels, Harbor's bright end).
+ */
+@Composable
+private fun ClearAction(text: String, onClick: () -> Unit) {
+    val colors = LocalSpaceColors.current
+    Row(
+        Modifier.padding(8.dp).clip(RoundedCornerShape(10.dp)).browserClickable(onClick).padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.DeleteSweep, null, Modifier.size(16.dp), tint = colors.content)
+        Spacer(Modifier.width(6.dp))
+        Text(text, color = colors.content, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
 @Composable
 private fun Header(text: String) {
     Text(text.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp,
@@ -268,7 +288,7 @@ private fun Header(text: String) {
 private fun Row2(url: String, title: String, subtitle: String, onClick: () -> Unit, trailing: @Composable () -> Unit) {
     val colors = LocalSpaceColors.current
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(52.dp).clip(RoundedCornerShape(12.dp)).browserClickable(onClick).padding(start = 10.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 52.dp).clip(RoundedCornerShape(12.dp)).browserClickable(onClick).padding(start = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Start,
     ) {
         Favicon(url, null, 18.dp, colors.accent)

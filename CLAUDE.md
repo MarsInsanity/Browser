@@ -158,6 +158,9 @@ Version = `0.1.<run number>`.
   compiler emits an invalid `<anonymous>` method and the class fails to load.
 - `browserClickable` ignores events a child consumed. Sheets close on a backdrop tap, so this is what
   keeps taps inside a sheet (or inside an embedded WebView) from closing it — don't loosen it.
+- `browserClickable` exposes OnClick/OnLongClick to accessibility services, so scrims and sheet surfaces use
+  pointer-only `absorbTaps`; its `keyboard = true` (focus, Enter/Space, ring) is for windows without a page.
+  It merges its children into one node: icons inside take a null description, and `state`/`selected` say the rest.
 - Identity (`engine/UserAgents`) must look exactly like Google Chrome: brand list from Chromium's
   GREASE algorithm with "Google Chrome", the current stable version (versionhistory API, cached),
   `window.chrome` from `content.js`, no `X-Requested-With`. Embedded-looking identities get captchas

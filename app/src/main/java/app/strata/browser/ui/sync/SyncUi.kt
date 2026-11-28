@@ -40,7 +40,7 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TabletAndroid
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import app.strata.browser.ui.components.CheckChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -62,6 +62,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +81,7 @@ import app.strata.browser.ui.Notice
 import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.Favicon
+import app.strata.browser.ui.components.absorbTaps
 import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.theme.LocalSpaceColors
 import app.strata.browser.ui.theme.windowChromeInsets
@@ -131,12 +134,12 @@ private fun SignInSheet(c: WindowController) {
     val (top, bottom, keyboard) = windowChromeInsets(c.floatingWindow)
 
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).browserClickable({ close() })
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).absorbTaps { close() }
             .padding(top = top, bottom = bottom + keyboard).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            Modifier.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 760.dp).browserClickable({}),
+            Modifier.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 760.dp).absorbTaps().semantics { paneTitle = "Sync" },
             shape = RoundedCornerShape(if (c.compact) 0.dp else 24.dp), shadowElevation = 18.dp,
         ) {
             Column {
@@ -309,7 +312,7 @@ fun SyncSettings(app: StrataApp) {
         Text("Sync", fontWeight = FontWeight.SemiBold)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((engine, label) in listOf("tabs" to "Open tabs", "history" to "History", "bookmarks" to "Bookmarks", "spaces" to "Zen spaces")) {
-                FilterChip(engine in prefs.engines, {
+                CheckChip(engine in prefs.engines, {
                     app.sync.updatePrefs { p -> p.copy(engines = if (engine in p.engines) p.engines - engine else p.engines + engine) }
                     if (engine == "tabs") app.sync.syncNow() // stop (or start) sharing open tabs now, not at the next sync
                 }, label = { Text(label) })
@@ -321,7 +324,7 @@ fun SyncSettings(app: StrataApp) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val spaces = session.orderedSpaces().filter { !it.isPrivate }
             for (sp in spaces) {
-                FilterChip((prefs.historySpaceId ?: spaces.firstOrNull()?.id) == sp.id, { app.sync.updatePrefs { it.copy(historySpaceId = sp.id) } }, label = { Text(sp.name) })
+                CheckChip((prefs.historySpaceId ?: spaces.firstOrNull()?.id) == sp.id, { app.sync.updatePrefs { it.copy(historySpaceId = sp.id) } }, label = { Text(sp.name) })
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -392,7 +395,7 @@ fun DevicesList(c: WindowController) {
             for (tab in cl.tabs.sortedByDescending { it.lastUsed }.distinctBy { it.url }.take(50)) {
                 item(key = "t:${cl.id}:${tab.url}") {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(46.dp).clip(RoundedCornerShape(12.dp))
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 46.dp).clip(RoundedCornerShape(12.dp))
                             .browserClickable({ c.open(tab.url, OpenIn.NEW_TAB) }).padding(start = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -57,10 +58,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -69,6 +75,7 @@ import app.strata.browser.ui.command.CommandPalette
 import app.strata.browser.ui.compact.CompactLayout
 import app.strata.browser.ui.components.TextInputDialog
 import app.strata.browser.util.Urls
+import app.strata.browser.ui.components.absorbTaps
 import app.strata.browser.ui.components.browserClickable
 import androidx.compose.material.icons.rounded.Lock
 import app.strata.browser.ui.overlays.PageContextMenu
@@ -359,21 +366,30 @@ private fun SidebarWithHandle(c: WindowController, width: Dp, left: Boolean) {
 @Composable
 private fun NoticeBar(c: WindowController, modifier: Modifier) {
     val notice = c.notice
-    LaunchedEffect(notice?.id) {
-        if (notice != null) {
-            delay(if (notice.action != null) 5000 else 2200)
+    val a11y = androidx.compose.ui.platform.LocalAccessibilityManager.current
+    // Kept while the pointer rests on it or its button has keyboard focus; the time starts over after.
+    val (hover, hovered) = app.strata.browser.ui.components.rememberHover()
+    val button = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val buttonFocused by button.collectIsFocusedAsState()
+    LaunchedEffect(notice?.id, hovered || buttonFocused) {
+        if (notice != null && !hovered && !buttonFocused) {
+            // Longer when the user asked for more time to act on messages (Accessibility settings).
+            val base = if (notice.action != null) 5000L else 2200L
+            delay(a11y?.calculateRecommendedTimeoutMillis(base, containsIcons = false, containsText = true, containsControls = notice.action != null) ?: base)
             if (c.notice?.id == notice.id) c.notice = null
         }
     }
     AnimatedVisibility(notice != null, modifier.navigationBarsPadding().padding(bottom = if (c.compact) 72.dp else 20.dp),
         enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
         val n = app.strata.browser.ui.components.rememberLast(notice) ?: return@AnimatedVisibility
-        Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 10.dp, color = Color(0xFF28251F), modifier = Modifier.widthIn(max = 460.dp).padding(horizontal = 16.dp)) {
+        // Spoken when it appears (TalkBack would otherwise never learn that Undo is offered).
+        Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 10.dp, color = Color(0xFF28251F), modifier = Modifier.widthIn(max = 460.dp).padding(horizontal = 16.dp)
+            .hoverable(hover).semantics { liveRegion = LiveRegionMode.Polite; dismiss { c.notice = null; true } }) {
             Row(Modifier.padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(n.text, color = Color(0xFFFFFDF7), modifier = Modifier.padding(vertical = 12.dp).weight(1f, fill = false))
                 if (n.action != null && n.actionLabel != null) {
                     Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = { c.notice = null; n.action.invoke() }) { Text(n.actionLabel, color = Color(0xFFF2C14E)) }
+                    TextButton(onClick = { c.notice = null; n.action.invoke() }, interactionSource = button) { Text(n.actionLabel, color = Color(0xFFF2C14E)) }
                 } else Spacer(Modifier.width(10.dp))
             }
         }
@@ -422,8 +438,15 @@ private fun LockedOverlay(c: WindowController) {
     val space = c.currentSpace()
     if (!space.settings.lockWithBiometrics || space.id in c.app.unlockedSpaces) return
     val colors = LocalSpaceColors.current
+    // Keyboard focus moves to Unlock, and the page's keyboard goes away with its page.
+    val unlock = remember { androidx.compose.ui.focus.FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(space.id) {
+        keyboard?.hide()
+        runCatching { unlock.requestFocus() }
+    }
     androidx.compose.foundation.layout.Column(
-        Modifier.fillMaxSize().background(colors.backgroundBrush()).browserClickable({}),
+        Modifier.fillMaxSize().background(colors.backgroundBrush()).absorbTaps(),
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -432,7 +455,7 @@ private fun LockedOverlay(c: WindowController) {
         Text("Unlock to view your tabs.", color = colors.contentSecondary, modifier = Modifier.padding(top = 4.dp, bottom = 20.dp))
         androidx.compose.material3.Button(onClick = {
             c.activity?.authenticate("Unlock ${space.name}") { c.app.unlockedSpaces.add(space.id) }
-        }) { Text("Unlock ${space.name}") }
+        }, Modifier.focusRequester(unlock)) { Text("Unlock ${space.name}") }
         val other = c.store.current.orderedSpaces().firstOrNull { !it.isPrivate && it.id != space.id && !it.settings.lockWithBiometrics }
         if (other != null) TextButton(onClick = { c.switchSpace(other.id) }) { Text("Switch Space", color = colors.content) }
     }

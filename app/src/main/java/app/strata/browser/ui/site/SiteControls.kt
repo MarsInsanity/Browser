@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,9 +36,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.Favicon
+import app.strata.browser.ui.components.absorbTaps
 import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.components.OverlayTransition
 import app.strata.browser.ui.components.rememberLast
@@ -60,7 +70,7 @@ fun SiteControls(c: WindowController) {
     // Slides up from the bottom (compact) or springs out of the "…" button in the sidebar (wide).
     OverlayTransition(c.siteControls, c.compact, origin = androidx.compose.ui.graphics.TransformOrigin(0.08f, 0f)) { scrim, sheet ->
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = (if (c.compact) 0.28f else 0.0f) * scrim)).browserClickable({ c.siteControls = false }),
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = (if (c.compact) 0.28f else 0.0f) * scrim)).absorbTaps { c.siteControls = false },
         contentAlignment = if (c.compact) Alignment.BottomCenter else Alignment.TopStart,
     ) {
         Surface(
@@ -69,7 +79,8 @@ fun SiteControls(c: WindowController) {
                 .widthIn(max = if (c.compact) 640.dp else 340.dp)
                 .fillMaxWidth()
                 .heightIn(max = 640.dp)
-                .browserClickable({}),
+                .absorbTaps()
+                .semantics { paneTitle = "Site controls" },
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = if (c.compact) 0.dp else 24.dp, bottomEnd = if (c.compact) 0.dp else 24.dp),
             shadowElevation = 14.dp,
             color = MaterialTheme.colorScheme.surface,
@@ -137,7 +148,8 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
     // Ads and trackers
     val enabled = remember(refresh, url) { c.siteBlockingEnabled() }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .toggleable(enabled, role = Role.Switch) { c.toggleSiteBlocking(); refresh++ }.padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Rounded.Shield, null, tint = if (enabled) colors.accent else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -150,13 +162,14 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(enabled, { c.toggleSiteBlocking(); refresh++ })
+        Switch(enabled, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize())
     }
     Spacer(Modifier.height(10.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Toggle(Icons.Rounded.ChromeReaderMode, "Reader", c.reader != null, Modifier.weight(1f)) { c.siteControls = false; c.toggleReader() }
-        Toggle(Icons.Rounded.DesktopWindows, "Desktop Site", session.desktop, Modifier.weight(1f)) { c.toggleDesktop(); c.siteControls = false }
-        Toggle(Icons.Rounded.HideSource, "Block Element", false, Modifier.weight(1f)) { c.blockElement() }
+    // One height for the three, though Block Element has no On/Off line.
+    Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Toggle(Icons.Rounded.ChromeReaderMode, "Reader", c.reader != null, Modifier.weight(1f).fillMaxHeight()) { c.siteControls = false; c.toggleReader() }
+        Toggle(Icons.Rounded.DesktopWindows, "Desktop Site", session.desktop, Modifier.weight(1f).fillMaxHeight()) { c.toggleDesktop(); c.siteControls = false }
+        Toggle(Icons.Rounded.HideSource, "Block Element", null, Modifier.weight(1f).fillMaxHeight()) { c.blockElement() }
     }
     Spacer(Modifier.height(10.dp))
     Row(
@@ -165,7 +178,7 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
     ) {
         Text("Zoom", Modifier.padding(start = 8.dp).weight(1f), fontSize = 14.sp)
         app.strata.browser.ui.components.ChromeButton(Icons.Rounded.Remove, "Zoom out", { c.zoom(-1) }, tint = MaterialTheme.colorScheme.onSurface)
-        Text("${session.zoom}%", Modifier.width(56.dp).browserClickable({ c.zoom(0) }), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+        Text("${session.zoom}%", Modifier.width(56.dp).browserClickable({ c.zoom(0) }, label = "Reset zoom", state = "${session.zoom}%"), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
         app.strata.browser.ui.components.ChromeButton(Icons.Rounded.Add, "Zoom in", { c.zoom(1) }, tint = MaterialTheme.colorScheme.onSurface)
     }
     Spacer(Modifier.height(10.dp))
@@ -284,30 +297,37 @@ private fun Tile(icon: ImageVector, label: String, modifier: Modifier, onClick: 
     ) {
         Icon(icon, null, Modifier.size(22.dp))
         Spacer(Modifier.height(8.dp))
-        Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // Two lines, so a large font size wraps the label instead of cutting it to "Copy Li…".
+        Text(label, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
 
+/** [on] null: an action (Block Element), not a setting with a state. */
 @Composable
-private fun Toggle(icon: ImageVector, label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun Toggle(icon: ImageVector, label: String, on: Boolean?, modifier: Modifier, onClick: () -> Unit) {
     val colors = LocalSpaceColors.current
     Column(
         modifier.heightIn(min = 100.dp).clip(RoundedCornerShape(16.dp))
-            .background(if (on) colors.accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh)
-            .browserClickable(onClick, label = label).padding(vertical = 16.dp, horizontal = 6.dp),
+            .background(if (on == true) colors.accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+            // A switch with its state for accessibility services, not a button followed by an "On" text.
+            .then(if (on != null) Modifier.toggleable(on, role = Role.Switch) { onClick() }.pointerHoverIcon(PointerIcon.Hand) else Modifier.browserClickable(onClick, label = label))
+            .padding(vertical = 16.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Icon(icon, null, Modifier.size(24.dp))
         Spacer(Modifier.height(10.dp))
-        Text(label, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(4.dp))
-        Text(if (on) "On" else "Off", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        if (on != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(if (on) "On" else "Off", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics {})
+        }
     }
 }
 
 @Composable
 private fun ActionRow(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(46.dp).browserClickable(onClick, label = label).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Grows with a wrapped label (large font sizes) instead of cutting its second line off.
+    Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).browserClickable(onClick, label = label).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(12.dp))
         Text(label, fontSize = 14.sp)

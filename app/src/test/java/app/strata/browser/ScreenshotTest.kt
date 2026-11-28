@@ -1444,10 +1444,11 @@ class ScreenshotTest {
         val next = c.neighbourTab(1)!!
         c.engine.session(next.id).url = next.url
         val nextHost = app.strata.browser.util.Urls.displayHost(next.url)
-        val capsule = compose.onNodeWithText(host).fetchSemanticsNode().boundsInRoot
+        val capsule = compose.onAllNodesWithText(host, useUnmergedTree = true).onFirst().fetchSemanticsNode().boundsInRoot
         val centre = capsule.left.toInt()
-        // Address texts drawn inside the capsule (a text slid out of it has no width left).
-        fun shownLefts(t: String) = compose.onAllNodesWithText(t).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.width > 1f }.map { it.left.toInt() }
+        // Address texts drawn inside the capsule (a text slid out of it has no width left). Each text on
+        // its own: the capsule merges its contents into one accessibility node.
+        fun shownLefts(t: String) = compose.onAllNodesWithText(t, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.width > 1f }.map { it.left.toInt() }
         compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput {
             down(androidx.compose.ui.geometry.Offset(capsule.right - 4f, capsule.center.y))

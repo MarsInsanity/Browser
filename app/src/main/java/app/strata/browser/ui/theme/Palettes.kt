@@ -57,6 +57,14 @@ object Palettes {
         0xFFE0AB40, 0xFFD94533, 0xFFB8406B, 0xFFD1B88F, 0xFF172238, 0xFFFBF5E6,
     )
 
+    private val tinctureNames = mapOf(
+        0xFF14263B to "Ink", 0xFF4A4094 to "Indigo", 0xFF386BA3 to "Ocean", 0xFF59A8D6 to "Sky", 0xFF1F7D85 to "Teal", 0xFF638F6B to "Sage",
+        0xFFE0AB40 to "Gold", 0xFFD94533 to "Ember", 0xFFB8406B to "Rose", 0xFFD1B88F to "Sand", 0xFF172238 to "Midnight", 0xFFFBF5E6 to "Paper",
+    )
+
+    /** What a custom color well or accent chip is called, for its label and for screen readers. */
+    fun tinctureName(color: Long): String = tinctureNames[color] ?: "#%06X".format(color and 0xFFFFFF)
+
     val folderColors = listOf(
         "Slate" to 0xFF6E7A8A, "Ink" to 0xFF14263B, "Indigo" to 0xFF4A4094, "Ocean" to 0xFF386BA3,
         "Sky" to 0xFF59A8D6, "Teal" to 0xFF1F7D85, "Sage" to 0xFF638F6B, "Gold" to 0xFFE0AB40,
@@ -123,9 +131,56 @@ data class SpaceColors(
     val contentColor: Color? = null,
 ) {
     val content: Color get() = contentColor ?: if (lightContent) Color(0xFFFFFDF7) else Color(0xFF172238)
-    val contentSecondary: Color get() = content.copy(alpha = 0.62f)
+    val contentSecondary: Color get() = content.copy(alpha = secondaryAlpha)
+
+    /**
+     * Secondary text (hosts, placeholders, counts, section labels) is the text colour at 62%, or
+     * as much more as keeps it at 4.5:1 on the Space's weakest painted color (full strength when
+     * even that can't): a fixed 62% read 1.7-2.5:1 on Ocean and Orchid and under 4:1 on the pastels.
+     */
+    private val secondaryAlpha: Float by lazy {
+        val stops = paintedBackground
+        var a = 0.62f
+        while (a < 1f && stops.any { wcagContrast(blend(it, content, a), it) < 4.5f }) a += 0.02f
+        a.coerceAtMost(1f)
+    }
+
+    /**
+     * Opacity of the accent fill that sweeps under the address text while a page loads: the spec's
+     * 55%, or less where that would take the text under 4.5:1 (or under what the Space itself gives
+     * it). A light accent at 55% left the host at 1.5:1 on Ocean and Orchid.
+     */
+    val loadingFill: Float by lazy {
+        val stops = paintedBackground
+        val floor = min(4.5f, stops.minOf { wcagContrast(content, it) }) - 0.01f
+        var a = 0.55f
+        while (a > 0.15f && stops.any { wcagContrast(content, blend(it, accent, a)) < floor }) a -= 0.05f
+        a
+    }
+
     val base: Color get() = background.first()
-    val onAccent: Color get() = if (accent.luminance() > 0.5f) Color(0xFF172238) else Color.White
+    val onAccent: Color get() = SpaceThemes.inkOn(accent)
+
+    /**
+     * The accent where it stands out from [surface] by at least [min]:1 (WCAG), else [fallback]:
+     * for carets, selection marks and icons drawn on menus and sheets, where a light accent
+     * (Sunset, Ocean, Orchid, Harbor's butter) would vanish on a light surface.
+     */
+    fun accentOn(surface: Color, fallback: Color, min: Float = 3f): Color {
+        val a = accent.luminance()
+        val s = surface.luminance()
+        return if ((max(a, s) + 0.05f) / (min(a, s) + 0.05f) >= min) accent else fallback
+    }
+}
+
+private fun blend(bg: Color, fg: Color, a: Float) = Color(
+    red = bg.red + (fg.red - bg.red) * a, green = bg.green + (fg.green - bg.green) * a, blue = bg.blue + (fg.blue - bg.blue) * a,
+)
+
+private fun wcagContrast(a: Color, b: Color): Float {
+    val la = a.luminance()
+    val lb = b.luminance()
+    return (max(la, lb) + 0.05f) / (min(la, lb) + 0.05f)
 }
 
 object SpaceThemes {
@@ -180,6 +235,15 @@ object SpaceThemes {
         val yb = clamp(y(bg))
         val lc = if (yb > yt) (yb.pow(0.56) - yt.pow(0.57)) * 1.14 else (yb.pow(0.65) - yt.pow(0.62)) * 1.14
         return kotlin.math.abs(lc * 100)
+    }
+
+    /**
+     * White or [dark] text on [bg], whichever contrasts more (WCAG). A fixed luminance threshold
+     * (0.45-0.5) put white text on mid-tone colours where dark text reads twice as well.
+     */
+    fun inkOn(bg: Color, dark: Color = Color(0xFF172238)): Color {
+        val l = bg.luminance()
+        return if ((l + 0.05f) / (dark.luminance() + 0.05f) > 1.05f / (l + 0.05f)) dark else Color.White
     }
 
     fun lighten(c: Color, amount: Float) = mix(c, Color.White, amount)

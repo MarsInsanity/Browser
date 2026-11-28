@@ -101,13 +101,24 @@ fun animateSpaceColors(target: SpaceColors): SpaceColors {
     val accent = androidx.compose.animation.animateColorAsState(target.accent, spec, label = "accent").value
     val content = androidx.compose.animation.animateColorAsState(target.content, spec, label = "content").value
     val angle = androidx.compose.animation.core.animateFloatAsState(target.angle, androidx.compose.animation.core.tween(450), label = "angle").value
-    val settled = b0 == stops[0] && b1 == stops[1] && b2 == stops[2] && accent == target.accent && content == target.content && angle == target.angle
-    return if (settled) target else target.copy(background = listOf(b0, b1, b2), accent = accent, angle = angle, contentColor = content)
+    val fade = androidx.compose.animation.core.animateFloatAsState(target.fade, androidx.compose.animation.core.tween(450), label = "fade").value
+    val settled = b0 == stops[0] && b1 == stops[1] && b2 == stops[2] && accent == target.accent && content == target.content && angle == target.angle && fade == target.fade
+    return if (settled) target else target.copy(background = listOf(b0, b1, b2), accent = accent, angle = angle, contentColor = content, fade = fade)
 }
 val LocalMetrics = staticCompositionLocalOf { Metrics.from(AppSettings()) }
 val LocalAppSettings = staticCompositionLocalOf { AppSettings() }
 
+/**
+ * The Space's colors as painted, under the readability fade: a black (light text) or white (dark
+ * text) veil of up to 70%, the same one prefersLightText picks the text tone against.
+ */
+val SpaceColors.paintedBackground: List<Color> get() {
+    val veil = kotlin.math.min(fade * 0.55f, 0.7f)
+    return if (veil <= 0f) background else background.map { if (lightContent) SpaceThemes.darken(it, veil) else SpaceThemes.lighten(it, veil) }
+}
+
 fun SpaceColors.backgroundBrush(): Brush {
+    val background = paintedBackground
     if (background.size == 1) return Brush.linearGradient(listOf(background[0], background[0]))
     // Angle in degrees, 90 = top to bottom.
     val rad = Math.toRadians(angle.toDouble())
@@ -139,16 +150,18 @@ fun isDark(settings: AppSettings): Boolean = when (settings.themeMode) {
 fun StrataTheme(settings: AppSettings, dynamic: Boolean = false, content: @Composable () -> Unit) {
     val dark = isDark(settings)
     val context = androidx.compose.ui.platform.LocalContext.current
-    // Neutral greys (no warm tint) for menus, dialogs and Settings.
+    // Neutral greys (no warm tint) for menus, dialogs and Settings. outline draws an off Switch and
+    // text field borders: opaque and at least 3:1 on every surface (hairlines use outlineVariant).
+    // Dark primary is light enough for text on the surfaces, with dark text on it.
     val scheme = if (dynamic && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
         if (dark) androidx.compose.material3.dynamicDarkColorScheme(context) else androidx.compose.material3.dynamicLightColorScheme(context)
     } else if (dark) {
         darkColorScheme(
-            primary = Ink.blueDark, onPrimary = Color.White, background = Color(0xFF111214), surface = Color(0xFF1B1C1F),
+            primary = Color(0xFF6FA3EA), onPrimary = Ink.ink, background = Color(0xFF111214), surface = Color(0xFF1B1C1F),
             onSurface = Color(0xFFF1F2F4), onBackground = Color(0xFFF1F2F4), surfaceVariant = Color(0xFF2B2D31), onSurfaceVariant = Color(0xFFC6C8CE),
             secondaryContainer = Color(0xFF2C3340), onSecondaryContainer = Color(0xFFF1F2F4), error = Ink.dangerDark,
             surfaceContainer = Color(0xFF1F2023), surfaceContainerHigh = Color(0xFF26272B), surfaceContainerHighest = Color(0xFF2F3034),
-            outline = Color(0x38FFFFFF), outlineVariant = Color(0x22FFFFFF),
+            outline = Color(0xFF8E9199), outlineVariant = Color(0x22FFFFFF),
         )
     } else {
         lightColorScheme(
@@ -156,7 +169,7 @@ fun StrataTheme(settings: AppSettings, dynamic: Boolean = false, content: @Compo
             onSurface = Ink.ink, onBackground = Ink.ink, surfaceVariant = Color(0xFFECEEF1), onSurfaceVariant = Color(0xFF4A5162),
             secondaryContainer = Color(0xFFE6ECF7), onSecondaryContainer = Ink.ink, error = Ink.danger,
             surfaceContainer = Color(0xFFF1F2F4), surfaceContainerHigh = Color(0xFFEBECEF), surfaceContainerHighest = Color(0xFFE4E6EA),
-            outline = Color(0x1F172238), outlineVariant = Color(0xFFE0E2E7),
+            outline = Color(0xFF717782), outlineVariant = Color(0xFFE0E2E7),
         )
     }
     MaterialTheme(colorScheme = scheme) {

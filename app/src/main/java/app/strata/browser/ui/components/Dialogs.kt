@@ -31,6 +31,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextRange
@@ -166,8 +169,8 @@ fun PagePromptDialog(prompt: PagePrompt) {
                     Column {
                         val site = app.strata.browser.util.Urls.displayHost(prompt.origin)
                         Text(if (downloads) "$site wants to download several files." else "$site wants to use $what.")
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(remember, { remember = it })
+                        Row(Modifier.toggleable(remember, role = Role.Checkbox) { remember = it }, verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(remember, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize())
                             Text("Remember for this site")
                         }
                     }
@@ -274,8 +277,8 @@ fun PagePromptDialog(prompt: PagePrompt) {
                         }
                         if (prompt.suppress != null) {
                             Spacer(Modifier.size(8.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(stop, { stop = it })
+                            Row(Modifier.toggleable(stop, role = Role.Checkbox) { stop = it }, verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(stop, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize())
                                 Text("Don't allow more dialogs from this page")
                             }
                         }
@@ -316,7 +319,7 @@ class HttpAuthField(context: android.content.Context, private val host: String, 
 fun DialogRow(label: String, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(vertical = 2.dp)
-            .then(Modifier.browserClickable(onClick)).padding(horizontal = 4.dp),
+            .then(Modifier.browserClickable(onClick, keyboard = true)).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Spacer(Modifier.width(4.dp))

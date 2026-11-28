@@ -94,6 +94,7 @@ import app.strata.browser.ui.components.PickerDialog
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.SpaceIcon
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.disclosure
 import app.strata.browser.ui.components.rememberHover
 import app.strata.browser.ui.panels.UtilityPanel
 import app.strata.browser.ui.theme.Ink
@@ -104,6 +105,18 @@ import app.strata.browser.util.Urls
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.composed
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.key
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.graphics.graphicsLayer
@@ -152,29 +165,37 @@ fun Sidebar(c: WindowController, modifier: Modifier = Modifier, showNav: Boolean
 private fun NavStrip(c: WindowController) {
     val s = app.strata.browser.ui.focusedSessionState(c)
     var historyMenu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    // The four buttons narrow (down to 28dp) before anything is squeezed out, and the blocked
+    // count only takes the room left: at the narrowest sidebar widths, or at a large font size,
+    // Page actions shrank to nothing.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val button = ((maxWidth - 20.dp) / 4).coerceIn(28.dp, 40.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
-            ChromeButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", { c.back() }, enabled = s?.canGoBack == true, onLongPress = { historyMenu = true })
+            ChromeButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", { c.back() }, enabled = s?.canGoBack == true, onLongPress = { historyMenu = true }, size = button)
             HistoryMenu(c, historyMenu) { historyMenu = false }
         }
-        ChromeButton(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", { c.forward() }, enabled = s?.canGoForward == true)
-        if (s?.loading == true) ChromeButton(Icons.Rounded.Close, "Stop", { c.stop() })
-        else ChromeButton(Icons.Rounded.Refresh, "Reload", { c.reload() }, enabled = s != null)
-        Spacer(Modifier.weight(1f))
-        if (s != null && s.blocked > 0) {
-            Row(
-                Modifier.clip(RoundedCornerShape(12.dp)).browserClickable({ c.siteControls = true }).padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.Shield, null, Modifier.size(15.dp), tint = LocalSpaceColors.current.accent)
-                Spacer(Modifier.width(4.dp))
-                Text("${s.blocked}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        ChromeButton(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", { c.forward() }, enabled = s?.canGoForward == true, size = button)
+        if (s?.loading == true) ChromeButton(Icons.Rounded.Close, "Stop", { c.stop() }, size = button)
+        else ChromeButton(Icons.Rounded.Refresh, "Reload", { c.reload() }, enabled = s != null, size = button)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            if (s != null && s.blocked > 0) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(12.dp)).browserClickable({ c.siteControls = true }, label = "Site controls", state = "${s.blocked} ads and trackers blocked")
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Shield, null, Modifier.size(15.dp), tint = LocalSpaceColors.current.accent)
+                    Spacer(Modifier.width(4.dp))
+                    Text("${s.blocked}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         Box {
-            ChromeButton(Icons.Rounded.MoreHoriz, "Page actions", { c.siteControls = true }, enabled = s != null)
+            ChromeButton(Icons.Rounded.MoreHoriz, "Page actions", { c.siteControls = true }, enabled = s != null, size = button)
             app.strata.browser.ui.site.PageActionsBadge(s, Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp))
         }
+    }
     }
 }
 
@@ -213,7 +234,7 @@ fun AddressField(c: WindowController, modifier: Modifier = Modifier) {
             .browserClickable({ c.editAddress() }, onContextMenu = { menu = true }, label = "Address"),
     ) {
         if (progress > 0f) {
-            Box(Modifier.matchParentSize().fillMaxWidth(progress).background(colors.accent.copy(alpha = 0.55f)))
+            Box(Modifier.matchParentSize().fillMaxWidth(progress).background(colors.accent.copy(alpha = colors.loadingFill)))
         }
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
             val secure = Urls.isSecure(url)
@@ -345,7 +366,7 @@ fun SpaceSwitcher(c: WindowController, state: SessionState, modifier: Modifier =
                     .width(segWidth)
                     .clip(segmentShape)
                     .background(if (dragged) colors.content.copy(alpha = 0.22f) else bg)
-                    .browserClickable({ c.switchSpace(space.id) }, onContextMenu = { menu = true }, label = space.name, onDrag = handler, onMenuDismiss = { menu = false }),
+                    .browserClickable({ c.switchSpace(space.id) }, onContextMenu = { menu = true }, label = space.name, onDrag = handler, onMenuDismiss = { menu = false }, selected = selected),
                 contentAlignment = Alignment.Center,
             ) {
                 if (settings.spaceIconStyle == SpaceIconStyle.DOTS) {
@@ -360,7 +381,7 @@ fun SpaceSwitcher(c: WindowController, state: SessionState, modifier: Modifier =
             Box(
                 Modifier.height(38.dp).width(44.dp).clip(segmentShape).browserClickable({ c.newSpaceDialog = true }, label = "New Space"),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.Add, "New Space", Modifier.size(20.dp), tint = colors.contentSecondary) }
+            ) { Icon(Icons.Rounded.Add, null, Modifier.size(20.dp), tint = colors.contentSecondary) }
         }
     }
 }
@@ -567,13 +588,14 @@ private fun PinTile(
                 onModifiedClick = { mods -> c.modifiedClick(tab.id, mods) },
                 onDrag = drag,
                 onMenuDismiss = if (drag != null) ({ menu = false }) else null,
+                selected = selected,
             )
             .alpha(if (!selected && settings.dimUnloadedTabs && !session.loaded) 0.6f else 1f),
         contentAlignment = Alignment.Center,
     ) {
         Favicon(tab.url, session.favicon, 22.dp, tint, fetch = !c.currentSpace().isPrivate)
         if (session.media.playing) {
-            Icon(Icons.Rounded.VolumeUp, null, Modifier.align(Alignment.TopEnd).padding(4.dp).size(12.dp), tint = if (paper) Ink.ink else colors.content)
+            Icon(Icons.Rounded.VolumeUp, "Playing audio", Modifier.align(Alignment.TopEnd).padding(4.dp).size(12.dp), tint = if (paper) Ink.ink else colors.content)
         }
         TabMenu(c, tab, menu) { menu = false }
     }
@@ -594,6 +616,7 @@ private fun SpaceHeader(c: WindowController, space: Space, collapsed: Boolean) {
             .background(if (hovered) colors.content.copy(alpha = 0.06f) else Color.Transparent)
             .hoverable(hover)
             .browserClickable({ c.savedCollapsed[space.id] = !collapsed }, onContextMenu = { menu = true }, label = space.name)
+            .disclosure(!collapsed) { c.savedCollapsed[space.id] = !collapsed }
             .padding(start = 8.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -659,6 +682,7 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
                     label = tab.displayTitle,
                     onDrag = drag,
                     onMenuDismiss = { menu = false },
+                    selected = selected,
                 )
                 .padding(start = 12.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -668,7 +692,7 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
                 if (session.media.playing || session.audioMuted) {
                     Box(
                         Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp).size(13.dp).clip(CircleShape).background(colors.accent)
-                            .browserClickable({ c.engine.setMuted(tab.id, !session.audioMuted) }),
+                            .muteBadgeClick(if (session.audioMuted) "Unmute tab" else "Mute tab") { c.engine.setMuted(tab.id, !c.engine.session(tab.id).audioMuted) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(if (session.audioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, null, Modifier.size(9.dp), tint = colors.onAccent)
@@ -681,7 +705,8 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
                 Text("/", color = ink.copy(alpha = 0.45f), fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(end = 4.dp).browserClickable({ c.select(tab.id) }, onDoubleClick = {
                         tab.homeUrl?.let { c.engine.load(tab.id, it, c.activity) }
-                    }))
+                    // A shortcut for the row and for Return to Saved URL in its menu: not a second stop.
+                    }).semantics { hideFromAccessibility() })
             }
             val title = tab.customTitle?.takeIf { it.isNotBlank() } ?: session.title.ifBlank { tab.displayTitle }.ifBlank { "New Tab" }
             Text(
@@ -710,6 +735,31 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
         Box(Modifier.offset(x = with(density) { menuX.toDp() })) { TabMenu(c, tab, menu) { menu = false } }
         HoverPreview(hovered && !menu, tab, session)
     }
+}
+
+/**
+ * The speaker badge on a playing tab's favicon: a mouse click or an accessibility action toggles
+ * mute. Touch is left to the row: Compose widens a 13dp touch target to 48dp, so it took taps
+ * on the favicon and the start of the title (Mute Tab stays in the row's menu).
+ */
+private fun Modifier.muteBadgeClick(label: String, toggle: () -> Unit): Modifier = composed {
+    val onToggle by androidx.compose.runtime.rememberUpdatedState(toggle)
+    pointerHoverIcon(androidx.compose.ui.input.pointer.PointerIcon.Hand)
+        .semantics(mergeDescendants = true) {
+            role = androidx.compose.ui.semantics.Role.Button
+            contentDescription = label
+            onClick { onToggle(); true }
+        }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                if (down.type != androidx.compose.ui.input.pointer.PointerType.Mouse || !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+                down.consume()
+                val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                up.consume()
+                onToggle()
+            }
+        }
 }
 
 /** Pointer hover card with the full title and address (Crest's tab hover preview). */
@@ -766,6 +816,7 @@ private fun FolderRowItem(c: WindowController, folder: Folder, depth: Int, count
                 .background(if (hovered) colors.content.copy(alpha = 0.08f) else Color.Transparent)
                 .hoverable(hover)
                 .browserClickable({ c.store.toggleFolder(folder.id) }, onContextMenu = { menu = true }, label = folder.name, onDrag = drag, onMenuDismiss = { menu = false })
+                .disclosure(folder.expanded) { c.store.toggleFolder(folder.id) }
                 .padding(start = 12.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -794,7 +845,7 @@ private fun SplitRowItem(c: WindowController, item: SidebarItem.SplitRow, select
             .background(colors.content.copy(alpha = if (groupSelected) 0.10f else 0.05f))
             .padding(vertical = 4.dp),
     ) {
-        Row(Modifier.padding(horizontal = 12.dp).height(26.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 12.dp).heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.VerticalSplit, null, Modifier.size(14.dp), tint = colors.contentSecondary)
             Spacer(Modifier.width(6.dp))
             Text("Split View", fontSize = 12.sp, color = colors.contentSecondary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -980,7 +1031,7 @@ private fun MediaBar(c: WindowController, tab: Tab) {
             Text(Urls.displayHost(session.url.ifEmpty { tab.url }), fontSize = 11.sp, color = colors.contentSecondary, maxLines = 1)
         }
         ChromeButton(if (session.media.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (session.media.playing) "Pause" else "Play", { c.engine.mediaCommand(tab.id, "toggle") }, size = 34.dp)
-        ChromeButton(if (session.audioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Mute", { c.engine.setMuted(tab.id, !session.audioMuted) }, size = 34.dp)
+        ChromeButton(if (session.audioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, if (session.audioMuted) "Unmute" else "Mute", { c.engine.setMuted(tab.id, !session.audioMuted) }, size = 34.dp)
         ChromeButton(Icons.Rounded.Close, "Close media bar", { c.engine.dismissNowPlaying(tab.id) }, size = 34.dp, iconSize = 18.dp)
     }
 }
@@ -992,19 +1043,27 @@ private fun BottomChrome(c: WindowController) {
     val m = LocalMetrics.current
     // Same fill and corner radius as the address field and the Space switcher.
     val capsule = Modifier.clip(RoundedCornerShape(m.rowCorner)).background(colors.content.copy(alpha = 0.09f)).padding(2.dp)
+    // Buttons narrow from 40dp to 28dp with the sidebar (the spec's narrowing), so all of them, Settings
+    // included, still fit at its narrowest width: Settings used to be squeezed to nothing below 184dp.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val button = ((maxWidth - 24.dp) / (if (c.compact) 3 else 4)).coerceIn(28.dp, 40.dp)
     Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         // New tabs (and, held, new windows) come from the list's "+ New Tab" row.
         if (!c.compact) Row(capsule) {
-            ChromeButton(Icons.AutoMirrored.Rounded.ViewSidebar, if (c.window().sidebarVisible) "Hide Sidebar" else "Dock Sidebar", { c.toggleSidebar(hint = true) })
+            ChromeButton(Icons.AutoMirrored.Rounded.ViewSidebar, if (c.window().sidebarVisible) "Hide Sidebar" else "Dock Sidebar", { c.toggleSidebar(hint = true) }, size = button)
         }
         Spacer(Modifier.weight(1f))
+        // On (private browsing, the Archive open): a filled accent pill, not an accent-tinted icon,
+        // which faded into some backgrounds (1.6:1 on the private gradient) and looked disabled.
+        val on = Modifier.clip(RoundedCornerShape(button / 3)).background(colors.accent)
         Row(capsule) {
             ChromeButton(Icons.Rounded.VisibilityOff, if (c.isPrivate()) "Leave Private Browsing" else "Private Browsing", { c.togglePrivate() },
-                tint = if (c.isPrivate()) colors.accent else LocalContentColor.current)
+                if (c.isPrivate()) on else Modifier, tint = if (c.isPrivate()) colors.onAccent else LocalContentColor.current, size = button)
             ChromeButton(Icons.Rounded.Inventory2, "Archive, History and Downloads", { c.utility = if (c.utility == null) Utility.ARCHIVE else null },
-                tint = if (c.utility != null) colors.accent else LocalContentColor.current)
-            ChromeButton(Icons.Rounded.Settings, "Settings", { c.activity?.openSettings() })
+                if (c.utility != null) on else Modifier, tint = if (c.utility != null) colors.onAccent else LocalContentColor.current, size = button)
+            ChromeButton(Icons.Rounded.Settings, "Settings", { c.activity?.openSettings() }, size = button)
         }
+    }
     }
     @Suppress("UNUSED_EXPRESSION") settings
 }
@@ -1014,8 +1073,9 @@ private fun BottomChrome(c: WindowController) {
 @Composable
 fun MenuEntry(text: String, icon: ImageVector, danger: Boolean = false, onClick: () -> Unit) {
     DropdownMenuItem(
-        text = { Text(text, color = if (danger) Ink.danger else Color.Unspecified) },
-        leadingIcon = { Icon(icon, null, tint = if (danger) Ink.danger else LocalContentColor.current) },
+        // The theme's error red: Ink.danger is for light surfaces and read 2.3:1 on dark menus.
+        text = { Text(text, color = if (danger) androidx.compose.material3.MaterialTheme.colorScheme.error else Color.Unspecified) },
+        leadingIcon = { Icon(icon, null, tint = if (danger) androidx.compose.material3.MaterialTheme.colorScheme.error else LocalContentColor.current) },
         onClick = onClick,
     )
 }

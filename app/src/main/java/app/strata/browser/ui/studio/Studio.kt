@@ -26,7 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
+import app.strata.browser.ui.components.CheckChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -47,10 +47,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,12 +69,14 @@ import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.ConfirmDialog
 import app.strata.browser.ui.components.SpaceIcon
 import app.strata.browser.ui.components.Symbols
+import app.strata.browser.ui.components.absorbTaps
 import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.theme.LocalAppSettings
 import app.strata.browser.ui.theme.Palettes
 import app.strata.browser.ui.theme.isDark
 import app.strata.browser.ui.theme.SpaceThemes
 import app.strata.browser.ui.theme.backgroundBrush
+import kotlin.math.roundToInt
 
 private val EMOJI = listOf("🏠", "💼", "🎓", "🎨", "🧪", "🎮", "🎵", "📚", "✈️", "🛒", "💰", "📰", "🌿", "🔥", "⭐", "🌙", "☀️", "🚀", "❤️", "🐾", "☕", "🏋️", "🧘", "🍳", "🔒", "🧠", "💡", "📷", "🎬", "⚽", "🌊", "🏔️")
 
@@ -78,11 +87,11 @@ fun StudioOverlay(c: WindowController) {
     val space = state.space(id) ?: run { c.studioSpaceId = null; return }
     app.strata.browser.ui.components.OverlayTransition(c.studioSpaceId != null, c.compact) { scrim, sheet ->
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f * scrim)).browserClickable({ c.studioSpaceId = null }),
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f * scrim)).absorbTaps { c.studioSpaceId = null },
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            sheet.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 720.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 860.dp).browserClickable({}),
+            sheet.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 720.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 860.dp).absorbTaps().semantics { paneTitle = "Edit Space" },
             shape = RoundedCornerShape(if (c.compact) 0.dp else 24.dp),
             shadowElevation = 18.dp,
         ) {
@@ -143,7 +152,9 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
             when (tab) {
                 0 -> {
                     Label("Colors")
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Wraps rather than squeezing the last wells: in a narrow window at a large font
+                    // size the Accent well shrank and then disappeared.
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                         theme.background.forEachIndexed { i, color ->
                             Well("Background ${if (theme.background.size > 1) i + 1 else ""}".trim(), Color(color), editing == "bg$i") { editing = if (editing == "bg$i") null else "bg$i" }
                         }
@@ -177,7 +188,7 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                         for (p in Palettes.all) {
                             val t = Palettes.themeFor(p)
                             val r = SpaceThemes.resolve(t, dark = dark)
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(72.dp).browserClickable({ setTheme(t.copy(pattern = theme.pattern)) })) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(72.dp).browserClickable({ setTheme(t.copy(pattern = theme.pattern)) }, selected = theme.paletteId == p.id)) {
                                 Box(
                                     Modifier.size(64.dp, 40.dp).clip(RoundedCornerShape(10.dp)).background(r.backgroundBrush())
                                         .then(if (theme.paletteId == p.id) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp)) else Modifier),
@@ -200,7 +211,7 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                     Label("More Customization")
                     SliderRow("Texture", theme.texture) { setTheme(theme.copy(texture = it)) }
                     SliderRow("Readability fade", theme.readabilityFade) { setTheme(theme.copy(readabilityFade = it)) }
-                    SliderRow("Gradient angle", theme.angle / 180f) { setTheme(theme.copy(angle = it * 180f)) }
+                    SliderRow("Gradient angle", theme.angle / 180f, "${theme.angle.roundToInt()}°") { setTheme(theme.copy(angle = it * 180f)) }
                     Text("Text", fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                         val opts = listOf<Pair<String, Boolean?>>("Automatic" to null, "Light" to true, "Dark" to false)
@@ -212,17 +223,17 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                 1 -> {
                     Label("Search engine")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(space.settings.searchEngine == null, { strata.store.updateSpaceSettings(space.id) { it.copy(searchEngine = null) } }, label = { Text("Default") })
+                        CheckChip(space.settings.searchEngine == null, { strata.store.updateSpaceSettings(space.id) { it.copy(searchEngine = null) } }, label = { Text("Default") })
                         for (e in SearchEngines.builtIn) {
-                            FilterChip(space.settings.searchEngine == e.id, { strata.store.updateSpaceSettings(space.id) { it.copy(searchEngine = e.id) } }, label = { Text(e.name) })
+                            CheckChip(space.settings.searchEngine == e.id, { strata.store.updateSpaceSettings(space.id) { it.copy(searchEngine = e.id) } }, label = { Text(e.name) })
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                     Label("Ads and trackers")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(space.settings.blocking == null, { strata.store.setSpaceBlocking(space.id, null); strata.engine.refreshBlockingLevels() }, label = { Text("Default") })
+                        CheckChip(space.settings.blocking == null, { strata.store.setSpaceBlocking(space.id, null); strata.engine.refreshBlockingLevels() }, label = { Text("Default") })
                         for (level in BlockingLevel.entries) {
-                            FilterChip(space.settings.blocking == level, {
+                            CheckChip(space.settings.blocking == level, {
                                 strata.store.setSpaceBlocking(space.id, level); strata.blocker.prepare(level); strata.engine.refreshBlockingLevels()
                             }, label = { Text(level.name.lowercase().replaceFirstChar { it.uppercase() }) })
                         }
@@ -231,21 +242,21 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                     Label("Desktop site")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf<Pair<String, Boolean?>>("Default" to null, "Always" to true, "Never" to false).forEach { (label, v) ->
-                            FilterChip(space.settings.desktopMode == v, { strata.store.updateSpaceSettings(space.id) { it.copy(desktopMode = v) } }, label = { Text(label) })
+                            CheckChip(space.settings.desktopMode == v, { strata.store.updateSpaceSettings(space.id) { it.copy(desktopMode = v) } }, label = { Text(label) })
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                     Label("Clean up open tabs")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(12 to "After 12 Hours", 24 to "After 24 Hours", 168 to "After 7 Days", 720 to "After 30 Days", 0 to "Never").forEach { (h, label) ->
-                            FilterChip(space.settings.cleanupHours == h, { strata.store.updateSpaceSettings(space.id) { it.copy(cleanupHours = h) } }, label = { Text(label) })
+                            CheckChip(space.settings.cleanupHours == h, { strata.store.updateSpaceSettings(space.id) { it.copy(cleanupHours = h) } }, label = { Text(label) })
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                     Label("Keep history")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever").forEach { (d, label) ->
-                            FilterChip(space.settings.retentionDays == d, { strata.store.updateSpaceSettings(space.id) { it.copy(retentionDays = d) } }, label = { Text(label) })
+                            CheckChip(space.settings.retentionDays == d, { strata.store.updateSpaceSettings(space.id) { it.copy(retentionDays = d) } }, label = { Text(label) })
                         }
                     }
                 }
@@ -256,10 +267,10 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                         fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(space.storageId == space.id, { strata.store.setSharedStorage(space.id, null); strata.engine.let { e -> strata.store.current.tabsIn(space.id).forEach { e.unload(it.id) } } },
+                        CheckChip(space.storageId == space.id, { strata.store.setSharedStorage(space.id, null); strata.engine.let { e -> strata.store.current.tabsIn(space.id).forEach { e.unload(it.id) } } },
                             label = { Text("Own website data") })
                         for (o in others) {
-                            FilterChip(space.storageId == o.storageId && space.storageId != space.id, {
+                            CheckChip(space.storageId == o.storageId && space.storageId != space.id, {
                                 strata.store.setSharedStorage(space.id, o.id)
                                 strata.store.current.tabsIn(space.id).forEach { strata.engine.unload(it.id) }
                             }, label = { Text("Share with ${o.name}") })
@@ -270,12 +281,15 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                             fontSize = 12.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
                     }
                     Spacer(Modifier.height(16.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.toggleable(space.settings.lockWithBiometrics, role = Role.Switch) { v -> strata.store.updateSpaceSettings(space.id) { it.copy(lockWithBiometrics = v) } },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Column(Modifier.weight(1f)) {
                             Text("Require fingerprint or screen lock", fontSize = 14.sp)
                             Text("Locks again when Strata goes to the background.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Switch(space.settings.lockWithBiometrics, { v -> strata.store.updateSpaceSettings(space.id) { it.copy(lockWithBiometrics = v) } })
+                        Switch(space.settings.lockWithBiometrics, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize())
                     }
                     Spacer(Modifier.height(16.dp))
                     TextButton(onClick = {
@@ -325,7 +339,7 @@ private fun Well(label: String, color: Color, active: Boolean, onClick: () -> Un
         Box(
             Modifier.size(40.dp).clip(CircleShape).background(color)
                 .border(if (active) 3.dp else 1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape)
-                .browserClickable(onClick, label = label),
+                .browserClickable(onClick, label = label, selected = active),
         )
         Text(label, fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
     }
@@ -336,16 +350,16 @@ private fun IconCell(selected: Boolean, onClick: () -> Unit, content: @Composabl
     Box(
         Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
             .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerHigh)
-            .browserClickable(onClick),
+            .browserClickable(onClick, selected = selected),
         contentAlignment = Alignment.Center,
     ) { content() }
 }
 
 @Composable
-private fun SliderRow(label: String, value: Float, onChange: (Float) -> Unit) {
+private fun SliderRow(label: String, value: Float, state: String = "${(value.coerceIn(0f, 1f) * 100).roundToInt()}%", onChange: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, fontSize = 14.sp, modifier = Modifier.width(140.dp))
-        Slider(value.coerceIn(0f, 1f), onChange, Modifier.weight(1f))
+        Slider(value.coerceIn(0f, 1f), onChange, Modifier.weight(1f).semantics { contentDescription = label; stateDescription = state })
     }
 }
 
@@ -360,16 +374,16 @@ fun ColorPicker(initial: Color, onPick: (Color) -> Unit) {
     Column(Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (t in Palettes.tinctures) {
-                Box(Modifier.size(30.dp).clip(CircleShape).background(Color(t)).browserClickable({ onPick(Color(t)) }))
+                Box(Modifier.size(30.dp).clip(CircleShape).background(Color(t)).browserClickable({ onPick(Color(t)) }, label = Palettes.tinctureName(t)))
             }
         }
         Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(Brush.horizontalGradient((0..6).map { Color(android.graphics.Color.HSVToColor(floatArrayOf(it * 60f, 1f, 1f))) })))
-        Slider(h / 360f, { h = it * 360f; emit() })
+        Slider(h / 360f, { h = it * 360f; emit() }, Modifier.semantics { contentDescription = "Hue"; stateDescription = "${h.roundToInt()}°" })
         Text("Saturation", fontSize = 12.sp)
-        Slider(s, { s = it; emit() })
+        Slider(s, { s = it; emit() }, Modifier.semantics { contentDescription = "Saturation"; stateDescription = "${(s * 100).roundToInt()}%" })
         Text("Brightness", fontSize = 12.sp)
-        Slider(v, { v = it; emit() })
+        Slider(v, { v = it; emit() }, Modifier.semantics { contentDescription = "Brightness"; stateDescription = "${(v * 100).roundToInt()}%" })
     }
 }
 
@@ -399,16 +413,16 @@ fun NewSpaceDialog(c: WindowController) {
                         Box(
                             Modifier.size(44.dp, 30.dp).clip(RoundedCornerShape(8.dp)).background(r.backgroundBrush())
                                 .then(if (palette == p) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)) else Modifier)
-                                .browserClickable({ palette = p }, label = p.name),
+                                .browserClickable({ palette = p }, label = p.name, selected = palette == p),
                         ) { Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).size(8.dp).clip(CircleShape).background(r.accent)) }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 Text("Website data", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(shareWith == null, { shareWith = null }, label = { Text("Separate") })
+                    CheckChip(shareWith == null, { shareWith = null }, label = { Text("Separate") })
                     for (o in c.store.current.orderedSpaces().filter { !it.isPrivate }) {
-                        FilterChip(shareWith == o.id, { shareWith = o.id }, label = { Text("Sub-Space of ${o.name}") })
+                        CheckChip(shareWith == o.id, { shareWith = o.id }, label = { Text("Sub-Space of ${o.name}") })
                     }
                 }
             }

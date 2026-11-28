@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +46,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -442,7 +447,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
                             { field = it },
                             singleLine = true,
                             textStyle = TextStyle(fontSize = 19.sp, color = MaterialTheme.colorScheme.onSurface),
-                            cursorBrush = SolidColor(colors.accent),
+                            cursorBrush = SolidColor(colors.accentOn(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.primary)),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
                             keyboardActions = KeyboardActions(onGo = { submit(OpenIn.CURRENT) }),
                             modifier = Modifier
@@ -480,7 +485,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
                         )
                     }
                     if (query.isNotEmpty()) {
-                        Icon(Icons.Rounded.Cancel, "Clear", Modifier.size(20.dp).browserClickable({ field = TextFieldValue("") }), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Rounded.Cancel, null, Modifier.size(20.dp).browserClickable({ field = TextFieldValue("") }, label = "Clear"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 if (flat.isNotEmpty()) {
@@ -506,20 +511,56 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
         }
     }
     LaunchedEffect(selectedIndex) {
-        if (flat.isNotEmpty()) runCatching { listState.animateScrollToItem(selectedIndex.coerceAtMost(listState.layoutInfo.totalItemsCount - 1)) }
+        if (flat.isEmpty()) return@LaunchedEffect
+        // The list also holds a header per titled section: find the selected row's own index, and
+        // scroll only as far as needed to show it (it used to jump on every press, to a row off by
+        // the headers above). The first row of a section brings its header along.
+        var headers = 0
+        var start = 0
+        var titled = false
+        for (section in sections) {
+            if (section.items.isEmpty()) continue
+            if (section.title != null) headers++
+            if (selectedIndex < start + section.items.size) { titled = section.title != null; break }
+            start += section.items.size
+        }
+        val row = selectedIndex + headers
+        val top = if (selectedIndex == start && titled) row - 1 else row
+        val info = listState.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.index == row }
+        val above = row < (info.visibleItemsInfo.firstOrNull()?.index ?: 0)
+        runCatching {
+            when {
+                item == null && above -> listState.scrollToItem(top)
+                item == null -> {
+                    // Below the list: bring it up to the bottom edge.
+                    listState.scrollToItem(row)
+                    val shown = listState.layoutInfo
+                    shown.visibleItemsInfo.firstOrNull { it.index == row }?.let { listState.scrollBy((it.offset + it.size - shown.viewportEndOffset).coerceAtMost(0).toFloat()) }
+                }
+                item.offset < info.viewportStartOffset -> listState.scrollToItem(top)
+                item.offset + item.size > info.viewportEndOffset -> listState.scrollBy((item.offset + item.size - info.viewportEndOffset).toFloat())
+            }
+        }
     }
 }
 
 @Composable
 private fun PaletteRow(c: WindowController, item: PaletteItem, selected: Boolean, onClick: () -> Unit) {
     val colors = LocalSpaceColors.current
+    // The row Enter opens: a tint plus a bar that stands out from the sheet in every Space (a
+    // light accent's tint alone was invisible on the light surface).
+    val mark = colors.accentOn(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.primary)
     Row(
         Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .heightIn(min = 52.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) colors.accent.copy(alpha = 0.18f) else Color.Transparent)
-            .browserClickable(onClick)
+            .background(if (selected) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f) else Color.Transparent)
+            .drawBehind {
+                if (selected) drawRoundRect(mark, Offset(3.dp.toPx(), 12.dp.toPx()), Size(3.dp.toPx(), size.height - 24.dp.toPx()), CornerRadius(1.5.dp.toPx()))
+            }
+            .browserClickable(onClick, selected = selected)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

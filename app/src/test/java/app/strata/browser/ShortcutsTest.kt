@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.input.Shortcuts
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.PaletteMode
+import app.strata.browser.ui.ReaderContent
 import app.strata.browser.ui.WindowController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -114,5 +115,71 @@ class ShortcutsTest {
         // Plain keys are never taken.
         assertFalse(Shortcuts.handle(c, key(KeyEvent.KEYCODE_W)))
         assertFalse(Shortcuts.handle(c, key(KeyEvent.KEYCODE_1)))
+    }
+
+    @Test
+    fun ctrlGStepsThroughFindMatches() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val c = WindowController(app, "find-window")
+        val tab = app.store.openTab(c.currentSpace().id, "https://find.test", TabKind.TEMP, title = "Find")
+        c.select(tab.id)
+        // Closed: Ctrl+G or Ctrl+Shift+G opens the find bar; open, they go to the next or previous match.
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_G, ctrl = true, shift = true)))
+        assertTrue(c.findOpen)
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_G, ctrl = true, shift = true)))
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_G, ctrl = true)))
+        assertTrue(c.findOpen)
+        assertTrue(Shortcuts.groups().flatMap { it.items }.any { it.label == "Find Previous" })
+    }
+
+    @Test
+    fun reopenClosedTabUndoesClearingTabsWhileTheNoticeShows() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val store = app.store
+        val space = store.createSpace("Undo", "U", store.current.spaces.first().theme)
+        val c = WindowController(app, "undo-window")
+        c.switchSpace(space.id)
+        val tabs = (1..4).map { store.openTab(space.id, "https://t$it.test", TabKind.TEMP, title = "T$it") }
+        c.select(tabs.last().id)
+        c.clearOtherTabs(space.id)
+        assertEquals(1, store.current.tabsIn(space.id).size)
+        // The notice's Undo, from the keyboard: all three come back, not just the last one archived.
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_T, ctrl = true, shift = true)))
+        assertEquals(tabs.map { it.id }.toSet(), store.current.tabsIn(space.id).map { it.id }.toSet())
+        assertNull(c.notice)
+    }
+
+    @Test
+    fun pageKeysWaitWhileAnOverlayCoversThePage() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val c = WindowController(app, "covered-window")
+        val tab = app.store.openTab(c.currentSpace().id, "https://read.test", TabKind.TEMP, title = "Read")
+        c.select(tab.id)
+        // Under the Reader, Ctrl+F used to open (and focus) a find bar hidden behind it.
+        c.reader = ReaderContent(tab.id, "Read", null, "<p>Text</p>", null)
+        assertFalse(Shortcuts.handle(c, key(KeyEvent.KEYCODE_F, ctrl = true)))
+        assertFalse(c.findOpen)
+        assertFalse(Shortcuts.handle(c, key(KeyEvent.KEYCODE_EQUALS, ctrl = true)))
+        assertEquals(100, c.engine.session(tab.id).zoom)
+        c.reader = null
+        c.studioSpaceId = c.currentSpace().id
+        assertFalse(Shortcuts.handle(c, key(KeyEvent.KEYCODE_F, ctrl = true)))
+        c.studioSpaceId = null
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_F, ctrl = true)))
+        assertTrue(c.findOpen)
+    }
+
+    @Test
+    fun escapeClosesStudioEvenWhileThePageLoads() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val c = WindowController(app, "escape-window")
+        val tab = app.store.openTab(c.currentSpace().id, "https://slow.test", TabKind.TEMP, title = "Slow")
+        c.select(tab.id)
+        c.engine.session(tab.id).loading = true
+        c.studioSpaceId = c.currentSpace().id
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_ESCAPE)))
+        assertNull(c.studioSpaceId)
+        // Then Escape stops the page, as before.
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_ESCAPE)))
     }
 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -48,6 +49,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,6 +62,7 @@ import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.ChromeButton
 import app.strata.browser.ui.components.Favicon
+import app.strata.browser.ui.components.absorbTaps
 import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.sidebar.MenuEntry
 import app.strata.browser.ui.theme.LocalSpaceColors
@@ -76,14 +80,14 @@ fun PeekOverlay(c: WindowController) {
     var menu by remember { mutableStateOf(false) }
     var spaceMenu by remember { mutableStateOf(false) }
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).browserClickable({ c.closePeek() }),
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).absorbTaps { c.closePeek() },
         contentAlignment = Alignment.Center,
     ) {
         val w = if (c.compact) maxWidth - 28.dp else (maxWidth * 0.76f).coerceIn(minOf(600.dp, maxWidth - 56.dp), 1180.dp)
         val h = if (c.compact) maxHeight - 96.dp else (maxHeight * 0.78f).coerceIn(minOf(430.dp, maxHeight - 120.dp), 820.dp)
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.graphicsLayer { scaleX = entrance.value; scaleY = entrance.value; alpha = ((entrance.value - 0.85f) / 0.15f).coerceIn(0f, 1f) }) {
             Surface(
-                Modifier.size(w, h).browserClickable({}),
+                Modifier.size(w, h).absorbTaps().semantics { paneTitle = "Peek" },
                 shape = RoundedCornerShape(if (c.compact) 24.dp else 15.dp),
                 shadowElevation = 24.dp,
                 color = Color.White,
@@ -108,15 +112,17 @@ fun PeekOverlay(c: WindowController) {
                 Surface(shape = RoundedCornerShape(22.dp), shadowElevation = 4.dp, color = MaterialTheme.colorScheme.surface) {
                     ChromeButton(Icons.Rounded.Close, "Close", { c.closePeek() }, tint = MaterialTheme.colorScheme.onSurface)
                 }
-                Surface(shape = RoundedCornerShape(22.dp), shadowElevation = 4.dp, color = colors.accent) {
+                // Measured after Close and More, and the Space name ellipsizes: in a narrow window at a
+                // large font size it wrapped onto a second line the 40dp button cut off.
+                Surface(Modifier.weight(1f, fill = false), shape = RoundedCornerShape(22.dp), shadowElevation = 4.dp, color = colors.accent) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Row(
-                            Modifier.height(40.dp).browserClickable({ c.promotePeek() }).padding(start = 14.dp, end = 6.dp),
+                            Modifier.weight(1f, fill = false).heightIn(min = 40.dp).browserClickable({ c.promotePeek() }).padding(start = 14.dp, end = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Favicon(peek.session.url, peek.session.favicon, 16.dp, colors.onAccent)
                             Spacer(Modifier.width(8.dp))
-                            Text("Open in ${space.name}", color = colors.onAccent, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text("Open in ${space.name}", Modifier.weight(1f, fill = false), color = colors.onAccent, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Box {
                             ChromeButton(Icons.Rounded.ExpandMore, "Choose Space", { spaceMenu = true }, tint = colors.onAccent, size = 36.dp)
@@ -280,7 +286,7 @@ fun ReaderOverlay(c: WindowController) {
     var serif by remember { mutableStateOf(true) }
     val html = remember(content, size, serif, dark) { readerHtml(content.title, content.byline, content.site, content.html, size, serif, dark) }
     app.strata.browser.ui.components.OverlayTransition(c.reader != null, c.compact, fromBottom = true) { _, sheet ->
-    Box(sheet.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    Box(sheet.fillMaxSize().background(MaterialTheme.colorScheme.surface).semantics { paneTitle = "Reader" }) {
         AndroidView(
             factory = { ctx ->
                 WebView(ctx).apply {

@@ -46,6 +46,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -90,6 +94,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -103,6 +112,7 @@ import app.strata.browser.ui.components.ChromeButton
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.PagePromptDialog
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.disclosure
 import app.strata.browser.ui.components.rememberHover
 import app.strata.browser.ui.theme.Ink
 import app.strata.browser.ui.theme.LocalSpaceColors
@@ -122,8 +132,12 @@ fun PageArea(c: WindowController, modifier: Modifier = Modifier, onShown: ((Stri
         val shown = c.focusedTabId(state)
         androidx.compose.runtime.SideEffect { onShown(shown) }
     }
+    // Under the lock screen (LockedOverlay) the page isn't attached: a focused page would still
+    // take typing, Enter, Space and Tab from a hardware keyboard.
+    val locked = space.settings.lockWithBiometrics && space.id !in c.app.unlockedSpaces
     Box(modifier) {
         when {
+            locked -> {}
             tab == null -> StartPage(c, Modifier.fillMaxSize())
             else -> {
                 val group = state.split(tab.splitGroupId)
@@ -313,7 +327,7 @@ fun SplitView(c: WindowController, group: SplitGroup, modifier: Modifier = Modif
                         PageSlot(c, id, focused = isFocused, Modifier.fillMaxSize())
                         if (!isFocused) {
                             // A tap anywhere on an unfocused card focuses it.
-                            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.04f)).browserClickable({ c.store.focusInSplit(group.id, id) }))
+                            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.04f)).browserClickable({ c.focusSplitTab(group.id, id) }))
                         }
                     }
                 }
@@ -544,7 +558,7 @@ internal fun ErrorOverlay(error: PageError, onRetry: () -> Unit, onBack: () -> U
         }
         Icon(icon, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.semantics { paneTitle = title; heading() })
         Spacer(Modifier.height(8.dp))
         Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         Spacer(Modifier.height(20.dp))
@@ -580,11 +594,19 @@ private fun FindBar(c: WindowController, tabId: String, modifier: Modifier) {
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { c.engine.findNext(tabId, true) }),
-                modifier = Modifier.weight(1f).focusRequester(focus),
+                // Shift+Enter goes to the previous match (the Previous button isn't a keyboard stop).
+                modifier = Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent { e ->
+                    val enter = e.key == androidx.compose.ui.input.key.Key.Enter || e.key == androidx.compose.ui.input.key.Key.NumPadEnter
+                    if (enter && e.isShiftPressed) {
+                        if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) c.engine.findNext(tabId, false)
+                        true
+                    } else false
+                },
                 decorationBox = { inner -> if (query.isEmpty()) Text("Find in page", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp); inner() },
             )
             val f = session.find
-            if (f != null && query.isNotEmpty()) Text(if (f.total == 0) "No matches" else "${f.active} of ${f.total}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (f != null && query.isNotEmpty()) Text(if (f.total == 0) "No matches" else "${f.active} of ${f.total}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             ChromeButton(Icons.Rounded.KeyboardArrowUp, "Previous", { c.engine.findNext(tabId, false) }, tint = MaterialTheme.colorScheme.onSurface)
             ChromeButton(Icons.Rounded.KeyboardArrowDown, "Next", { c.engine.findNext(tabId, true) }, tint = MaterialTheme.colorScheme.onSurface)
             ChromeButton(Icons.Rounded.Close, "Done", { c.closeFind() }, tint = MaterialTheme.colorScheme.onSurface)
@@ -657,7 +679,7 @@ fun StartPage(c: WindowController, modifier: Modifier = Modifier) {
                         .padding(start = 22.dp, end = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.Search, null, tint = colors.accent.takeIf { colors.accent.luminanceSafe() > 0.2f } ?: scheme.primary)
+                    Icon(Icons.Rounded.Search, null, tint = colors.accentOn(scheme.surfaceContainerHigh, scheme.primary))
                     Spacer(Modifier.width(14.dp))
                     Text(if (compact) "Search or enter address" else "Search with $engine or enter an address", color = scheme.onSurfaceVariant, fontSize = 16.sp, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -686,8 +708,6 @@ fun StartPage(c: WindowController, modifier: Modifier = Modifier) {
         }
     }
 }
-
-private fun Color.luminanceSafe(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
 
 @Composable
 private fun TopSiteTile(c: WindowController, item: app.strata.browser.data.HistoryItem, compact: Boolean) {
@@ -734,7 +754,7 @@ private fun TipsCard(onDismiss: () -> Unit) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Getting started", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f).browserClickable({ expanded = !expanded }))
+                    modifier = Modifier.weight(1f).browserClickable({ expanded = !expanded }).disclosure(expanded) { expanded = !expanded })
                 TextButton(onClick = onDismiss) { Text("Got it") }
             }
             if (expanded) for ((icon, text) in tips) {
