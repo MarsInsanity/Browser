@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.webkit.ScriptHandler
 import java.util.concurrent.atomic.AtomicInteger
 
+/** What content.js reports: [playing] means playing with sound (a muted autoplay loop is not). */
 data class MediaState(val has: Boolean = false, val playing: Boolean = false, val muted: Boolean = true, val video: Boolean = false, val title: String = "")
 
 data class FindState(val query: String = "", val active: Int = 0, val total: Int = 0, val done: Boolean = true)

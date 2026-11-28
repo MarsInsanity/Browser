@@ -323,19 +323,22 @@
   // Sites (YouTube's mobile site among them) pause media as soon as the page is hidden: another
   // tab or Space is shown, or the app goes to the background. While something plays, the page
   // keeps seeing itself as visible, as it would in a desktop browser window.
+  // Playing with sound: what keeps a page visible, the notification and Now Playing are for.
+  const audible = (m) => !m.paused && !m.ended && !m.muted && m.volume > 0;
   let bgPlay = false;
   try { bgPlay = !!B.bgPlay(); } catch (e) {}
   if (bgPlay) {
     try {
+      // Only media with sound counts: a muted autoplay loop (feeds, hero videos) is let go.
       let playing = false;
       const isMedia = (t) => t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO');
       const recompute = () => {
         playing = false;
-        for (const m of document.querySelectorAll('video, audio')) if (!m.paused && !m.ended) { playing = true; break; }
+        for (const m of document.querySelectorAll('video, audio')) if (audible(m)) { playing = true; break; }
       };
-      document.addEventListener('playing', (e) => { if (isMedia(e.target)) playing = true; }, true);
-      document.addEventListener('play', (e) => { if (isMedia(e.target)) playing = true; }, true);
-      ['pause', 'ended', 'emptied'].forEach((ev) => document.addEventListener(ev, (e) => { if (isMedia(e.target)) recompute(); }, true));
+      document.addEventListener('playing', (e) => { if (isMedia(e.target) && audible(e.target)) playing = true; }, true);
+      document.addEventListener('play', (e) => { if (isMedia(e.target) && audible(e.target)) playing = true; }, true);
+      ['pause', 'ended', 'emptied', 'volumechange'].forEach((ev) => document.addEventListener(ev, (e) => { if (isMedia(e.target)) recompute(); }, true));
 
       const D = Document.prototype;
       const real = {};
@@ -381,8 +384,8 @@
     for (const m of els) {
       if (!m.currentSrc && !m.src) continue;
       has = true;
-      if (!m.paused && !m.ended) { playing = true; isVideo = isVideo || m.tagName === 'VIDEO'; }
-      if (!m.muted && m.volume > 0) muted = false;
+      // "playing" means playing with sound: a muted autoplay loop is not.
+      if (audible(m)) { playing = true; muted = false; isVideo = isVideo || m.tagName === 'VIDEO'; }
     }
     if (navigator.mediaSession && navigator.mediaSession.metadata) {
       const md = navigator.mediaSession.metadata;

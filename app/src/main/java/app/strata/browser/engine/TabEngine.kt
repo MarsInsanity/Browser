@@ -230,16 +230,21 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 WebSettingsCompat.setOffscreenPreRaster(wv.settings, false)
             }
             if (keepsPlaying(s)) holdForMedia(s, wv, host)
-            else if (!s.media.playing) wv.onPause()
+            else if (!s.media.playing || s.audioMuted) wv.onPause()
         }
     }
 
     // ---- Background playback --------------------------------------------------------------
 
-    /** Media plays (or played moments ago: the next video may be about to start) and may continue hidden. */
-    private fun keepsPlaying(s: TabSession): Boolean =
-        app.settings.current.backgroundPlayback &&
-            (s.media.playing || (s.media.has && SystemClock.uptimeMillis() - s.lastPlayingAt < MEDIA_GRACE_MS))
+    /**
+     * Media plays with sound (or did moments ago: the next video may be about to start). A muted
+     * autoplay loop or a tab the user muted doesn't count: nothing to hear, nothing to keep alive.
+     */
+    private fun playsAudibly(s: TabSession): Boolean =
+        !s.audioMuted && (s.media.playing || (s.media.has && SystemClock.uptimeMillis() - s.lastPlayingAt < MEDIA_GRACE_MS))
+
+    /** Audible media that may continue while the page is hidden. */
+    private fun keepsPlaying(s: TabSession): Boolean = app.settings.current.backgroundPlayback && playsAudibly(s)
 
     /**
      * A page taken out of the window is hidden, and Chromium pauses hidden video: a playing tab
@@ -285,7 +290,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val candidates = loadedOrder.filter { id ->
             val s = sessions[id] ?: return@filter false
             val tab = app.store.current.tab(id)
-            s.hostWindowId == null && !s.media.playing && s.fullscreenView == null && tab?.keepLoaded != true && tab != null
+            s.hostWindowId == null && !playsAudibly(s) && s.fullscreenView == null && tab?.keepLoaded != true && tab != null
         }
         var excess = loadedOrder.size - limit
         for (id in candidates) {
@@ -749,6 +754,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = s.webView ?: return
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(wv, muted)
         else mediaCommand(tabId, if (muted) "mute" else "unmute")
+        // A muted tab no longer counts as playing (background visibility, unloading, notification).
+        if (s.media.has) bridgeEvents.onMediaChanged(s)
     }
 
     fun setZoom(tabId: String, percent: Int) {
@@ -1433,7 +1440,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     override fun onTrimMemory(level: Int) {
         val hidden = loadedOrder.filter { id ->
             val s = sessions[id]
-            s != null && s.hostWindowId == null && !s.media.playing && app.store.current.tab(id)?.keepLoaded != true
+            s != null && s.hostWindowId == null && !playsAudibly(s) && app.store.current.tab(id)?.keepLoaded != true
         }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) snapshots.clear()
         when {

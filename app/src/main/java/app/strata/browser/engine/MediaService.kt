@@ -149,7 +149,7 @@ class MediaService : Service() {
         fun update(context: Context, session: TabSession, appInForeground: Boolean) {
             val intent = Intent(context, MediaService::class.java).putExtra(EXTRA_TAB, session.tabId)
             when {
-                session.media.playing ->
+                session.media.playing && !session.audioMuted ->
                     // Starting is only allowed while the app is visible; later updates go to the running service.
                     if (appInForeground) runCatching { ContextCompat.startForegroundService(context, intent) }
                     else if (running) runCatching { context.startService(intent) }
