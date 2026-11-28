@@ -1137,6 +1137,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 UserAgents.apply(view, s.desktop, hostFor(s)?.isCompact == true, false)
             }
             val media = s.media
+            (view.getTag(BRIDGE_TAG) as? JsBridge)?.resetMedia()
             s.resetForNavigation(url)
             // The old document's media is gone with it: release the page and update the notification.
             if (media.has) bridgeEvents.onMediaChanged(s, media)

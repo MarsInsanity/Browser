@@ -7,6 +7,7 @@ import app.strata.browser.engine.JsBridge
 import app.strata.browser.engine.TabSession
 import app.strata.browser.engine.WindowHost
 import app.strata.browser.model.TabKind
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -46,9 +47,14 @@ class MediaTest {
     }
 
     /** What content.js would send for this tab's page. */
-    private fun report(s: TabSession, has: Boolean, playing: Boolean, top: Boolean = true) {
+    private fun report(s: TabSession, has: Boolean, playing: Boolean, frame: String = "top", title: String = "") {
         val bridge = s.webView!!.getTag(R.id.strata_bridge) as JsBridge
-        bridge.media("""{"has":$has,"playing":$playing,"muted":${!playing},"top":$top}""")
+        bridge.media("""{"has":$has,"playing":$playing,"muted":${!playing},"title":"$title","top":${frame == "top"},"frame":"$frame"}""")
+        ShadowLooper.idleMainLooper()
+    }
+
+    private fun frameGone(s: TabSession, frame: String) {
+        (s.webView!!.getTag(R.id.strata_bridge) as JsBridge).media("""{"frame":"$frame","gone":true}""")
         ShadowLooper.idleMainLooper()
     }
 
@@ -109,6 +115,33 @@ class MediaTest {
         ShadowLooper.idleMainLooper(31, TimeUnit.SECONDS)
         assertNull("the page leaves the media holder", wv.parent)
         assertFalse(keepsVisible(s))
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun framesReportTheirMediaIndependently() {
+        val container = android.widget.FrameLayout(app)
+        val host = host(android.widget.FrameLayout(app))
+        app.engine.registerHost(host)
+        val s = loadedTab(host, container)
+        report(s, has = true, playing = true, frame = "youtube", title = "Song")
+        // An ad iframe's muted clip pauses as it scrolls away: the embed still plays.
+        report(s, has = true, playing = false, frame = "ad")
+        assertTrue(s.media.playing)
+        assertEquals("Song", s.media.title)
+        // The top document empties a source-less element.
+        report(s, has = false, playing = false)
+        assertTrue(s.media.playing)
+        // The embed's lightbox closes: its frame goes away without a pause.
+        frameGone(s, "youtube")
+        assertFalse(s.media.playing)
+        assertTrue("the ad frame still has media", s.media.has)
+        frameGone(s, "ad")
+        assertFalse(s.media.has)
+        // Page-supplied frame ids that aren't plain tokens are ignored.
+        (s.webView!!.getTag(R.id.strata_bridge) as JsBridge).media("""{"has":true,"playing":true,"frame":"x');alert(1)//"}""")
+        ShadowLooper.idleMainLooper()
+        assertFalse(s.media.has)
         app.engine.unregisterHost(host)
     }
 }

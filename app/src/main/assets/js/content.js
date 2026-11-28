@@ -376,6 +376,9 @@
   }
 
   // ---- Media (sidebar controls, Keep Loaded heuristics) -----------------------------------
+  // Every frame reports for itself (the native side merges the reports by frame).
+  const frameId = Math.random().toString(36).slice(2, 12) || 'f';
+  let mediaReported = false;
   let mediaTimer = 0;
   const reportMedia = () => {
     mediaTimer = 0;
@@ -391,8 +394,15 @@
       const md = navigator.mediaSession.metadata;
       title = [md.title, md.artist].filter(Boolean).join(' — ');
     }
-    try { B.media(JSON.stringify({ has, playing, muted, video: isVideo, title, top: isTop })); } catch (e) {}
+    if (has) mediaReported = true;
+    try { B.media(JSON.stringify({ has, playing, muted, video: isVideo, title, top: isTop, frame: frameId })); } catch (e) {}
   };
+  // A frame that goes away (an iframe removed, a navigation) takes its media with it.
+  window.addEventListener('pagehide', () => {
+    if (!mediaReported) return;
+    try { B.media(JSON.stringify({ frame: frameId, gone: true })); } catch (e) {}
+  }, true);
+  window.addEventListener('pageshow', (e) => { if (e.persisted && mediaReported) reportMedia(); }, true);
   const onMedia = (e) => {
     const t = e.target;
     if (!t || (t.tagName !== 'VIDEO' && t.tagName !== 'AUDIO')) return;
