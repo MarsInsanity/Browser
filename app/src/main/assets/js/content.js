@@ -285,7 +285,7 @@
     // whose origin also has a native registration (an embed of a site visited earlier) gets both:
     // whichever copy runs first sets the flag (TabEngine.runOnce wraps the native one the same way).
     if (res.script && !sameOriginAsTop()) {
-      const once = "(function(){if(window['__BRIDGE__sl'])return;Object.defineProperty(window,'__BRIDGE__sl',{value:1});\n" + res.script + '\n})();';
+      const once = "(function(){if(window['__BRIDGE__sl'])return;Object.defineProperty(window,'__BRIDGE__sl',{value:1});var scriptletGlobals={};\n" + res.script + '\n})();';
       try { (0, Function)(once)(); } catch (e) {
         try {
           const s = document.createElement('script');

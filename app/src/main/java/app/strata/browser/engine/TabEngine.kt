@@ -1683,10 +1683,11 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         /**
          * A scriptlet bundle that runs at most once per frame. A cross-origin frame whose origin also
          * has a native registration gets the bundle from it and from content.js's fallback, which
-         * wraps its copy the same way: whichever runs first sets the flag.
+         * wraps its copy the same way: whichever runs first sets the flag. uBO's scriptlets expect the
+         * `scriptletGlobals` its injector declares (safeSelf() reads it).
          */
         fun runOnce(code: String, name: String = JsBridge.NAME): String =
-            "(function(){if(window['${name}sl'])return;Object.defineProperty(window,'${name}sl',{value:1});\n$code\n})();"
+            "(function(){if(window['${name}sl'])return;Object.defineProperty(window,'${name}sl',{value:1});var scriptletGlobals={};\n$code\n})();"
 
         private const val MEDIA_GRACE_MS = 30_000L
         private const val BLOCKER_WAIT_MS = 4000L
