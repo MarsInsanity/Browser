@@ -69,6 +69,7 @@ import app.strata.browser.ui.command.CommandPalette
 import app.strata.browser.ui.compact.CompactLayout
 import app.strata.browser.ui.components.TextInputDialog
 import app.strata.browser.util.Urls
+import app.strata.browser.ui.components.absorbTaps
 import app.strata.browser.ui.components.browserClickable
 import androidx.compose.material.icons.rounded.Lock
 import app.strata.browser.ui.overlays.PageContextMenu
@@ -423,7 +424,7 @@ private fun LockedOverlay(c: WindowController) {
     if (!space.settings.lockWithBiometrics || space.id in c.app.unlockedSpaces) return
     val colors = LocalSpaceColors.current
     androidx.compose.foundation.layout.Column(
-        Modifier.fillMaxSize().background(colors.backgroundBrush()).browserClickable({}),
+        Modifier.fillMaxSize().background(colors.backgroundBrush()).absorbTaps(),
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

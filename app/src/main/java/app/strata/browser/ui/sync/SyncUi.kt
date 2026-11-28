@@ -79,6 +79,7 @@ import app.strata.browser.ui.Notice
 import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.Favicon
+import app.strata.browser.ui.components.absorbTaps
 import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.theme.LocalSpaceColors
 import app.strata.browser.ui.theme.windowChromeInsets
@@ -131,12 +132,12 @@ private fun SignInSheet(c: WindowController) {
     val (top, bottom, keyboard) = windowChromeInsets(c.floatingWindow)
 
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).browserClickable({ close() })
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).absorbTaps { close() }
             .padding(top = top, bottom = bottom + keyboard).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            Modifier.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 760.dp).browserClickable({}),
+            Modifier.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 760.dp).absorbTaps(),
             shape = RoundedCornerShape(if (c.compact) 0.dp else 24.dp), shadowElevation = 18.dp,
         ) {
             Column {

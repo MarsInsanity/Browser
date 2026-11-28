@@ -59,6 +59,7 @@ import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.ChromeButton
 import app.strata.browser.ui.components.Favicon
+import app.strata.browser.ui.components.absorbTaps
 import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.sidebar.MenuEntry
 import app.strata.browser.ui.theme.LocalSpaceColors
@@ -76,14 +77,14 @@ fun PeekOverlay(c: WindowController) {
     var menu by remember { mutableStateOf(false) }
     var spaceMenu by remember { mutableStateOf(false) }
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).browserClickable({ c.closePeek() }),
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).absorbTaps { c.closePeek() },
         contentAlignment = Alignment.Center,
     ) {
         val w = if (c.compact) maxWidth - 28.dp else (maxWidth * 0.76f).coerceIn(minOf(600.dp, maxWidth - 56.dp), 1180.dp)
         val h = if (c.compact) maxHeight - 96.dp else (maxHeight * 0.78f).coerceIn(minOf(430.dp, maxHeight - 120.dp), 820.dp)
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.graphicsLayer { scaleX = entrance.value; scaleY = entrance.value; alpha = ((entrance.value - 0.85f) / 0.15f).coerceIn(0f, 1f) }) {
             Surface(
-                Modifier.size(w, h).browserClickable({}),
+                Modifier.size(w, h).absorbTaps(),
                 shape = RoundedCornerShape(if (c.compact) 24.dp else 15.dp),
                 shadowElevation = 24.dp,
                 color = Color.White,

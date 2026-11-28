@@ -62,6 +62,7 @@ import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.ConfirmDialog
 import app.strata.browser.ui.components.SpaceIcon
 import app.strata.browser.ui.components.Symbols
+import app.strata.browser.ui.components.absorbTaps
 import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.theme.LocalAppSettings
 import app.strata.browser.ui.theme.Palettes
@@ -78,11 +79,11 @@ fun StudioOverlay(c: WindowController) {
     val space = state.space(id) ?: run { c.studioSpaceId = null; return }
     app.strata.browser.ui.components.OverlayTransition(c.studioSpaceId != null, c.compact) { scrim, sheet ->
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f * scrim)).browserClickable({ c.studioSpaceId = null }),
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f * scrim)).absorbTaps { c.studioSpaceId = null },
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            sheet.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 720.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 860.dp).browserClickable({}),
+            sheet.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 720.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 860.dp).absorbTaps(),
             shape = RoundedCornerShape(if (c.compact) 0.dp else 24.dp),
             shadowElevation = 18.dp,
         ) {

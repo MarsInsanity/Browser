@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.Favicon
+import app.strata.browser.ui.components.absorbTaps
 import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.components.OverlayTransition
 import app.strata.browser.ui.components.rememberLast
@@ -59,7 +60,7 @@ fun SiteControls(c: WindowController) {
     // Slides up from the bottom (compact) or springs out of the "…" button in the sidebar (wide).
     OverlayTransition(c.siteControls, c.compact, origin = androidx.compose.ui.graphics.TransformOrigin(0.08f, 0f)) { scrim, sheet ->
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = (if (c.compact) 0.28f else 0.0f) * scrim)).browserClickable({ c.siteControls = false }),
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = (if (c.compact) 0.28f else 0.0f) * scrim)).absorbTaps { c.siteControls = false },
         contentAlignment = if (c.compact) Alignment.BottomCenter else Alignment.TopStart,
     ) {
         Surface(
@@ -68,7 +69,7 @@ fun SiteControls(c: WindowController) {
                 .widthIn(max = if (c.compact) 640.dp else 340.dp)
                 .fillMaxWidth()
                 .heightIn(max = 640.dp)
-                .browserClickable({}),
+                .absorbTaps(),
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = if (c.compact) 0.dp else 24.dp, bottomEnd = if (c.compact) 0.dp else 24.dp),
             shadowElevation = 14.dp,
             color = MaterialTheme.colorScheme.surface,

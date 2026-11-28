@@ -39,6 +39,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -80,7 +82,29 @@ fun Modifier.browserClickable(
     .semantics {
         role = Role.Button
         if (label != null) contentDescription = label
+        // TalkBack, Switch Access and Voice Access only offer a node's actions: without these the
+        // row reads as not clickable, and menus that open on a long press can't be reached at all.
+        onClick { onClick(); true }
+        if (onContextMenu != null) onLongClick("Show menu") { onContextMenu(Offset.Zero); true }
     }
+    .then(Modifier.tapGesture(onClick, onContextMenu, onMiddleClick, onDoubleClick, onDrag, onModifiedClick, onMenuDismiss))
+
+/**
+ * For scrims and sheet surfaces: absorbs taps (or runs [onTap], e.g. closing the sheet) with the
+ * same gesture as [browserClickable], without turning the surface into a button for accessibility
+ * services.
+ */
+fun Modifier.absorbTaps(onTap: () -> Unit = {}): Modifier = tapGesture(onTap, null, null, null, null, null, null)
+
+private fun Modifier.tapGesture(
+    onClick: () -> Unit,
+    onContextMenu: ((Offset) -> Unit)?,
+    onMiddleClick: (() -> Unit)?,
+    onDoubleClick: (() -> Unit)?,
+    onDrag: DragHandler?,
+    onModifiedClick: ((androidx.compose.ui.input.pointer.PointerKeyboardModifiers) -> Boolean)?,
+    onMenuDismiss: (() -> Unit)?,
+): Modifier = this
     .composed {
         // The gesture keeps running across recompositions (hover, drag state and selection all
         // recompose rows and rebuild these callbacks); it always calls the latest ones. Keying the
