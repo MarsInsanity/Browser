@@ -345,6 +345,8 @@ class SyncController(private val app: StrataApp) {
         }
         val readVisits = uploaded.associate { it.id to it.visits }
         app.history.markSynced(result.uploadedHistoryIds.associateWith { readVisits[it] ?: 0 })
+        // Deleted in Zen: gone here too (suggestions included), and never sent back up with its old visits.
+        app.history.applySyncDeletions(storageId, result.deletedHistoryAtMs) { SyncClient.historyGuidForUrl(it) }
     }
 
     /**

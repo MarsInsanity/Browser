@@ -393,6 +393,34 @@ class SyncClientTest {
         assertEquals(3, fake.decrypt("history", "zenTwice0001")["visits"]!!.jsonArray.size)
     }
 
+    @Test fun pagesDeletedOnAnotherDeviceStayDeleted() = runBlocking {
+        fake.setupMetaAndKeys()
+        val gone = "https://gone.example/"
+        val back = "https://back.example/"
+        // Strata uploaded both pages once; then they were deleted in Zen.
+        fake.putRecord("history", """{"id":"${Records.guidForUrl(gone)}","deleted":true}""")
+        fake.putRecord("history", """{"id":"${Records.guidForUrl(back)}","deleted":true}""")
+        val deletedAt = fake.clockMs
+        val first = client.sync(fake.account(), localData(history = emptyList(), engines = setOf("history")))
+        assertEquals(setOf(Records.guidForUrl(gone), Records.guidForUrl(back)), first.deletedHistoryAtMs.keys)
+
+        // The next pass doesn't download those tombstones again. Visited here before the deletion (not uploaded yet),
+        // and one page again since.
+        now += 60_000
+        val history = listOf(
+            LocalVisit(1, gone, "Gone", listOf(deletedAt - 3_600_000 to 1)),
+            LocalVisit(2, back, "Back", listOf(deletedAt + 60_000 to 1, deletedAt - 3_600_000 to 1)),
+        )
+        val second = client.sync(first.account, localData(history = history, engines = setOf("history")))
+        assertEquals(emptyList<String>(), second.errors)
+        assertEquals(setOf(1L, 2L), second.uploadedHistoryIds.toSet())
+        assertEquals("true", fake.decrypt("history", Records.guidForUrl(gone))["deleted"].toString())
+        val dates = fake.decrypt("history", Records.guidForUrl(back))["visits"]!!.jsonArray.map { it.jsonObject["date"]!!.jsonPrimitive.long }
+        assertEquals("only the visit since the deletion comes back", listOf((deletedAt + 60_000) * 1000), dates)
+        // So the app drops the older visits too.
+        assertEquals(setOf(Records.guidForUrl(gone), Records.guidForUrl(back)), second.deletedHistoryAtMs.keys)
+    }
+
     @Test fun declinedAndMissingEnginesAreSkipped() = runBlocking {
         populateZenAccount()
         fake.putRaw("meta", "global", fake.metaGlobal(declined = listOf("passwords"),

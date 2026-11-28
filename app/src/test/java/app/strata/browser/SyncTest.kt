@@ -427,8 +427,8 @@ class SyncTest {
         assertTrue(what, cond())
     }
 
-    private fun passResult(history: List<RemoteVisit> = emptyList()) =
-        SyncResult(signedInAccount(), emptyList(), null, history, emptyList(), null, emptyList())
+    private fun passResult(history: List<RemoteVisit> = emptyList(), deletedAt: Map<String, Long> = emptyMap()) =
+        SyncResult(signedInAccount(), emptyList(), null, history, emptyList(), null, emptyList(), deletedHistoryIds = deletedAt.keys.toList(), deletedHistoryAtMs = deletedAt)
 
     @Test
     fun visitsHereGoIntoTheHistoryRecordZenAlreadyHas() {
@@ -446,6 +446,32 @@ class SyncTest {
         waitFor("both visited here") { row(zen) != null && row(ours) != null }
         assertEquals("uploaded into Zen's record", "zenGuid00001", row(zen)!!.syncGuid)
         assertEquals("derived from the URL again", null, row(ours)!!.syncGuid)
+    }
+
+    @Test
+    fun pagesDeletedInZenAreDeletedHereToo() {
+        val db = app.history
+        val sid = app.store.current.orderedSpaces().first { !it.isPrivate }.storageId
+        val fromZen = "https://from-zen.example.com/" // came from Zen's record
+        val ours = "https://ours.example.com/" // uploaded from here before GUIDs were kept: matched by the derived one
+        val since = "https://visited-since.example.com/"
+        val kept = "https://kept.example.com/"
+        fun all() = db.recent(sid).map { it.url }.toSet()
+        app.sync.applyHistory(sid, passResult(listOf(RemoteVisit(fromZen, "Zen", 1000, id = "zenGuid00002"))), emptyList())
+        listOf(ours, since, kept).forEach { db.recordVisit(sid, it, "Page") }
+        waitFor("all there") { all().containsAll(listOf(fromZen, ours, since, kept)) }
+
+        val now = System.currentTimeMillis()
+        val deleted = mapOf(
+            "zenGuid00002" to now,
+            SyncClient.historyGuidForUrl(ours) to now,
+            SyncClient.historyGuidForUrl(since) to now - 3_600_000, // deleted in Zen before the visit here
+        )
+        app.sync.applyHistory(sid, passResult(deletedAt = deleted), emptyList())
+        waitFor("deleted pages are gone") { fromZen !in all() && ours !in all() }
+        assertTrue("a page visited here since stays", since in all())
+        assertTrue(kept in all())
+        assertEquals(emptyList<String>(), db.search(sid, "from-zen").map { it.url })
     }
 
     @Test

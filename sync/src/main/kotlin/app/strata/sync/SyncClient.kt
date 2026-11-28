@@ -93,7 +93,8 @@ private class SyncPass(
     private var tabRecords: Map<String, DecryptedRecord> = emptyMap()
     private var bookmarks: BookmarkNode? = null
     private val remoteHistory = mutableListOf<RemoteVisit>()
-    private val deletedHistory = mutableListOf<String>()
+    /** History records deleted on other devices → when (server time, ms). */
+    private val deletedHistory = linkedMapOf<String, Long>()
     private val uploadedHistory = mutableListOf<Long>()
     private var passwords: List<RemoteLogin>? = null
     private var zenSpaces: ZenSpaces? = null
@@ -155,7 +156,8 @@ private class SyncPass(
             errors = errors.toList(),
             engineStatus = status.toMap(),
             passwords = passwords,
-            deletedHistoryIds = deletedHistory.toList(),
+            deletedHistoryIds = deletedHistory.keys.toList(),
+            deletedHistoryAtMs = deletedHistory.toMap(),
             clientCommands = clientCommands.toList(),
         )
     }
@@ -453,7 +455,7 @@ private class SyncPass(
             if (newer == null || ServerTs.isNewer(serverTs, newer)) {
                 val fetch = s.getCollection("history", newer = newer, sort = "newest", limit = options.maxHistoryDownload)
                 for (r in decryptAll("history", fetch.records, key)) {
-                    if (r.deleted) deletedHistory += r.id else Records.parseHistory(r.id, r.cleartext)?.let { remoteHistory += it }
+                    if (r.deleted) deletedHistory[r.id] = ServerTs.toMs(r.modified) ?: now else Records.parseHistory(r.id, r.cleartext)?.let { remoteHistory += it }
                 }
                 historyDownloadedTo = fetch.lastModified ?: serverTs
             }
@@ -480,15 +482,27 @@ private class SyncPass(
         for (attempt in 0 until 3) {
             // Read-modify-write: merge with what the server holds so other devices' visits are not dropped.
             val existing = HashMap<String, JsonObject>()
+            // Pages deleted on another device (tombstones) → when: only visits made here since bring them back.
+            val deletedAt = HashMap<String, Long>()
             var xius: String? = null
             for (chunk in byGuid.keys.chunked(100)) {
                 val fetch = s.getCollection("history", ids = chunk)
                 if (xius == null) xius = fetch.lastModified
-                decryptAll("history", fetch.records, key).filter { !it.deleted }.forEach { existing[it.id] = it.cleartext }
+                for (r in decryptAll("history", fetch.records, key)) {
+                    if (r.deleted) deletedAt[r.id] = ServerTs.toMs(r.modified) ?: now else existing[r.id] = r.cleartext
+                }
             }
+            // The app drops the visits from before the deletion too, so a later upload can't merge them back in.
+            deletedAt.forEach { (guid, at) -> deletedHistory.putIfAbsent(guid, at) }
+            val stayDeleted = mutableListOf<Long>()
             val bsos = byGuid.mapNotNull { (guid, rows) ->
                 val first = rows.first()
-                val visitsUs = rows.flatMap { r -> r.visits.map { (ms, type) -> ms * 1000 to type } }.filter { it.second in 1..9 }
+                val after = deletedAt[guid] ?: Long.MIN_VALUE
+                val visitsUs = rows.flatMap { r -> r.visits.filter { it.first > after }.map { (ms, type) -> ms * 1000 to type } }.filter { it.second in 1..9 }
+                if (guid in deletedAt && visitsUs.isEmpty()) {
+                    stayDeleted += rows.map { it.localId } // not visited here since it was deleted: nothing to upload
+                    return@mapNotNull null
+                }
                 val remote = existing[guid]
                 if (remote != null && remote.str("histUri") != first.url) {
                     errors += "history: $guid already belongs to another URL; not overwriting it"
@@ -498,12 +512,16 @@ private class SyncPass(
                 val visitCount = (record["visits"] as? JsonArray)?.size ?: 0
                 OutgoingBso(guid, key.encryptToJson(record.toString()), sortindex = visitCount * 100, ttl = Records.HISTORY_TTL)
             }
-            if (bsos.isEmpty()) return
+            if (bsos.isEmpty()) {
+                uploadedHistory += stayDeleted
+                return
+            }
             val out = try {
                 s.upload("history", bsos, xius ?: info["history"] ?: "0", limits())
             } catch (e: PreconditionFailed) {
                 continue
             }
+            uploadedHistory += stayDeleted
             byGuid.forEach { (guid, rows) -> if (guid in out.success) uploadedHistory += rows.map { it.localId } }
             if (out.failed.isNotEmpty()) errors += "history: ${out.failed.size} record(s) rejected by the server"
             // Only skip past our own upload if nobody else could have written since our download (§7.2 step 13).

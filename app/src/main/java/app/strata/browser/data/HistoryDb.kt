@@ -223,6 +223,36 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         _historyVersion.value++
     }
 
+    /**
+     * Applies pages deleted on other devices: [deletedAtMs] maps a record GUID to when it was deleted. Visits until
+     * then go, and the page with them unless it was visited here since. Rows with no GUID kept are matched by
+     * [guidForUrl], the GUID they were uploaded under.
+     */
+    fun applySyncDeletions(storageId: String, deletedAtMs: Map<String, Long>, guidForUrl: (String) -> String) = writer.execute {
+        if (deletedAtMs.isEmpty()) return@execute
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val rows = HashMap<Long, Long>() // row id → deleted at
+            db.rawQuery("SELECT id, url, sync_guid FROM history WHERE storage_id=?", arrayOf(storageId)).use { c ->
+                while (c.moveToNext()) {
+                    deletedAtMs[c.getString(2) ?: guidForUrl(c.getString(1))]?.let { rows[c.getLong(0)] = it }
+                }
+            }
+            for ((id, at) in rows) {
+                db.execSQL("DELETE FROM visits WHERE history_id=? AND time<=?", arrayOf<Any>(id, at))
+                val (left, last) = db.rawQuery("SELECT COUNT(*), MAX(time) FROM visits WHERE history_id=?", arrayOf(id.toString()))
+                    .use { c -> c.moveToFirst(); c.getInt(0) to c.getLong(1) }
+                if (left == 0) db.delete("history", "id=?", arrayOf(id.toString()))
+                else db.execSQL("UPDATE history SET visits=?, last_visit=? WHERE id=?", arrayOf<Any>(left, last, id))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        _historyVersion.value++
+    }
+
     // ---- Archive --------------------------------------------------------------------------
 
     fun archiveTab(tab: Tab, storageId: String) {

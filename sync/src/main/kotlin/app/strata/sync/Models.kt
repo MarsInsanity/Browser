@@ -253,6 +253,11 @@ data class SyncResult(
     val passwords: List<RemoteLogin>? = null,
     /** History records deleted on other devices. */
     val deletedHistoryIds: List<String> = emptyList(),
+    /**
+     * When each of [deletedHistoryIds] was deleted (server time, ms). Visits up to then are gone; a page visited here
+     * since stays, with only those visits (they were uploaded again).
+     */
+    val deletedHistoryAtMs: Map<String, Long> = emptyMap(),
     /** Clients-engine commands addressed to us that the app should act on ("wipeEngine", "logout"). */
     val clientCommands: List<ClientCommand> = emptyList(),
 )
