@@ -548,4 +548,39 @@ class SiteCompatTest {
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)
         controller.pause().stop().destroy()
     }
+
+    @Test
+    fun newTabsOpenedForAppLinksOrDownloadsDontStayEmpty() {
+        val host = TestHost("popup-handoff-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val page = app.store.openTab(space.id, "https://news.example/story", TabKind.TEMP)
+        app.engine.attach(page.id, android.widget.FrameLayout(app), host)
+        val opener = app.engine.session(page.id)
+        opener.url = "https://news.example/story"
+        val wv = opener.webView!!
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        fun popup(): Pair<String, android.webkit.WebView> {
+            val msg = android.os.Message.obtain(main, 0, wv.WebViewTransport())
+            assertEquals(true, shadowOf(wv).webChromeClient.onCreateWindow(wv, false, true, msg))
+            val id = app.store.current.tabs.last { it.openerId == page.id && app.engine.isLoaded(it.id) && app.store.current.tab(it.id) != null }.id
+            return id to app.engine.session(id).webView!!
+        }
+
+        // "Share on WhatsApp" with target=_blank: the new tab goes, the story asks to open the app.
+        val (shareTab, shareView) = popup()
+        assertEquals(true, shadowOf(shareView).webViewClient.shouldOverrideUrlLoading(shareView, request("whatsapp://send?text=story", redirect = false, gesture = false)))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertNull(app.store.current.tab(shareTab))
+        assertEquals("whatsapp://send?text=story", (opener.prompt as PagePrompt.ExternalApp).url)
+        opener.prompt = null
+
+        // A target=_blank file link: downloaded from the story, no empty tab left behind.
+        val (fileTab, fileView) = popup()
+        shadowOf(fileView).downloadListener.onDownloadStart("https://news.example/report.pdf", "UA", "attachment; filename=report.pdf", "application/pdf", 10)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertNull(app.store.current.tab(fileTab))
+        app.engine.close(page.id)
+        app.engine.unregisterHost(host)
+    }
 }

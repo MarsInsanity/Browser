@@ -124,6 +124,8 @@ class TabSession(val tabId: String) {
     internal var modeSwitchedInChain = false
     /** The identity was made for a phone-sized window (phone, not tablet, when not desktop). */
     internal var phoneIdentity = false
+    /** A pop-up or new tab that hasn't shown a page yet (null once it has); true when a tap opened it. */
+    internal var freshPopup: Boolean? = null
     /** JavaScript dialogs the current page showed, and whether the user stopped it from showing more. */
     internal var jsDialogs = 0
     internal var dialogsSuppressed = false

@@ -444,11 +444,13 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.webChromeClient = Chrome(s)
         wv.input = InputBridge(s)
         wv.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            // A new tab opened just for a download would stay empty: it goes, and the download is its opener's.
+            val from = handOffFreshPopup(s) ?: s
             if (url.startsWith("blob:")) {
-                downloadBlob(s, url, contentDisposition, mimetype)
+                downloadBlob(from, url, contentDisposition, mimetype)
             } else {
                 val sp = spaceOf(s.tabId)
-                app.downloads.start(url, userAgent, contentDisposition, mimetype, cookies, s.url, sp?.storageId)
+                app.downloads.start(url, userAgent, contentDisposition, mimetype, cookies, from.url, sp?.storageId)
             }
         }
         wv.setOnLongClickListener { handleLongPress(s, wv) }
@@ -465,6 +467,20 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 override fun onRenderProcessResponsive(view: WebView, renderer: androidx.webkit.WebViewRenderProcess?) {}
             })
         }
+    }
+
+    /**
+     * A pop-up or target=_blank tab whose first navigation became a download or an app link never
+     * shows a page: close it (unarchived, its opener shown again) and return the opener's session,
+     * which takes over. Null when [s] isn't such a tab.
+     */
+    private fun handOffFreshPopup(s: TabSession): TabSession? {
+        if (s.freshPopup == null) return null
+        val openerId = app.store.current.tab(s.tabId)?.openerId?.takeIf { app.store.current.tab(it) != null } ?: return null
+        s.freshPopup = null
+        // Not from inside the WebView's own callback.
+        main.post { if (hostFor(s)?.onPageClosedItself(s.tabId) != true) app.closeTab(s.tabId) }
+        return session(openerId)
     }
 
     private val bridgeEvents = object : JsBridge.Events {
@@ -1040,6 +1056,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onUserInput() {
+            s.freshPopup = null
             app.store.touchTab(s.tabId)
         }
 
@@ -1166,7 +1183,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 else -> {
                     // Redirects of a navigation the browser started have no gesture: an app's OAuth
                     // callback (com.example.app:/oauth2redirect) or a market:// link from an ad.
-                    openExternal(s, url, request.hasGesture() || (request.isRedirect && s.externalAllowedChain))
+                    val gesture = request.hasGesture() || (request.isRedirect && s.externalAllowedChain) || s.freshPopup == true
+                    // A new tab opened for an app link ("Share on WhatsApp", a mailto: with target=_blank)
+                    // closes, and the page that opened it asks.
+                    openExternal(handOffFreshPopup(s) ?: s, url, gesture)
                     return true
                 }
             }
@@ -1207,6 +1227,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            s.freshPopup = null
             s.url = url
             s.pageUrlForBlocking = url
             s.canGoBack = view.canGoBack()
@@ -1321,6 +1342,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             }
             val tab = app.store.openTab(space.id, Urls.NEW_TAB, TabKind.TEMP, openerId = app.store.current.tab(s.tabId)?.id)
             val ns = session(tab.id)
+            ns.freshPopup = isUserGesture
             val wv = create(ns, host, loadInitial = false)
             (resultMsg.obj as WebView.WebViewTransport).webView = wv
             resultMsg.sendToTarget()
