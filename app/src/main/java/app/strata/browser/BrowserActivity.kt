@@ -405,6 +405,12 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         dropWindowExtrasFromOtherApps(intent)
+        // A copy that handed its launch to the main window in onCreate (and is finishing): the system
+        // can route that hand-off back to it, as its own task matches first. Pass it on again.
+        if (!::controller.isInitialized) {
+            if (isFinishing) runCatching { startActivity(toMainWindow(intent)) }
+            return
+        }
         val target = intent.getStringExtra(EXTRA_WINDOW)
         if (target != null && ::windowId.isInitialized && target != windowId) {
             onMisdeliveredWindow(intent, target)

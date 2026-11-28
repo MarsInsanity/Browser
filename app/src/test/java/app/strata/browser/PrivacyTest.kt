@@ -484,6 +484,33 @@ class PrivacyTest {
     }
 
     @Test
+    fun aHandOffRoutedBackToTheFinishingCopyStillReachesTheMainWindow() {
+        fun idle() = org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val main = org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java).create()
+        idle()
+        // A link sent with NEW_TASK + MULTIPLE_TASK while the main window is open: this copy, the root of
+        // a task of its own, hands it to the main window and finishes...
+        val copy = org.robolectric.Robolectric.buildActivity(
+            BrowserActivity::class.java,
+            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://multi.example/"))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK),
+        ).create()
+        assertTrue(copy.get().isFinishing)
+        val handed = org.robolectric.Shadows.shadowOf(copy.get()).nextStartedActivity!!
+        // ...but its own task matches the hand-off first, so the system can deliver it back here: no
+        // crash (it never set up a window), and it goes on to the main window.
+        copy.newIntent(handed)
+        val again = org.robolectric.Shadows.shadowOf(copy.get()).nextStartedActivity!!
+        assertEquals(BrowserActivity::class.java.name, again.component!!.className)
+        assertEquals("https://multi.example/", again.dataString)
+        main.newIntent(again)
+        idle()
+        assertTrue(app.store.current.tabs.any { it.url == "https://multi.example/" })
+        app.store.removeTabs(app.store.current.tabs.filter { it.url == "https://multi.example/" }.map { it.id }.toSet())
+        main.destroy()
+    }
+
+    @Test
     fun newWindowFromTheLauncherKeepsToTheWindowLimit() {
         fun idle() = org.robolectric.shadows.ShadowLooper.idleMainLooper()
         val main = org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java).create()
