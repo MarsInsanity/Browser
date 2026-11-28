@@ -4,6 +4,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.adblock.FilterLists
 import app.strata.browser.engine.ContextInfo
 import app.strata.browser.engine.PageError
 import app.strata.browser.engine.TabSession
@@ -58,6 +59,15 @@ class BlockingTest {
         app.engine.attach(tab.id, android.widget.FrameLayout(app), h)
         val s = app.engine.session(tab.id)
         return s to s.webView!!
+    }
+
+    @Test
+    fun balancedHasThePrivacyAndBadwareLists() {
+        // As the parity spec lists them: the generic tracking-parameter rules (fbclid, gclid, ...)
+        // live in uBlock Privacy, and "Strip tracking parameters" is on by default.
+        val ids = FilterLists.forLevel(BlockingLevel.BALANCED, emptyList()).map { it.id }
+        org.junit.Assert.assertTrue(ids.toString(), ids.containsAll(listOf("easylist", "easyprivacy", "ubo-privacy", "ubo-badware")))
+        org.junit.Assert.assertFalse(ids.contains("ubo-cookies"))
     }
 
     @Test

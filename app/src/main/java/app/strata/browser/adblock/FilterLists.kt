@@ -30,7 +30,7 @@ object FilterLists {
         FilterList("ubo-quick-fixes", "uBlock quick fixes", "$GH/uBlockOrigin/uAssets/master/filters/quick-fixes.txt", "Fast-moving fixes for popular sites", trusted = true, levels = both, bundled = true),
         FilterList("ubo-unbreak", "uBlock unbreak", "$GH/uBlockOrigin/uAssets/master/filters/unbreak.txt", "Exceptions that keep sites working", trusted = true, levels = both, bundled = true),
         FilterList("brave-unbreak", "Brave unbreak", "$GH/brave/adblock-lists/master/brave-unbreak.txt", "Brave's compatibility exceptions", levels = both, bundled = true),
-        FilterList("ubo-privacy", "uBlock privacy", "$GH/uBlockOrigin/uAssets/master/filters/privacy.txt", "Extra tracker and fingerprinting protection", trusted = true, levels = strict, bundled = true, category = "Privacy"),
+        FilterList("ubo-privacy", "uBlock privacy", "$GH/uBlockOrigin/uAssets/master/filters/privacy.txt", "Extra tracker and fingerprinting protection", trusted = true, levels = both, bundled = true, category = "Privacy"),
         FilterList("ubo-badware", "uBlock badware risks", "$GH/uBlockOrigin/uAssets/master/filters/badware.txt", "Scam, malware and fake download sites", trusted = true, levels = both, bundled = true, category = "Security"),
         FilterList("ubo-cookies", "Cookie notices", "$GH/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt", "Hides cookie banners and consent popups", trusted = true, levels = strict, bundled = true, category = "Annoyances"),
         FilterList("peter-lowe", "Peter Lowe's list", "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext", "Ad and tracking servers", levels = strict, category = "Privacy"),

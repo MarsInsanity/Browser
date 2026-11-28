@@ -13,6 +13,8 @@ const LISTS: &[(&str, bool)] = &[
     ("ubo-quick-fixes", true),
     ("ubo-unbreak", true),
     ("brave-unbreak", false),
+    ("ubo-privacy", true),
+    ("ubo-badware", true),
 ];
 
 fn main() {
