@@ -688,9 +688,12 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     }
 
     private fun countBlocked(s: TabSession) {
-        val n = s.blockedCounter.incrementAndGet()
+        s.blockedCounter.incrementAndGet()
         app.blocker.countBlocked()
-        if (n == 1 || n % 5 == 0) main.post { s.blocked = s.blockedCounter.get() }
+        // Coalesced: every block shows within a moment (ads lazy-loaded after the page), one post at a time.
+        if (s.blockedPostPending.compareAndSet(false, true)) {
+            main.postDelayed({ s.blockedPostPending.set(false); s.blocked = s.blockedCounter.get() }, BLOCKED_BADGE_DELAY_MS)
+        }
     }
 
     private fun requestType(request: WebResourceRequest, url: String): Int {
@@ -1631,6 +1634,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         private const val MEDIA_GRACE_MS = 30_000L
         private const val BLOCKER_WAIT_MS = 4000L
         private const val MAX_SCRIPTLET_ORIGINS = 24
+        private const val BLOCKED_BADGE_DELAY_MS = 250L
         /** Stands in for a blocked page that was requested anyway (the Blocked notice covers it). */
         private val BLOCKED_PAGE = "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><title>Blocked</title>".toByteArray()
 

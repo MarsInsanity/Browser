@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.adblock.FilterLists
 import app.strata.browser.engine.ContextInfo
 import app.strata.browser.engine.PageError
+import app.strata.browser.engine.TabEngine
 import app.strata.browser.engine.TabSession
 import app.strata.browser.engine.WindowHost
 import app.strata.browser.model.BlockingLevel
@@ -113,6 +114,20 @@ class BlockingTest {
         app.store.setSpaceBlocking(space.id, before)
         app.engine.refreshBlockingLevels()
         org.junit.Assert.assertNotEquals(BlockingLevel.OFF, s.levelCache)
+    }
+
+    @Test
+    fun theBlockedCountShowsEveryBlock() {
+        val (s, _) = openPage("https://lazy.test/", "blocking-count")
+        s.blockedCounter.set(0)
+        val count = TabEngine::class.java.getDeclaredMethod("countBlocked", TabSession::class.java).apply { isAccessible = true }
+        // Ads lazy-loaded after the page finished: 7 blocks, no page callback after them.
+        repeat(7) { count.invoke(app.engine, s) }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals(7, s.blocked)
+        count.invoke(app.engine, s)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals(8, s.blocked)
     }
 
     @Test

@@ -78,6 +78,7 @@ class TabSession(val tabId: String) {
     @Volatile var pageUrlForBlocking: String = ""
     @Volatile var levelCache: app.strata.browser.model.BlockingLevel = app.strata.browser.model.BlockingLevel.BALANCED
     internal val blockedCounter = AtomicInteger(0)
+    internal val blockedPostPending = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** Scriptlet registrations by origin (key = level and blocker generation, handler). Main thread only. */
     internal val scriptlets = LinkedHashMap<String, Pair<String, ScriptHandler?>>()
