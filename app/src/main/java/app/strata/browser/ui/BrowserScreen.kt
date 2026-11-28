@@ -372,10 +372,16 @@ private fun FullscreenLayer(c: WindowController) {
     // fullscreen leaves it, as in Chrome. Otherwise its video stays in a view no window shows.
     val focusedId = c.focusedTabId(state)
     val lastFocused = remember { arrayOfNulls<String>(1) }
+    // Only a video this window showed: another window with the same tab selected keeps its fullscreen.
+    val lastShown = remember { arrayOfNulls<android.view.View>(1) }
+    val shownBefore = lastShown[0]
+    SideEffect { lastShown[0] = view }
     LaunchedEffect(focusedId) {
         val previous = lastFocused[0]
         lastFocused[0] = focusedId
-        if (previous != null && previous != focusedId) c.engine.peekSession(previous)?.takeIf { it.fullscreenView != null }?.let { c.exitFullscreen(it) }
+        if (previous != null && previous != focusedId) {
+            c.engine.peekSession(previous)?.takeIf { it.fullscreenView != null && it.fullscreenView === shownBefore }?.let { c.exitFullscreen(it) }
+        }
     }
     if (view == null) return
     androidx.compose.runtime.key(view) {

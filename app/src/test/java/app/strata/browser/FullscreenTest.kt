@@ -70,9 +70,16 @@ class FullscreenTest {
         other.addView(video)
         c.engine.session(tab.id).hostWindowId = "first-window"
         c.engine.session(tab.id).fullscreenView = video
+        var exited = false
+        c.engine.session(tab.id).fullscreenCallback = android.webkit.WebChromeClient.CustomViewCallback { exited = true }
         compose.setContent { BrowserScreen(c) }
         compose.waitForIdle()
         assertTrue("the window playing the video keeps it", video.parent === other)
+        // Switching tabs here doesn't end the fullscreen the other window shows.
+        val next = app.store.openTab(space.id, "https://next.example.com/", TabKind.TEMP)
+        compose.runOnUiThread { c.select(next.id) }
+        compose.waitForIdle()
+        assertTrue("the other window's video stays fullscreen", !exited && c.engine.session(tab.id).fullscreenView === video)
     }
 
     @Test
