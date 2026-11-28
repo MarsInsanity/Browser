@@ -228,7 +228,7 @@ fun SplitView(c: WindowController, group: SplitGroup, modifier: Modifier = Modif
                     PageSlot(c, id, focused = isFocused, Modifier.fillMaxSize())
                     if (!isFocused) {
                         // A tap anywhere on an unfocused card focuses it.
-                        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.04f)).browserClickable({ c.store.focusInSplit(group.id, id) }))
+                        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.04f)).browserClickable({ c.focusSplitTab(group.id, id) }))
                     }
                 }
                 if (i < group.tabIds.lastIndex) {

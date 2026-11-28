@@ -715,7 +715,18 @@ class WindowController(val app: StrataApp, val windowId: String) {
         val group = s.split(s.tab(selectedTabId())?.splitGroupId) ?: return
         val idx = group.tabIds.indexOf(focusedTabId())
         val next = group.tabIds[((idx + delta) % group.tabIds.size + group.tabIds.size) % group.tabIds.size]
-        store.focusInSplit(group.id, next)
+        focusSplitTab(group.id, next)
+    }
+
+    /**
+     * Focuses a Split View card. The ring, address field and page actions follow the store; the
+     * keyboard follows here, so typing, Space, Page Down and Tab no longer go to the previous card.
+     */
+    fun focusSplitTab(groupId: String, tabId: String) {
+        store.focusInSplit(groupId, tabId)
+        // Not from under the palette, find bar or a sheet, which keep the keyboard while they're open.
+        val covered = palette != null || findOpen || peek != null || reader != null || siteControls || studioSpaceId != null || syncDialog || windowsDialog
+        if (!covered) engine.peekSession(tabId)?.webView?.let { v -> v.post { if (v.isAttachedToWindow) v.requestFocus() } }
     }
 
     fun moveSplitCard(delta: Int) {
