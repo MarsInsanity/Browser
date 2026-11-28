@@ -17,6 +17,7 @@ import app.strata.sync.FxaAccount
 import app.strata.sync.RemoteClient
 import app.strata.sync.RemoteTab
 import app.strata.sync.ScopedKey
+import app.strata.sync.WebChannelBridge
 import app.strata.sync.ZenSpaces
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +34,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** App side of Zen/Firefox Sync (SyncController and its UI). */
@@ -190,5 +192,22 @@ class SyncTest {
         assertFalse(c.syncDialog)
         assertNotNull(app.store.current.tab(tab.id))
         assertEquals(tab.id, c.selectedTabId(space.id))
+    }
+
+    @Test
+    fun finishingASignInDoesNotDependOnTheSheet() {
+        // The exchange runs in the controller's scope and reports back on the main thread, so the sheet can be
+        // closed while "Connecting…" (here there is no sheet at all). A state mismatch fails before any request.
+        val sync = SyncController(app)
+        val flow = sync.beginSignIn()
+        var result: Result<Unit>? = null
+        sync.finishSignIn(flow, WebChannelBridge.Outcome.OAuthCode("code", "not-" + flow.state, emptyList())) { result = it }
+        val deadline = System.currentTimeMillis() + 5_000
+        while (result == null && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+        }
+        assertTrue(result!!.isFailure)
+        assertEquals(null, sync.account.value)
     }
 }

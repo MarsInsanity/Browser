@@ -200,6 +200,18 @@ class SyncController(private val app: StrataApp) {
         }
     }
 
+    /**
+     * Finishes a sign-in in the app's scope, so closing the sheet (or its window) while "Connecting…" can't
+     * cancel the code exchange halfway: the code is single-use, and a refresh token minted by then would be
+     * neither kept nor destroyed. [done] runs on the main thread.
+     */
+    fun finishSignIn(flow: OAuthFlow, outcome: WebChannelBridge.Outcome.OAuthCode, done: (Result<Unit>) -> Unit) {
+        scope.launch {
+            val result = completeSignIn(flow, outcome)
+            withContext(Dispatchers.Main) { done(result) }
+        }
+    }
+
     /** Signs out here at once; removing our records and device from the account follows in the background. */
     fun signOut() {
         val acct = _account.value ?: return

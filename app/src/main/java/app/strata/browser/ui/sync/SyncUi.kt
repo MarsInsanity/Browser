@@ -50,7 +50,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,7 +77,6 @@ import app.strata.browser.ui.theme.LocalSpaceColors
 import app.strata.browser.util.Urls
 import app.strata.sync.RemoteClient
 import app.strata.sync.WebChannelBridge
-import kotlinx.coroutines.launch
 
 private const val SIGNIN_PROFILE = "fxa-signin"
 
@@ -101,7 +99,6 @@ fun SyncDialog(c: WindowController) {
     val pairing = c.syncPairingUrl
     val flow = remember(pairing) { runCatching { sync.beginSignIn(pairing) }.getOrNull() }
     val bridge = remember(flow) { flow?.let { sync.bridgeFor(it) } }
-    val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val supported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
@@ -170,10 +167,14 @@ fun SyncDialog(c: WindowController) {
                                         when (val outcome = result.outcome) {
                                             is WebChannelBridge.Outcome.OAuthCode -> {
                                                 busy = true
-                                                scope.launch {
-                                                    sync.completeSignIn(flow, outcome)
-                                                        .onSuccess { close(); c.notice = Notice("Syncing with Zen Browser") }
-                                                        .onFailure { error = "Sign-in couldn't finish: ${it.message}" }
+                                                // Not in this sheet's scope: closing it mustn't cancel the exchange (the code is single-use).
+                                                sync.finishSignIn(flow, outcome) { signIn ->
+                                                    signIn.onSuccess { close(); c.notice = Notice("Syncing with Zen Browser") }
+                                                        .onFailure {
+                                                            val text = "Sign-in couldn't finish: ${it.message}"
+                                                            error = text
+                                                            if (!c.syncDialog) c.notice = Notice(text) // the sheet was closed meanwhile
+                                                        }
                                                 }
                                             }
                                             WebChannelBridge.Outcome.Cancelled -> close()
