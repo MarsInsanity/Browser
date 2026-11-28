@@ -26,9 +26,9 @@ import java.util.concurrent.TimeUnit
 class MediaTest {
     private val app: StrataApp get() = ApplicationProvider.getApplicationContext()
 
-    private fun host(holder: android.view.ViewGroup, id: String = "media-test-window", compact: () -> Boolean = { false }) = object : WindowHost {
+    private fun host(holder: android.view.ViewGroup, id: String = "media-test-window", compact: () -> Boolean = { false }, context: android.content.Context = app) = object : WindowHost {
         override val windowId = id
-        override val activityContext: android.content.Context = app
+        override val activityContext: android.content.Context = context
         override val isCompact get() = compact()
         override val mediaHolder: android.view.ViewGroup = holder
         override fun showContextMenu(session: TabSession, info: ContextInfo) {}
@@ -298,5 +298,35 @@ class MediaTest {
         assertTrue(script, script.endsWith("('pause', '')"))
         controller.destroy()
         app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun closingTheWindowAPageIsParkedInMovesItToAnotherWindow() {
+        val main = android.content.ContextWrapper(app)
+        val floating = android.content.ContextWrapper(app)
+        val mainHolder = android.widget.FrameLayout(app)
+        val floatingHolder = android.widget.FrameLayout(app)
+        val mainHost = host(mainHolder, "main-window", context = main)
+        val floatingHost = host(floatingHolder, "floating-window", context = floating)
+        app.engine.registerHost(mainHost)
+        app.engine.registerHost(floatingHost)
+        val container = android.widget.FrameLayout(app)
+        val s = loadedTab(mainHost, container)
+        report(s, has = true, playing = true)
+        report(s, has = true, playing = false)
+        ShadowLooper.idleMainLooper(31, TimeUnit.SECONDS)
+        app.engine.detach(s.tabId, container)
+        val wv = s.webView!!
+        // Play from the notification parks the page in a window's holder.
+        app.engine.mediaCommand(s.tabId, "play")
+        assertTrue(wv.parent === floatingHolder)
+        assertTrue("its context is that window's", (wv.context as android.content.MutableContextWrapper).baseContext === floating)
+        report(s, has = true, playing = true)
+        app.engine.unregisterHost(floatingHost)
+        assertTrue("playback goes on in the window still open", wv.parent === mainHolder)
+        assertTrue((wv.context as android.content.MutableContextWrapper).baseContext === main)
+        app.engine.unregisterHost(mainHost)
+        assertNull("no window left: nothing keeps the closed window's views", wv.parent)
+        assertTrue((wv.context as android.content.MutableContextWrapper).baseContext === app)
     }
 }

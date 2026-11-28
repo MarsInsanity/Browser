@@ -171,11 +171,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         for (s in sessions.values) {
             val wv = s.webView ?: continue
             val inThisActivity = (wv.context as? MutableContextWrapper)?.baseContext === host.activityContext
-            if (inThisActivity) {
+            val parkedHere = host.mediaHolder != null && wv.parent === host.mediaHolder
+            if (inThisActivity || parkedHere) {
                 // Never keep a destroyed Activity as a WebView's context (leaks, bad window tokens).
                 (wv.parent as? ViewGroup)?.removeView(wv)
                 if (s.hostWindowId == host.windowId) s.hostWindowId = null
                 wv.setBaseContext(app)
+                // Closing one window doesn't stop background playback while another is open.
+                if (parkedHere && keepsPlaying(s)) holdForMedia(s, wv, null)
             } else if (owner && s.hostWindowId == host.windowId && wv.parent == null) {
                 s.hostWindowId = null
             }
@@ -252,8 +255,11 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      */
     private fun holdForMedia(s: TabSession, wv: BrowserWebView, preferred: WindowHost?) {
         if (wv.parent != null) return
-        val holder = (preferred ?: hosts.values.lastOrNull())?.mediaHolder ?: return
+        val target = preferred ?: hosts.values.lastOrNull { it.mediaHolder != null } ?: return
+        val holder = target.mediaHolder ?: return
         wv.clearFocus()
+        // The holder's window is the WebView's window now: never keep another (soon destroyed) Activity as its context.
+        wv.setBaseContext(target.activityContext)
         holder.addView(wv, FrameLayout.LayoutParams(wv.width.coerceAtLeast(1), wv.height.coerceAtLeast(1)))
     }
 
