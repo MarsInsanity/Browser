@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -56,6 +57,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.ChromeButton
@@ -135,7 +137,8 @@ private fun Toolbar(c: WindowController, cfg: CustomTabConfig, session: app.stra
     val url = session?.url.orEmpty()
     val title = session?.title.orEmpty().takeIf { cfg.showTitle && it.isNotBlank() && it != url }
     var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Grows with large font sizes rather than cutting off the site address under the title.
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         val close = cfg.closeIcon
         if (close != null) {
             Box(Modifier.size(44.dp).browserClickable({ c.activity?.finish() }, label = "Close"), contentAlignment = Alignment.Center) {
@@ -146,7 +149,7 @@ private fun Toolbar(c: WindowController, cfg: CustomTabConfig, session: app.stra
         }
         Spacer(Modifier.width(4.dp))
         Column(Modifier.weight(1f)) {
-            if (title != null) Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (title != null) Text(title, fontSize = 15.sp, lineHeight = 1.25.em, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (Urls.isSecure(url)) {
                     Icon(Icons.Rounded.Lock, null, Modifier.size(12.dp), tint = LocalContentColor.current.copy(alpha = 0.7f))
@@ -154,7 +157,7 @@ private fun Toolbar(c: WindowController, cfg: CustomTabConfig, session: app.stra
                 }
                 Text(
                     Urls.displayHost(url).ifBlank { url }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontSize = if (title != null) 12.sp else 15.sp,
+                    fontSize = if (title != null) 12.sp else 15.sp, lineHeight = 1.25.em,
                     color = LocalContentColor.current.copy(alpha = if (title != null) 0.7f else 1f),
                     fontWeight = if (title != null) FontWeight.Normal else FontWeight.SemiBold,
                 )

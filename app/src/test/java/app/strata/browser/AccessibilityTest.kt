@@ -142,4 +142,22 @@ class AccessibilityTest {
         // The line used to inherit a 24sp line height: 48dp at 200%, so the letter landed below the 18dp tile.
         org.junit.Assert.assertTrue("line ${layouts.single().getLineBottom(0)} px in a $tilePx px tile", layouts.single().getLineBottom(0) <= tilePx)
     }
+
+    @Test
+    fun theCustomTabToolbarKeepsTheAddressUnderTheTitleAtLargeFontSizes() {
+        org.robolectric.RuntimeEnvironment.setFontScale(2f)
+        val intent = androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build().intent
+            .setData(android.net.Uri.parse("https://github.com/explore")).setPackage(app.packageName)
+        val built = org.robolectric.Robolectric.buildActivity(CustomTabActivity::class.java, intent).setup()
+        try {
+            app.engine.session(built.get().controller.customTabStack.single()).title = "Explore GitHub"
+            compose.waitForIdle()
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNodeWithText("github.com").fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+            org.junit.Assert.assertFalse("the address is cut off", layouts.single().didOverflowHeight)
+        } finally {
+            built.pause().stop().destroy()
+            org.robolectric.RuntimeEnvironment.setFontScale(1f)
+        }
+    }
 }
