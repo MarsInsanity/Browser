@@ -101,13 +101,24 @@ fun animateSpaceColors(target: SpaceColors): SpaceColors {
     val accent = androidx.compose.animation.animateColorAsState(target.accent, spec, label = "accent").value
     val content = androidx.compose.animation.animateColorAsState(target.content, spec, label = "content").value
     val angle = androidx.compose.animation.core.animateFloatAsState(target.angle, androidx.compose.animation.core.tween(450), label = "angle").value
-    val settled = b0 == stops[0] && b1 == stops[1] && b2 == stops[2] && accent == target.accent && content == target.content && angle == target.angle
-    return if (settled) target else target.copy(background = listOf(b0, b1, b2), accent = accent, angle = angle, contentColor = content)
+    val fade = androidx.compose.animation.core.animateFloatAsState(target.fade, androidx.compose.animation.core.tween(450), label = "fade").value
+    val settled = b0 == stops[0] && b1 == stops[1] && b2 == stops[2] && accent == target.accent && content == target.content && angle == target.angle && fade == target.fade
+    return if (settled) target else target.copy(background = listOf(b0, b1, b2), accent = accent, angle = angle, contentColor = content, fade = fade)
 }
 val LocalMetrics = staticCompositionLocalOf { Metrics.from(AppSettings()) }
 val LocalAppSettings = staticCompositionLocalOf { AppSettings() }
 
+/**
+ * The Space's colors as painted, under the readability fade: a black (light text) or white (dark
+ * text) veil of up to 70%, the same one prefersLightText picks the text tone against.
+ */
+val SpaceColors.paintedBackground: List<Color> get() {
+    val veil = kotlin.math.min(fade * 0.55f, 0.7f)
+    return if (veil <= 0f) background else background.map { if (lightContent) SpaceThemes.darken(it, veil) else SpaceThemes.lighten(it, veil) }
+}
+
 fun SpaceColors.backgroundBrush(): Brush {
+    val background = paintedBackground
     if (background.size == 1) return Brush.linearGradient(listOf(background[0], background[0]))
     // Angle in degrees, 90 = top to bottom.
     val rad = Math.toRadians(angle.toDouble())

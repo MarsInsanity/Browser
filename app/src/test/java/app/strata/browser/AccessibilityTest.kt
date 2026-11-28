@@ -34,6 +34,7 @@ import app.strata.browser.ui.settings.SettingsRoot
 import app.strata.browser.ui.theme.Palettes
 import app.strata.browser.ui.theme.SpaceThemes
 import app.strata.browser.ui.theme.StrataTheme
+import app.strata.browser.ui.theme.paintedBackground
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -177,5 +178,18 @@ class AccessibilityTest {
         val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
         compose.onNodeWithText("example.org").fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
         org.junit.Assert.assertFalse("the address under the title is cut off", layouts.single().didOverflowHeight)
+    }
+
+    @Test
+    fun theReadabilityFadeIsPaintedUnderTheTextItChoseFor() {
+        val sunset = Palettes.themeFor(Palettes.byId("sunset")!!)
+        val faded = SpaceThemes.resolve(sunset.copy(readabilityFade = 0.45f))
+        // The fade switches Sunset to white text: it must be drawn on the darkened colors, not the raw orange.
+        org.junit.Assert.assertTrue(faded.lightContent)
+        for (stop in faded.paintedBackground) {
+            val ratio = androidx.core.graphics.ColorUtils.calculateContrast(faded.content.toArgb(), stop.toArgb())
+            org.junit.Assert.assertTrue("white text on $stop: $ratio", ratio >= 3.0)
+        }
+        assertEquals(SpaceThemes.resolve(sunset).background, SpaceThemes.resolve(sunset).paintedBackground)
     }
 }
