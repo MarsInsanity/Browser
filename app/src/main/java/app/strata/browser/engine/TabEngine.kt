@@ -588,7 +588,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         override fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int) {
             session.themeColor = themeColor
             val private = spaceOf(session.tabId)?.isPrivate == true
-            if (iconUrl != null) app.favicons.fetchHighRes(session.url, iconUrl, iconSize, !private) {
+            // Fetched outside the page, so the lists never saw it: an icon they'd block isn't fetched.
+            val blocked = iconUrl != null && app.blocker.match(levelFor(session.tabId, session.url), iconUrl, session.url, AdblockNative.TYPE_IMAGE)
+                ?.let { it[0] == 'B' || it[0] == 'R' } == true
+            if (iconUrl != null && !blocked) app.favicons.fetchHighRes(session.url, iconUrl, iconSize, !private) {
                 app.favicons.get(session.url)?.let { session.favicon = it }
             }
         }

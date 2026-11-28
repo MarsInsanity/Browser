@@ -4,11 +4,14 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.data.HistoryDb
 import app.strata.browser.engine.BrowserWebView
+import app.strata.browser.engine.Favicons
 import app.strata.browser.engine.JsBridge
 import app.strata.browser.engine.TabSession
 import app.strata.browser.model.BlockingLevel
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.WindowController
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -337,5 +340,35 @@ class PrivacyTest {
         app.closePrivateTabs()
         assertEquals(listOf(9002L), h.downloadIds(includePrivate = true))
         h.removeDownload(9002)
+    }
+
+    @Test
+    fun aPageReportsItsIconOncePerDocumentAndTheBrowserReadsLittleOfIt() {
+        val reports = mutableListOf<Pair<String?, Int>>()
+        val s = TabSession("page-info").apply { url = "https://bank.example/" }
+        val bridge = JsBridge(s, app.blocker, levelFor = { BlockingLevel.OFF }, zoomFor = { 100 }, events = object : JsBridge.Events {
+            override fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int) { reports += iconUrl to iconSize }
+            override fun onElementPicked(session: TabSession, selector: String, host: String) {}
+            override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {}
+        })
+        fun idle() = org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        // A frame claiming a giant icon, over and over: one report, its size capped at what content.js sends.
+        repeat(5) { bridge.pageInfo("""{"icon":"https://tracker.example/i$it.png","iconSize":100000}""") }
+        idle()
+        assertEquals(listOf("https://tracker.example/i0.png" to 512), reports)
+        // The next document reports again.
+        s.resetForNavigation("https://bank.example/account")
+        bridge.pageInfo("""{"icon":"https://bank.example/icon.png","iconSize":180}""")
+        idle()
+        assertEquals("https://bank.example/icon.png" to 180, reports.last())
+        assertEquals(2, reports.size)
+
+        // The icon itself: never read past 1 MB, whether or not the server says how long it is.
+        val small = byteArrayOf(1, 2, 3)
+        org.junit.Assert.assertArrayEquals(small, Favicons.readCapped(small.toResponseBody()))
+        val big = ByteArray((Favicons.MAX_ICON_BYTES + 1).toInt())
+        assertNull(Favicons.readCapped(big.toResponseBody()))
+        val endless = okio.Buffer().write(big)
+        assertNull(Favicons.readCapped(endless.asResponseBody(null, -1)))
     }
 }

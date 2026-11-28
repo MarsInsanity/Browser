@@ -65,7 +65,7 @@ class Favicons(context: Context) {
                     for (path in listOf("/apple-touch-icon.png", "/favicon.ico")) {
                         val bmp = runCatching {
                             client.newCall(Request.Builder().url(origin + path).build()).execute().use { resp ->
-                                if (!resp.isSuccessful) null else resp.body.bytes().let { b -> BitmapFactory.decodeByteArray(b, 0, b.size) }
+                                if (!resp.isSuccessful) null else readCapped(resp.body)?.let { decodeIcon(it) }
                             }
                         }.getOrNull()
                         if (bmp != null && bmp.width >= 16) {
@@ -142,8 +142,8 @@ class Favicons(context: Context) {
             try {
                 client.newCall(Request.Builder().url(iconUrl).build()).execute().use { resp ->
                     if (!resp.isSuccessful) return@use
-                    val bytes = resp.body.bytes()
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use
+                    val bytes = readCapped(resp.body) ?: return@use
+                    val bmp = decodeIcon(bytes) ?: return@use
                     android.os.Handler(android.os.Looper.getMainLooper()).post { put(pageUrl, bmp, persist); onDone() }
                 }
             } catch (_: Throwable) {
@@ -159,5 +159,27 @@ class Favicons(context: Context) {
         accents.clear()
         dir.listFiles()?.forEach { it.delete() }
         version.intValue++
+    }
+
+    companion object {
+        /** Far beyond any real icon; the page names the address, so a huge or endless response is never read whole. */
+        internal const val MAX_ICON_BYTES = 1L shl 20
+
+        /** The body, or null when it is larger than [MAX_ICON_BYTES]. */
+        internal fun readCapped(body: okhttp3.ResponseBody): ByteArray? {
+            if (body.contentLength() > MAX_ICON_BYTES) return null
+            val source = body.source()
+            if (source.request(MAX_ICON_BYTES + 1)) return null
+            return source.buffer.readByteArray()
+        }
+
+        /** Decodes at under twice the 192 px kept: a small file can still hold a huge image. */
+        internal fun decodeIcon(bytes: ByteArray): Bitmap? {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 192) sample *= 2
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        }
     }
 }

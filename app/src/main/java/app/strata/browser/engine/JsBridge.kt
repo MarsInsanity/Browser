@@ -126,9 +126,16 @@ class JsBridge(
     fun pageInfo(json: String?) {
         val o = runCatching { JSONObject(json ?: return) }.getOrNull() ?: return
         val color = o.optString("themeColor").takeIf { it.isNotBlank() }?.let { runCatching { Color.parseColor(it.trim()) }.getOrNull() }
-        val icon = o.optString("icon").takeIf { it.startsWith("http") }
-        val size = o.optInt("iconSize", -1)
-        main.post { events.onPageInfo(session, color, icon, size) }
+        val icon = o.optString("icon").takeIf { it.startsWith("http") }?.take(MAX_URL)
+        // content.js caps the sizes it reports at 512: a bigger claim would always beat the stored icon.
+        val size = o.optInt("iconSize", -1).coerceIn(-1, 512)
+        main.post {
+            // Once per document (content.js reports from the top frame when it is parsed): a frame
+            // calling it over and over can't make the browser fetch address after address.
+            if (session.pageInfoTaken) return@post
+            session.pageInfoTaken = true
+            events.onPageInfo(session, color, icon, size)
+        }
     }
 
     /** Right-click menu for the page. Only honoured right after a real secondary click. */
