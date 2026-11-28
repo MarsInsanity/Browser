@@ -66,6 +66,8 @@ class TabSession(val tabId: String) {
     var pullRefreshing by mutableStateOf(false)
     /** Uptime media was last seen playing (background playback keeps the page visible a while after). */
     @Volatile var lastPlayingAt: Long = 0
+    /** Uptime media last started playing with sound: the newest player owns the media notification. */
+    var playStartedAt: Long = 0
 
     /** Window currently displaying this tab's WebView, if any. */
     var hostWindowId by mutableStateOf<String?>(null)

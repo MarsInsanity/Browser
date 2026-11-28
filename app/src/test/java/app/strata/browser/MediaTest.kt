@@ -4,11 +4,13 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.engine.ContextInfo
 import app.strata.browser.engine.JsBridge
+import app.strata.browser.engine.MediaService
 import app.strata.browser.engine.TabSession
 import app.strata.browser.engine.WindowHost
 import app.strata.browser.model.TabKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -161,6 +163,69 @@ class MediaTest {
         app.engine.mediaCommand(s.tabId, "toggle")
         ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS)
         assertTrue(lastScript(), lastScript().endsWith("('play', 'embed')"))
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun theNotificationFollowsTheNewestTabThatCanBeHeard() {
+        val container = android.widget.FrameLayout(app)
+        val host = host(android.widget.FrameLayout(app))
+        app.engine.registerHost(host)
+        val music = loadedTab(host, container)
+        val feed = loadedTab(host, container, "https://news.example.com/")
+        fun owner(current: TabSession?) = app.engine.mediaOwner(current?.tabId)?.tabId
+        report(music, has = true, playing = true)
+        ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+        assertEquals(music.tabId, owner(null))
+        report(feed, has = true, playing = true)
+        assertEquals(feed.tabId, owner(music))
+        report(feed, has = true, playing = false)
+        assertEquals("pausing the newer tab hands the notification back to the music", music.tabId, owner(feed))
+        feed.audioMuted = true
+        report(feed, has = true, playing = true)
+        assertEquals("a tab the user muted never takes it", music.tabId, owner(music))
+        report(music, has = true, playing = false)
+        assertEquals("a paused tab keeps it while it has media", music.tabId, owner(music))
+        app.engine.close(music.tabId)
+        assertEquals(null, owner(music))
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun theServiceStaysInTheForegroundBetweenTracks() {
+        val container = android.widget.FrameLayout(app)
+        val host = host(android.widget.FrameLayout(app))
+        app.engine.registerHost(host)
+        val s = loadedTab(host, container)
+        report(s, has = true, playing = true)
+        val controller = org.robolectric.Robolectric.buildService(MediaService::class.java).create().startCommand(0, 1)
+        val shadow = org.robolectric.Shadows.shadowOf(controller.get())
+        assertNotNull(shadow.lastForegroundNotification)
+        assertFalse(shadow.isForegroundStopped)
+        report(s, has = true, playing = false)
+        assertFalse("a track ended: still in the foreground for the next one", shadow.isForegroundStopped)
+        val play = shadow.lastForegroundNotification.actions[0]
+        assertEquals("Play", play.title)
+        assertEquals("the button names the tab", s.tabId, org.robolectric.Shadows.shadowOf(play.actionIntent).savedIntent.getStringExtra("tab"))
+        ShadowLooper.idleMainLooper(10, TimeUnit.SECONDS)
+        report(s, has = true, playing = true)
+        ShadowLooper.idleMainLooper(31, TimeUnit.SECONDS)
+        assertFalse(shadow.isForegroundStopped)
+        assertEquals("Pause", shadow.lastForegroundNotification.actions[0].title)
+        report(s, has = true, playing = false)
+        ShadowLooper.idleMainLooper(31, TimeUnit.SECONDS)
+        assertTrue("a long pause leaves the foreground", shadow.isForegroundStopped)
+        assertFalse("but keeps the notification", shadow.notificationShouldRemoved)
+        // Playback resumes on its own while the app is in the background: no way back into the
+        // foreground, but the service keeps the controls up to date instead of stopping.
+        shadow.setThrowInStartForeground(IllegalStateException("not allowed from the background"))
+        report(s, has = true, playing = true)
+        assertFalse(shadow.isStoppedBySelf)
+        val nm = org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+        assertEquals("Pause", nm.allNotifications.last().actions[0].title)
+        app.engine.close(s.tabId)
+        assertTrue("nothing left to play: the service stops", shadow.isStoppedBySelf)
+        controller.destroy()
         app.engine.unregisterHost(host)
     }
 }

@@ -267,10 +267,35 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = s.webView ?: return
         // The grace period counts from when playback stops: the next track starts a moment later.
         if (s.media.playing || prev.playing) s.lastPlayingAt = SystemClock.uptimeMillis()
+        if (s.media.playing && !prev.playing) s.playStartedAt = SystemClock.uptimeMillis()
         wv.syncMediaVisibility()
         if (s.media.playing) return
         scheduleMediaRelease(s)
     }
+
+    /**
+     * The tab the media notification and headset buttons are for: the one that most recently
+     * started playing with sound, else [current] while it still has (paused) media. A private
+     * tab's paused media keeps it only through the grace period.
+     */
+    fun mediaOwner(current: String?): TabSession? {
+        val withMedia = sessions.values.filter { it.webView != null && it.media.has }
+        withMedia.filter { it.media.playing && !it.audioMuted }.maxByOrNull { it.playStartedAt }?.let { return it }
+        return withMedia.firstOrNull { it.tabId == current }?.takeIf {
+            spaceOf(it.tabId)?.isPrivate != true || SystemClock.uptimeMillis() - it.lastPlayingAt < MEDIA_GRACE_MS
+        }
+    }
+
+    /** The notification's Stop: pauses [tabId] and anything else that can be heard. */
+    fun pauseAudibleMedia(tabId: String?) {
+        val ids = sessions.values.filter { it.webView != null && it.media.playing }.map { it.tabId } + listOfNotNull(tabId)
+        ids.distinct().forEach { mediaCommand(it, "pause") }
+    }
+
+    private fun syncMediaService(appInForeground: Boolean = isAppInForeground()) = MediaService.sync(app, this, appInForeground)
+
+    private fun isAppInForeground() =
+        androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
 
     /** Unless something plays again by then, the page goes back to normal hidden behaviour after the grace period. */
     private fun scheduleMediaRelease(s: TabSession) {
@@ -478,10 +503,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onMediaChanged(session: TabSession, prev: MediaState) {
-            val foreground = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
             onMediaStateChanged(session, prev)
-            if (spaceOf(session.tabId)?.isPrivate == true && !session.media.playing) return
-            MediaService.update(app, session, foreground)
+            syncMediaService()
         }
 
         override fun onContextMenuRequest(session: TabSession, link: String?, linkText: String?, image: String?, selection: String?, editable: Boolean) {
@@ -889,7 +912,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         s.progress = 0
         // Always: the notification may still be for this tab after a navigation cleared its media.
         s.media = MediaState()
-        MediaService.update(app, s, appInForeground = false)
+        syncMediaService(appInForeground = false)
         s.scriptlets.clear()
         s.fullscreenView = null
         loadedOrder.remove(s.tabId)
@@ -1484,7 +1507,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             return uri.buildUpon().encodedAuthority(stripped + if (uri.port != -1) ":${uri.port}" else "").build().toString()
         }
 
-        private const val MEDIA_GRACE_MS = 30_000L
+        internal const val MEDIA_GRACE_MS = 30_000L
         private const val BLOCKER_WAIT_MS = 4000L
         private const val MAX_SCRIPTLET_ORIGINS = 24
 
