@@ -51,7 +51,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -80,7 +79,7 @@ fun CustomTabLayout(c: WindowController) {
     LaunchedEffect(state) { c.syncCustomTabStack(state) }
     val session = c.focusedTabId(state)?.let { c.engine.session(it) }
     val barColor = cfg.toolbarColor?.let { Color(it) } ?: MaterialTheme.colorScheme.surface
-    val onBar = if (barColor.luminance() > 0.45f) Color(0xFF1C1B1F) else Color.White
+    val onBar = app.strata.browser.ui.theme.SpaceThemes.inkOn(barColor, Color(0xFF1C1B1F))
     val sheet = cfg.partial && !c.customTabExpanded
     SystemBars(lightIcons = onBar == Color.White)
     val shape: Shape = when {

@@ -251,4 +251,21 @@ class AccessibilityTest {
         compose.onNodeWithText("E").fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
         assertEquals(androidx.compose.ui.graphics.Color(0xFF172238), layouts.single().layoutInput.style.color)
     }
+
+    @Test
+    fun theCustomTabToolbarUsesDarkTextOnMidToneAppColors() {
+        val intent = androidx.browser.customtabs.CustomTabsIntent.Builder()
+            .setDefaultColorSchemeParams(androidx.browser.customtabs.CustomTabColorSchemeParams.Builder().setToolbarColor(0xFF00BCD4.toInt()).build())
+            .build().intent.setData(android.net.Uri.parse("https://github.com/explore")).setPackage(app.packageName)
+        val built = org.robolectric.Robolectric.buildActivity(CustomTabActivity::class.java, intent).setup()
+        try {
+            compose.waitForIdle()
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNodeWithText("github.com").fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+            // White on this cyan was 2.3:1; dark text is 7.5:1.
+            assertEquals(androidx.compose.ui.graphics.Color(0xFF1C1B1F), layouts.single().layoutInput.style.color)
+        } finally {
+            built.pause().stop().destroy()
+        }
+    }
 }
