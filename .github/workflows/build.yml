@@ -103,6 +103,10 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/strata-${VERSION_NAME}.apk"
           sha256sum dist/*.apk > dist/SHA256SUMS
+          # Record which key signed the APK so updates can be checked against it.
+          CERT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "dist/strata-${VERSION_NAME}.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)
+          echo "SIGNING_CERT=${CERT}" >> "$GITHUB_ENV"
+          echo "Signing certificate SHA-256: ${CERT}"
           ls -la dist
 
       - uses: actions/upload-artifact@v4
@@ -128,6 +132,8 @@ jobs:
             echo "Strata ${VERSION_NAME} — built from \`${GITHUB_SHA::7}\` on \`${GITHUB_REF_NAME}\`."
             echo
             echo "${SIGNING_NOTE}"
+            echo
+            echo "Signing certificate SHA-256: \`${SIGNING_CERT}\`"
             echo
             echo "### Changes"
             git log -n 15 --pretty='- %s' 2>/dev/null || true
