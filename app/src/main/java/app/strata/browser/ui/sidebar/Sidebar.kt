@@ -327,6 +327,8 @@ fun SpaceList(c: WindowController, state: SessionState, space: Space) {
             item(key = "pins") { if (pins.isNotEmpty()) PinsGrid(c, pins, selected) else if (dragging != null) PinsDropHint() }
             item(key = "header") { SpaceHeader(c, space, collapsed) }
             items(items, key = { it.key }) { item ->
+                val pinnable = androidx.compose.ui.layout.LocalPinnableContainer.current
+                val dragHandler = remember(dragState, item) { dragState.handler(item, pinnable) }
                 Box(
                     Modifier
                         .animateItem(
@@ -337,8 +339,8 @@ fun SpaceList(c: WindowController, state: SessionState, space: Space) {
                         .alpha(if (item.key == dragging) 0.42f else 1f),
                 ) {
                     when (item) {
-                        is SidebarItem.TabRow -> TabRowItem(c, item.tab, item.depth, item.tab.id == selected, drag = dragState.handler(item))
-                        is SidebarItem.FolderRow -> FolderRowItem(c, item.folder, item.depth, item.count, drag = dragState.handler(item))
+                        is SidebarItem.TabRow -> TabRowItem(c, item.tab, item.depth, item.tab.id == selected, drag = dragHandler)
+                        is SidebarItem.FolderRow -> FolderRowItem(c, item.folder, item.depth, item.count, drag = dragHandler)
                         is SidebarItem.SplitRow -> SplitRowItem(c, item, selected, focused)
                         SidebarItem.Divider -> DividerRow(c, space)
                         SidebarItem.NewTab -> NewTabRow(c)

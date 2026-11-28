@@ -60,9 +60,16 @@ class SidebarDragState(private val c: WindowController, private val list: LazyLi
         private set
     var items: List<SidebarItem> = emptyList()
 
-    fun handler(item: SidebarItem): DragHandler = object : DragHandler {
+    /**
+     * [pinnable] keeps the dragged row composed while auto-scroll carries it out of view; otherwise
+     * the list disposes it, and its gesture with it, before the drop.
+     */
+    fun handler(item: SidebarItem, pinnable: androidx.compose.ui.layout.PinnableContainer? = null): DragHandler = object : DragHandler {
+        private var pinned: androidx.compose.ui.layout.PinnableContainer.PinnedHandle? = null
+
         override fun onStart(position: Offset) {
             val info = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == item.key } ?: return
+            pinned = pinnable?.pin()
             drag = DragInfo(item, info.offset.toFloat(), position.y, 0f)
             updateTarget()
         }
@@ -76,6 +83,8 @@ class SidebarDragState(private val c: WindowController, private val list: LazyLi
         }
 
         override fun onEnd(cancelled: Boolean) {
+            pinned?.release()
+            pinned = null
             val d = drag
             val t = target
             val toPage = c.splitDropHint
@@ -96,6 +105,13 @@ class SidebarDragState(private val c: WindowController, private val list: LazyLi
     fun updateTarget() {
         val d = drag ?: return
         val y = d.pointerY
+        // Above the list once it's scrolled to the top: the pins (drag a tab up and out to pin it).
+        if (y < 0 && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 && d.item is SidebarItem.TabRow) {
+            list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "pins" }?.let { pins ->
+                target = DropTarget("pins", DropZone.INTO, pins.offset, pins.size)
+                return
+            }
+        }
         val info = list.layoutInfo.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size }
         if (info == null || info.key == d.item.key) { target = null; return }
         val rel = (y - info.offset) / info.size.coerceAtLeast(1)
@@ -117,9 +133,12 @@ class SidebarDragState(private val c: WindowController, private val list: LazyLi
             val d = drag ?: break
             val height = list.layoutInfo.viewportEndOffset.toFloat()
             val y = d.pointerY
+            // Faster the closer to (or further past) the edge: ~400 px/s at the band's inner edge, up
+            // to ~2500 px/s, so far-away rows (and the pins) are a short hold away.
+            fun speed(depth: Float) = -(6f + 34f * (depth / edgePx).coerceIn(0f, 1.2f))
             val step = when {
-                y < edgePx -> -(edgePx - y) / 4
-                y > height - edgePx -> (y - (height - edgePx)) / 4
+                y < edgePx -> speed(edgePx - y)
+                y > height - edgePx -> -speed(y - (height - edgePx))
                 else -> 0f
             }
             if (step != 0f) {
@@ -203,7 +222,13 @@ fun DragOverlay(state: SidebarDragState, c: WindowController) {
     val colors = LocalSpaceColors.current
     val m = LocalMetrics.current
     val density = LocalDensity.current
-    LaunchedEffect(d.item.key) { state.autoScroll(with(density) { 48.dp.toPx() }) }
+    LaunchedEffect(d.item.key) { state.autoScroll(with(density) { 64.dp.toPx() }) }
+    // A tick when the drop would pin the tab (or file it into a folder).
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val intoKey = state.target?.takeIf { it.zone == DropZone.INTO }?.key
+    LaunchedEffect(intoKey) {
+        if (intoKey != null) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+    }
     state.target?.let { t ->
         val y = when (t.zone) {
             DropZone.BEFORE -> t.top

@@ -96,6 +96,10 @@ Version = `0.1.<run number>`.
   autofill stays off (`ComposeUiFlags.isSemanticAutofillEnabled = false` in `StrataApp`): with it on, the
   Compose host reports its text fields as virtual children and Android skips the WebViews entirely.
   Passkeys use `WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER` + `CREDENTIAL_MANAGER_SET_ORIGIN`.
+- `browserClickable` keeps one gesture running across recompositions (callbacks via
+  `rememberUpdatedState`, keyed only on which handlers exist): keying it on the lambdas restarted it
+  whenever a mouse hovered, which lost drags. Dragged sidebar rows are pinned in the list
+  (`PinnableContainer`) so auto-scroll can't dispose them mid-drag.
 - `browserClickable` ignores events a child consumed. Sheets close on a backdrop tap, so this is what
   keeps taps inside a sheet (or inside an embedded WebView) from closing it — don't loosen it.
 - Identity (`engine/UserAgents`) must look exactly like Google Chrome: brand list from Chromium's

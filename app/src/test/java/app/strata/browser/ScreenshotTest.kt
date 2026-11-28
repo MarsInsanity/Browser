@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -335,6 +336,70 @@ class ScreenshotTest {
         compose.onAllNodesWithContentDescription("Hide Sidebar").assertCountEquals(0)
         compose.mainClock.autoAdvance = true
         compose.runOnUiThread { c.toggleSidebar() }
+    }
+
+    @Test
+    fun dragToPinWithAMouse() {
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        val tab = c.store.current.tabs.first { it.title.startsWith("Coroutines") }
+        compose.onNodeWithContentDescription(tab.displayTitle).performMouseInput {
+            moveTo(center); press()
+            repeat(20) { moveBy(androidx.compose.ui.geometry.Offset(0f, -22f)); advanceEventTime(16) }
+            release()
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(app.strata.browser.model.TabKind.PIN, c.store.current.tab(tab.id)!!.kind)
+    }
+
+    @Test
+    fun dragToPinFromALongScrolledList() {
+        val c = seeded()
+        val space = c.currentSpace()
+        repeat(30) { i -> c.store.openTab(space.id, "https://example.com/$i", TabKind.TEMP, title = "Example $i", nextToOpener = false) }
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        // Scroll the list down so the pins are out of view, then drag a tab to the top edge and wait.
+        val last = c.store.current.tabs.first { it.title == "Example 0" }
+        repeat(4) {
+            compose.onAllNodesWithText("Example", substring = true).onFirst().performTouchInput { swipeUp(startY = bottom, endY = top - 400f, durationMillis = 150) }
+            compose.waitForIdle()
+        }
+        val node = compose.onAllNodesWithContentDescription(last.displayTitle).onFirst()
+        // Drag up to just inside the top of the list (above it there's no drop target) and rest there.
+        val rowY = node.fetchSemanticsNode().boundsInRoot.center.y
+        val listTop = compose.onAllNodesWithText("Example", substring = true).fetchSemanticsNodes().minOf { it.boundsInRoot.top }
+        val dy = (listTop + 12f - rowY) / 20f
+        node.performTouchInput {
+            down(center)
+            advanceEventTime(800)
+            repeat(20) { moveBy(androidx.compose.ui.geometry.Offset(0f, dy)); advanceEventTime(16) }
+        }
+        // Auto-scroll brings the pins under the finger.
+        repeat(60) { compose.mainClock.advanceTimeBy(32); node.performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(0f, 0.01f)) } }
+        node.performTouchInput { up() }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals("dropped on the pins after auto-scrolling", app.strata.browser.model.TabKind.PIN, c.store.current.tab(last.id)!!.kind)
+    }
+
+    @Test
+    fun dragToPinInTheCompactTabViewer() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = seeded()
+        c.tabViewer = true
+        compose.setContent { BrowserScreen(c) }
+        val tab = c.store.current.tabs.first { it.title.startsWith("Coroutines") }
+        val from = compose.onNodeWithContentDescription(tab.displayTitle).fetchSemanticsNode().boundsInRoot.center
+        val pin = compose.onAllNodesWithContentDescription("Gmail").onFirst().fetchSemanticsNode().boundsInRoot.center
+        val dy = (pin.y - from.y) / 15f
+        compose.onNodeWithContentDescription(tab.displayTitle).performTouchInput {
+            down(center)
+            advanceEventTime(800)
+            repeat(15) { moveBy(androidx.compose.ui.geometry.Offset(0f, dy)); advanceEventTime(16) }
+            up()
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(app.strata.browser.model.TabKind.PIN, c.store.current.tab(tab.id)!!.kind)
     }
 
     @Test

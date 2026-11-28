@@ -19,6 +19,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -69,7 +71,31 @@ fun Modifier.browserClickable(
         role = Role.Button
         if (label != null) contentDescription = label
     }
-    .pointerInput(onClick, onContextMenu, onMiddleClick, onDoubleClick, onDrag) {
+    .composed {
+        // The gesture keeps running across recompositions (hover, drag state and selection all
+        // recompose rows and rebuild these callbacks); it always calls the latest ones. Keying the
+        // gesture on the callbacks restarted it mid-drag whenever a mouse hovered, losing the drop.
+        val click = rememberUpdatedState(onClick)
+        val menu = rememberUpdatedState(onContextMenu)
+        val middle = rememberUpdatedState(onMiddleClick)
+        val double = rememberUpdatedState(onDoubleClick)
+        val drag = rememberUpdatedState(onDrag)
+        Modifier.pointerInput(onContextMenu != null, onMiddleClick != null, onDoubleClick != null, onDrag != null) {
+            gesture(click, menu, middle, double, drag)
+        }
+    }
+
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
+    clickRef: androidx.compose.runtime.State<() -> Unit>,
+    menuRef: androidx.compose.runtime.State<((Offset) -> Unit)?>,
+    middleRef: androidx.compose.runtime.State<(() -> Unit)?>,
+    doubleRef: androidx.compose.runtime.State<(() -> Unit)?>,
+    dragRef: androidx.compose.runtime.State<DragHandler?>,
+) {
+        val onClick: () -> Unit = { clickRef.value() }
+        val onContextMenu: ((Offset) -> Unit)? = if (menuRef.value != null) { p -> menuRef.value?.invoke(p) } else null
+        val onMiddleClick: (() -> Unit)? = if (middleRef.value != null) { { middleRef.value?.invoke() } } else null
+        val onDoubleClick: (() -> Unit)? = if (doubleRef.value != null) { { doubleRef.value?.invoke() } } else null
         val longPress = viewConfiguration.longPressTimeoutMillis
         val slop = viewConfiguration.touchSlop
         var lastTap = 0L
@@ -89,6 +115,8 @@ fun Modifier.browserClickable(
                 return@awaitEachGesture
             }
             val isMouse = down.type == PointerType.Mouse
+            // One handler for the whole gesture, even if the row recomposes meanwhile.
+            val onDrag = dragRef.value
             val waitsForLongPress = !isMouse && (onContextMenu != null || onDrag != null)
             var phase = PHASE_TIMEOUT
             var up: androidx.compose.ui.input.pointer.PointerInputChange? = null
@@ -155,7 +183,7 @@ fun Modifier.browserClickable(
                 }
             }
         }
-    }
+}
 
 private const val PHASE_TIMEOUT = 0
 private const val PHASE_UP = 1
