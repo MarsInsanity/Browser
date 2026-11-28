@@ -234,6 +234,14 @@ class PrivacyTest {
     }
 
     @Test
+    fun sessionSavesNeverOverlap() {
+        // The debounced save and flush() both write the session file on Dispatchers.IO: two writes at
+        // once through one AtomicFile can leave a broken session file, and every tab lost at the next start.
+        val writeNow = app.store.javaClass.getDeclaredMethod("writeNow")
+        assertTrue(java.lang.reflect.Modifier.isSynchronized(writeNow.modifiers))
+    }
+
+    @Test
     fun linksFromOtherAppsOpenOnlyWebAddresses() {
         fun view(url: String) {
             org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))).create()

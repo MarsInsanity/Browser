@@ -103,7 +103,6 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         scope.launch { writeNow() }
     }
 
-    @Synchronized
     /** What may leave memory: the session without private Spaces' tabs, folders and Split Views. */
     private fun persistable(s: SessionState): SessionState {
         val privateSpaces = s.spaces.filter { it.isPrivate }.map { it.id }.toSet()
@@ -117,6 +116,7 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
     /** The session for Settings > Export: nothing private, no windows, no other app's Custom Tab pages. */
     fun exportable(): SessionState = persistable(_state.value).let { s -> s.copy(windows = emptyList(), tabs = s.tabs.filter { !it.hidden }) }
 
+    @Synchronized
     private fun writeNow() {
         val persistable = persistable(_state.value)
         val out = file.startWrite()
