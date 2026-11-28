@@ -205,6 +205,17 @@ class SyncController(private val app: StrataApp) {
         val acct = _account.value ?: return
         if (!mutex.tryLock()) return
         try {
+            runPass(acct, manual)
+            // Sent tabs come from the account server, not Sync storage: a failed pass (backoff, storage
+            // errors, setup) must not stop them. Only a dead sign-in does.
+            if (!_status.value.needsSignIn) pollCommands()
+        } finally {
+            mutex.unlock()
+        }
+    }
+
+    private suspend fun runPass(acct: FxaAccount, manual: Boolean) {
+        try {
             _status.value = _status.value.copy(running = true, error = null)
             savedDownloads.join()
             val historySpace = historySpace()
@@ -238,7 +249,6 @@ class SyncController(private val app: StrataApp) {
             val now = System.currentTimeMillis()
             prefsFile.edit().putLong("last_sync", now).apply()
             _status.value = SyncStatus(lastSyncMs = now, error = result.errors.firstOrNull())
-            pollCommands()
         } catch (e: SyncException) {
             e.account?.let { persist(it) }
             _status.value = _status.value.copy(
@@ -257,7 +267,6 @@ class SyncController(private val app: StrataApp) {
             _status.value = _status.value.copy(running = false, error = t.message ?: "Sync failed")
         } finally {
             _status.value = _status.value.copy(running = false)
-            mutex.unlock()
         }
     }
 
