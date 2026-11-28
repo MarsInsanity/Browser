@@ -25,7 +25,7 @@ import app.strata.browser.sync.SyncController
 import app.strata.browser.ui.theme.Palettes
 import app.strata.browser.util.Urls
 
-class StrataApp : Application() {
+open class StrataApp : Application() {
     lateinit var settings: Settings
         private set
     lateinit var history: HistoryDb
@@ -44,6 +44,10 @@ class StrataApp : Application() {
         private set
 
     private val main = Handler(Looper.getMainLooper())
+
+    /** Saves state when the app leaves the foreground. Unit tests remove it after each test (TestStrataApp). */
+    internal lateinit var processObserver: DefaultLifecycleObserver
+        private set
 
     /** Locked Spaces unlocked during this foreground session; cleared when the app leaves. */
     val unlockedSpaces = androidx.compose.runtime.mutableStateListOf<String>()
@@ -73,7 +77,7 @@ class StrataApp : Application() {
 
         if (settings.current.remoteDebugging || BuildConfig.DEBUG) runCatching { WebView.setWebContentsDebuggingEnabled(true) }
 
-        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+        processObserver = object : DefaultLifecycleObserver {
             override fun onStop(owner: LifecycleOwner) {
                 unlockedSpaces.clear()
                 store.flush()
@@ -86,7 +90,8 @@ class StrataApp : Application() {
                 runMaintenance()
                 sync.onForeground()
             }
-        })
+        }
+        ProcessLifecycleOwner.get().lifecycle.addObserver(processObserver)
 
         migrateDefaults()
         main.post {
