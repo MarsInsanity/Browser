@@ -11,6 +11,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.Box
@@ -141,23 +145,31 @@ private fun WideLayout(c: WindowController, width: Dp) {
             if (docked && !left) SidebarWithHandle(c, sidebarWidth, left)
         }
         if (!docked) {
+            val edge = if (left) Alignment.CenterStart else Alignment.CenterEnd
+            val floatingShown = c.floatingSidebar || (window?.sidebarVisible != false && !fits)
             // Hover the window edge with a pointer to reveal the sidebar as a floating card.
             Box(
                 Modifier
-                    .align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
+                    .align(edge)
                     .width(10.dp)
                     .fillMaxHeight()
                     .pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) {
                                 val e = awaitPointerEvent()
-                                if (e.type == PointerEventType.Enter) c.floatingSidebar = true
+                                if (e.type == PointerEventType.Enter && !c.floatingSidebar) c.showFloatingSidebar(sticky = false)
                             }
                         }
                     },
             )
+            // Touch has no hover: a handle on the edge reveals it with a tap or an inward swipe.
+            if (!floatingShown) SidebarRevealHandle(c, left, Modifier.align(edge))
+            // Opened on purpose: a tap anywhere outside the card closes it.
+            if (c.floatingSidebar && c.floatingSticky) {
+                Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { c.hideFloatingSidebar() } })
+            }
             AnimatedVisibility(
-                c.floatingSidebar || (window?.sidebarVisible != false && !fits),
+                floatingShown,
                 Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd),
                 enter = slideInHorizontally(tween(210)) { if (left) -it else it } + fadeIn(),
                 exit = slideOutHorizontally(tween(220)) { if (left) -it else it } + fadeOut(),
@@ -175,7 +187,8 @@ private fun WideLayout(c: WindowController, width: Dp) {
                             awaitPointerEventScope {
                                 while (true) {
                                     val e = awaitPointerEvent()
-                                    if (e.type == PointerEventType.Exit && window?.sidebarVisible == false) c.floatingSidebar = false
+                                    val hidden = c.store.current.window(c.windowId)?.sidebarVisible == false
+                                    if (e.type == PointerEventType.Exit && hidden && !c.floatingSticky) c.hideFloatingSidebar()
                                 }
                             }
                         },
@@ -184,6 +197,43 @@ private fun WideLayout(c: WindowController, width: Dp) {
                 }
             }
         }
+    }
+}
+
+/**
+ * The hidden sidebar's edge handle: a slim pill in a 28x132 dp target that opens the floating
+ * sidebar on a tap or an inward swipe. Excluded from the system back gesture so the swipe isn't
+ * taken for Back.
+ */
+@Composable
+private fun SidebarRevealHandle(c: WindowController, left: Boolean, modifier: Modifier) {
+    val colors = LocalSpaceColors.current
+    Box(
+        modifier
+            .width(28.dp)
+            .height(132.dp)
+            .systemGestureExclusion()
+            .pointerInput(left) {
+                val reveal = 24.dp.toPx()
+                var total = 0f
+                detectHorizontalDragGestures(onDragStart = { total = 0f }) { change, dx ->
+                    change.consume()
+                    total += dx
+                    if ((if (left) total else -total) > reveal && !c.floatingSidebar) c.showFloatingSidebar(sticky = true)
+                }
+            }
+            .browserClickable({ c.showFloatingSidebar(sticky = true) }, label = "Show Sidebar"),
+        contentAlignment = if (left) Alignment.CenterStart else Alignment.CenterEnd,
+    ) {
+        Box(
+            Modifier
+                .padding(horizontal = 1.dp)
+                .width(6.dp)
+                .height(64.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(colors.content.copy(alpha = 0.85f))
+                .border(1.dp, colors.base.copy(alpha = 0.5f), RoundedCornerShape(3.dp)),
+        )
     }
 }
 

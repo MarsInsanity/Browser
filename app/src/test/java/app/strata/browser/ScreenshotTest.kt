@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.model.TabKind
@@ -180,6 +181,35 @@ class ScreenshotTest {
         compose.waitForIdle()
         compose.onNodeWithText("New Window").assertExists()
         org.junit.Assert.assertFalse("A right click opened the tab viewer", c.tabViewer)
+    }
+
+    @Test
+    fun hiddenSidebarCanBeRevealedByTouch() {
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        compose.onAllNodesWithContentDescription("Hide Sidebar").onFirst().performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertFalse(c.window().sidebarVisible)
+        org.junit.Assert.assertNotNull("No hint after hiding the sidebar", c.notice)
+        compose.onRoot().captureRoboImage("screenshots/wide-sidebar-hidden.png")
+
+        // Tap the edge handle: the sidebar floats over the page and stays (no hover to lose).
+        compose.onNodeWithContentDescription("Show Sidebar").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertTrue(c.floatingSidebar)
+        compose.onRoot().captureRoboImage("screenshots/wide-sidebar-floating.png")
+
+        // A tap outside closes it.
+        compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(width * 0.7f, height * 0.5f)) }
+        compose.waitForIdle()
+        org.junit.Assert.assertFalse(c.floatingSidebar)
+
+        // An inward swipe on the handle opens it too.
+        compose.onNodeWithContentDescription("Show Sidebar").performTouchInput { swipeRight(startX = 4f, endX = 240f) }
+        compose.waitForIdle()
+        org.junit.Assert.assertTrue(c.floatingSidebar)
+        compose.runOnUiThread { c.toggleSidebar() }
+        org.junit.Assert.assertTrue(c.window().sidebarVisible)
     }
 
     @Test

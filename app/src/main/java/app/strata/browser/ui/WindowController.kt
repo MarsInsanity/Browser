@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import app.strata.browser.data.SidebarEdge
 import app.strata.browser.BrowserActivity
 import app.strata.browser.StrataApp
 import app.strata.browser.engine.ContextInfo
@@ -82,6 +83,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
     var findOpen by mutableStateOf(false)
     var tabViewer by mutableStateOf(false)
     var floatingSidebar by mutableStateOf(false)
+    /** The floating sidebar was opened on purpose (edge handle tap or swipe), not by hovering: it stays until dismissed. */
+    var floatingSticky by mutableStateOf(false)
     var renameTarget by mutableStateOf<MenuTarget?>(null)
     var notice by mutableStateOf<Notice?>(null)
     var compact by mutableStateOf(false)
@@ -195,7 +198,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         store.selectTab(windowId, tabId)
         tab.splitGroupId?.let { store.focusInSplit(it, tabId) }
         tabViewer = false
-        if (compact) floatingSidebar = false
+        if (compact || floatingSticky) hideFloatingSidebar()
         if (palette == PaletteMode.NEW_TAB) palette = null
     }
 
@@ -526,7 +529,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             utility != null -> { utility = null; return true }
             studioSpaceId != null -> { studioSpaceId = null; return true }
             findOpen -> { closeFind(); return true }
-            floatingSidebar -> { floatingSidebar = false; return true }
+            floatingSidebar -> { hideFloatingSidebar(); return true }
             compact && tabViewer -> { tabViewer = false; return true }
         }
         val s = focusedSession() ?: return false
@@ -695,12 +698,32 @@ class WindowController(val app: StrataApp, val windowId: String) {
         activity?.openWindow(null, blank, privateWindow)
     }
 
-    fun toggleSidebar() {
+    /** [hint]: explain how to get the sidebar back (the toggle was tapped, not a keyboard shortcut). */
+    fun toggleSidebar(hint: Boolean = false) {
         if (compact) { tabViewer = !tabViewer; return }
         val w = window()
-        if (w.sidebarVisible) store.updateWindow(windowId) { it.copy(sidebarVisible = false) }
-        else if (floatingSidebar) { floatingSidebar = false; store.updateWindow(windowId) { it.copy(sidebarVisible = true) } }
-        else store.updateWindow(windowId) { it.copy(sidebarVisible = true) }
+        if (w.sidebarVisible) {
+            store.updateWindow(windowId) { it.copy(sidebarVisible = false) }
+            if (hint) {
+                val edge = if (app.settings.current.sidebarEdge == SidebarEdge.LEFT) "left" else "right"
+                notice = Notice("Sidebar hidden. Tap or swipe the handle on the $edge edge to show it.", "Undo") {
+                    store.updateWindow(windowId) { it.copy(sidebarVisible = true) }
+                }
+            }
+        } else {
+            hideFloatingSidebar()
+            store.updateWindow(windowId) { it.copy(sidebarVisible = true) }
+        }
+    }
+
+    fun showFloatingSidebar(sticky: Boolean) {
+        floatingSidebar = true
+        floatingSticky = sticky
+    }
+
+    fun hideFloatingSidebar() {
+        floatingSidebar = false
+        floatingSticky = false
     }
 
     fun toast(text: String) {

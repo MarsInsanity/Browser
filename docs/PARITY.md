@@ -27,7 +27,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| iPad layout: sidebar beside page card, border 0–10, corner 13 [2.2] | ✅ | Docked/floating, left or right edge, resizable 164–380dp, hover-edge reveal with a trackpad. |
+| iPad layout: sidebar beside page card, border 0–10, corner 13 [2.2] | ✅ | Docked/floating, left or right edge, resizable 164–380dp, hover-edge reveal with a trackpad; on touch an edge handle (tap or inward swipe, excluded from the system back gesture) floats it until a tap outside, Back or picking a tab. |
 | iPhone layout: page + bottom toolbar + tab viewer [2.8] | ✅ | Used under 600dp (windowed mode). Swipe up on capsule → tab viewer; swipe sideways → next/previous tab. |
 | Space switcher capsule, icons/dots, swipe pager [2.3] | ✅ | |
 | Address field: two lines host/path, loading fill [2.3] | ✅ | |

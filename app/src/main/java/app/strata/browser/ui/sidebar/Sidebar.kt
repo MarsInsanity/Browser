@@ -709,7 +709,7 @@ private fun BottomChrome(c: WindowController) {
     val capsule = Modifier.clip(RoundedCornerShape(22.dp)).background(colors.content.copy(alpha = 0.08f)).padding(2.dp)
     Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(capsule) {
-            if (!c.compact) ChromeButton(Icons.AutoMirrored.Rounded.ViewSidebar, if (c.window().sidebarVisible) "Hide Sidebar" else "Dock Sidebar", { c.toggleSidebar() })
+            if (!c.compact) ChromeButton(Icons.AutoMirrored.Rounded.ViewSidebar, if (c.window().sidebarVisible) "Hide Sidebar" else "Dock Sidebar", { c.toggleSidebar(hint = true) })
             var newMenu by remember { mutableStateOf(false) }
             Box {
                 ChromeButton(Icons.Rounded.Add, "New Tab", { c.newTab() }, onLongPress = { newMenu = true })
