@@ -510,6 +510,15 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     fun levelFor(tabId: String, url: String?): BlockingLevel = levelIn(spaceOf(tabId), url)
 
+    /**
+     * The global or a Space's blocking level changed: open pages block requests at the new level
+     * right away, as their cosmetics and Site Controls already do (single-page apps never load
+     * another document to pick it up). Scriptlets follow on the next navigation or reload.
+     */
+    fun refreshBlockingLevels() {
+        for (s in sessions.values) if (s.webView != null) s.levelCache = levelFor(s.tabId, s.pageUrlForBlocking.ifEmpty { s.url })
+    }
+
     private fun levelIn(space: Space?, url: String?): BlockingLevel {
         val base = space?.settings?.blocking ?: app.settings.current.blocking
         if (base == BlockingLevel.OFF) return base

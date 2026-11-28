@@ -208,10 +208,10 @@ private fun StudioContent(c: WindowController, space: Space) {
                     Spacer(Modifier.height(12.dp))
                     Label("Ads and trackers")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(space.settings.blocking == null, { c.store.setSpaceBlocking(space.id, null) }, label = { Text("Default") })
+                        FilterChip(space.settings.blocking == null, { c.store.setSpaceBlocking(space.id, null); c.engine.refreshBlockingLevels() }, label = { Text("Default") })
                         for (level in BlockingLevel.entries) {
                             FilterChip(space.settings.blocking == level, {
-                                c.store.setSpaceBlocking(space.id, level); c.app.blocker.prepare(level)
+                                c.store.setSpaceBlocking(space.id, level); c.app.blocker.prepare(level); c.engine.refreshBlockingLevels()
                             }, label = { Text(level.name.lowercase().replaceFirstChar { it.uppercase() }) })
                         }
                     }

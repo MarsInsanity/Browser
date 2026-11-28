@@ -566,7 +566,7 @@ private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set:
                 BlockingLevel.BALANCED -> "Blocks ads and trackers while keeping sites working."
                 BlockingLevel.STRICT -> "Also hides cookie notices and other annoyances. A few sites may not work."
             },
-        ) { v -> set { it.copy(blocking = v) }; app.blocker.prepare(v) }
+        ) { v -> set { it.copy(blocking = v) }; app.blocker.prepare(v); app.engine.refreshBlockingLevels() }
         Divider()
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Shield, null, tint = MaterialTheme.colorScheme.primary)

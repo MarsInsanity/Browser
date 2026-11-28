@@ -102,6 +102,20 @@ class BlockingTest {
     }
 
     @Test
+    fun changingASpacesLevelReachesItsOpenPages() {
+        val (s, _) = openPage("https://spa.test/", "blocking-levels")
+        val space = app.store.current.space(app.store.current.tab(s.tabId)!!.spaceId)!!
+        val before = space.settings.blocking
+        org.junit.Assert.assertNotEquals(BlockingLevel.OFF, s.levelCache)
+        app.store.setSpaceBlocking(space.id, BlockingLevel.OFF)
+        app.engine.refreshBlockingLevels()
+        assertEquals(BlockingLevel.OFF, s.levelCache)
+        app.store.setSpaceBlocking(space.id, before)
+        app.engine.refreshBlockingLevels()
+        org.junit.Assert.assertNotEquals(BlockingLevel.OFF, s.levelCache)
+    }
+
+    @Test
     fun aNewDocumentIsMatchedAgainstItselfFromItsFirstRequest() {
         val (s, wv) = openPage("https://news.test/", "blocking-context")
         val client = shadowOf(wv).webViewClient
