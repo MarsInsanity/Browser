@@ -263,9 +263,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     }
 
     /** Media stopped: once the grace period has passed, the page goes back to normal hidden behaviour. */
-    private fun onMediaStateChanged(s: TabSession) {
+    private fun onMediaStateChanged(s: TabSession, prev: MediaState) {
         val wv = s.webView ?: return
-        if (s.media.playing) s.lastPlayingAt = SystemClock.uptimeMillis()
+        // The grace period counts from when playback stops: the next track starts a moment later.
+        if (s.media.playing || prev.playing) s.lastPlayingAt = SystemClock.uptimeMillis()
         wv.syncMediaVisibility()
         if (s.media.playing) return
         main.postDelayed({
@@ -471,9 +472,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             hostFor(session)?.onElementPicked(session, selector, host)
         }
 
-        override fun onMediaChanged(session: TabSession) {
+        override fun onMediaChanged(session: TabSession, prev: MediaState) {
             val foreground = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
-            onMediaStateChanged(session)
+            onMediaStateChanged(session, prev)
             if (spaceOf(session.tabId)?.isPrivate == true && !session.media.playing) return
             MediaService.update(app, session, foreground)
         }
@@ -755,7 +756,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(wv, muted)
         else mediaCommand(tabId, if (muted) "mute" else "unmute")
         // A muted tab no longer counts as playing (background visibility, unloading, notification).
-        if (s.media.has) bridgeEvents.onMediaChanged(s)
+        if (s.media.has) bridgeEvents.onMediaChanged(s, s.media)
     }
 
     fun setZoom(tabId: String, percent: Int) {

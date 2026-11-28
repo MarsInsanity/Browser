@@ -27,7 +27,7 @@ class JsBridge(
         fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int)
         fun onElementPicked(session: TabSession, selector: String, host: String)
         fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String)
-        fun onMediaChanged(session: TabSession) {}
+        fun onMediaChanged(session: TabSession, prev: MediaState) {}
         fun onContextMenuRequest(session: TabSession, link: String?, linkText: String?, image: String?, selection: String?, editable: Boolean) {}
         fun onLinkAction(session: TabSession, action: String, url: String) {}
     }
@@ -64,7 +64,7 @@ class JsBridge(
             val next = if (!o.optBoolean("top") && !state.has && prev.has) prev else state
             if (next != prev) {
                 session.media = next
-                events.onMediaChanged(session)
+                events.onMediaChanged(session, prev)
             }
         }
     }

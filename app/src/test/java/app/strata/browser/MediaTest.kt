@@ -1,0 +1,72 @@
+package app.strata.browser
+
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.engine.ContextInfo
+import app.strata.browser.engine.JsBridge
+import app.strata.browser.engine.TabSession
+import app.strata.browser.engine.WindowHost
+import app.strata.browser.model.TabKind
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.TimeUnit
+
+/** Background playback: what keeps a page playing while it is hidden, and for how long. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35])
+class MediaTest {
+    private val app: StrataApp get() = ApplicationProvider.getApplicationContext()
+
+    private fun host(holder: android.view.ViewGroup, id: String = "media-test-window") = object : WindowHost {
+        override val windowId = id
+        override val activityContext: android.content.Context = app
+        override val isCompact = false
+        override val mediaHolder: android.view.ViewGroup = holder
+        override fun showContextMenu(session: TabSession, info: ContextInfo) {}
+        override fun showFileChooser(callback: android.webkit.ValueCallback<Array<android.net.Uri>>, params: android.webkit.WebChromeClient.FileChooserParams) = false
+        override fun onTabOpenedFromPage(tabId: String, background: Boolean) {}
+        override fun peek(url: String, source: TabSession) {}
+        override fun requestAndroidPermissions(permissions: Array<String>, onResult: (Boolean) -> Unit) {}
+        override fun onSwipeNavigate(session: TabSession, back: Boolean) {}
+        override fun onElementPicked(session: TabSession, selector: String, host: String) {}
+        override fun openLinkFromPage(session: TabSession, url: String, background: Boolean) {}
+    }
+
+    /** A loaded tab, shown in [container] of [host]. */
+    private fun loadedTab(host: WindowHost, container: android.widget.FrameLayout, url: String = "https://music.example.com/"): TabSession {
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, url, TabKind.TEMP)
+        app.engine.attach(tab.id, container, host)
+        return app.engine.session(tab.id)
+    }
+
+    /** What content.js would send for this tab's page. */
+    private fun report(s: TabSession, has: Boolean, playing: Boolean, top: Boolean = true) {
+        val bridge = s.webView!!.getTag(R.id.strata_bridge) as JsBridge
+        bridge.media("""{"has":$has,"playing":$playing,"muted":${!playing},"top":$top}""")
+        ShadowLooper.idleMainLooper()
+    }
+
+    private fun keepsVisible(s: TabSession) = s.webView!!.input!!.keepVisibleForMedia()
+
+    @Test
+    fun theGracePeriodCountsFromWhenPlaybackStops() {
+        val container = android.widget.FrameLayout(app)
+        val host = host(android.widget.FrameLayout(app))
+        app.engine.registerHost(host)
+        val s = loadedTab(host, container)
+        report(s, has = true, playing = true)
+        assertTrue(keepsVisible(s))
+        // A four-minute track ends; the next one starts a moment later.
+        ShadowLooper.idleMainLooper(4, TimeUnit.MINUTES)
+        report(s, has = true, playing = false)
+        assertTrue("the page stays visible for the next track", keepsVisible(s))
+        ShadowLooper.idleMainLooper(31, TimeUnit.SECONDS)
+        assertFalse("and is let go once the grace period has passed", keepsVisible(s))
+        app.engine.unregisterHost(host)
+    }
+}
