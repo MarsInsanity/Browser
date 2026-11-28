@@ -10,7 +10,9 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -330,6 +332,7 @@ class SyncController(private val app: StrataApp) {
             val sync = SyncClient(http, auth, SyncOptions(ignoreBackoff = manual))
             val result = sync.sync(acct, local)
             if (!persistIfCurrent(gen, result.account)) return true // signed out (or in again) during the pass: drop it
+            if (result.engineStatus["tabs"] == EngineStatus.SYNCED) sentTabs = local.openTabs
             _clients.value = result.remoteClients.filter { !it.isStale }
             if (result.engineStatus["spaces"] != EngineStatus.UNCHANGED) result.zenSpaces?.let { keepZenSpaces(it) }
             if (result.engineStatus["bookmarks"] != EngineStatus.UNCHANGED) result.bookmarks?.let { keepBookmarks(it) }
@@ -452,7 +455,23 @@ class SyncController(private val app: StrataApp) {
     fun onBackground() {
         foregroundPolls?.cancel()
         foregroundPolls = null
+        // Zen lists our tabs as of the last sync: send the ones open when the user left. Through WorkManager, so the
+        // pass finishes even once the process is cached or frozen.
+        scope.launch {
+            if (!leavingNeedsSync()) return@launch
+            val req = OneTimeWorkRequestBuilder<SyncWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setInitialDelay(5, TimeUnit.SECONDS)
+                .build()
+            runCatching { WorkManager.getInstance(app).enqueueUniqueWork(LEAVE_WORK, ExistingWorkPolicy.REPLACE, req) }
+        }
     }
+
+    /** The open tabs the last pass sent (null: none yet this run). */
+    @Volatile private var sentTabs: List<LocalTab>? = null
+
+    /** True when the tabs Zen sees from us are not the ones open now. */
+    internal suspend fun leavingNeedsSync(): Boolean = backgroundWanted && "tabs" in _prefs.value.engines && localTabs() != sentTabs
 
     /** Polls for sent tabs unless a pass is running (it polls when it ends). */
     private suspend fun pollIfIdle() {
@@ -672,6 +691,7 @@ class SyncController(private val app: StrataApp) {
     companion object {
         private const val TAG = "StrataSync"
         private const val WORK = "firefox-sync"
+        private const val LEAVE_WORK = "firefox-sync-leave"
         private const val FOREGROUND_POLL_MS = 3 * 60_000L
         private const val UNSEEN_RECEIVED = "unseen_received_tabs"
         private const val NEEDS_SIGN_IN = "needs_sign_in"

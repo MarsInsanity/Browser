@@ -250,6 +250,25 @@ class SyncTest {
     }
 
     @Test
+    fun leavingStrataSyncsOnlyWhenZenWouldSeeOldTabs() {
+        val sync = SyncController(app)
+        assertFalse("signed out", runBlocking { sync.leavingNeedsSync() })
+        sync.state<FxaAccount?>("_account").value = signedInAccount()
+        assertTrue("nothing sent yet", runBlocking { sync.leavingNeedsSync() })
+
+        // A pass sent the tabs open now.
+        val sent = runBlocking { sync.localTabs() }
+        SyncController::class.java.getDeclaredField("sentTabs").apply { isAccessible = true }.set(sync, sent)
+        assertFalse(runBlocking { sync.leavingNeedsSync() })
+
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        app.store.openTab(space.id, "https://opened-later.example.com/", TabKind.TEMP)
+        assertTrue(runBlocking { sync.leavingNeedsSync() })
+        sync.updatePrefs { it.copy(engines = it.engines - "tabs") }
+        assertFalse("open tabs aren't shared", runBlocking { sync.leavingNeedsSync() })
+    }
+
+    @Test
     fun signingOutDuringASyncSignsOutAtOnceAndForGood() {
         val sync = SyncController(app)
         fun field(name: String) = SyncController::class.java.getDeclaredField(name).apply { isAccessible = true }.get(sync)
