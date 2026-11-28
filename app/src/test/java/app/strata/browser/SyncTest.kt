@@ -185,6 +185,30 @@ class SyncTest {
     }
 
     @Test
+    fun theBackgroundJobRunsOnlyWhileTheSignInWorks() {
+        // (WorkManager isn't initialised under Robolectric: scheduleBackground enqueues or cancels by this.)
+        val sync = SyncController(app)
+        assertFalse("signed out at startup: no job", sync.backgroundWanted)
+        sync.state<FxaAccount?>("_account").value = signedInAccount()
+        assertTrue(sync.backgroundWanted)
+
+        // A pass finds the sign-in revoked: no job, also after a restart, until a new sign-in.
+        SyncController::class.java.getDeclaredMethod("needsSignIn", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(sync, true)
+        assertFalse(sync.backgroundWanted)
+        val restarted = SyncController(app)
+        restarted.state<FxaAccount?>("_account").value = signedInAccount()
+        assertFalse(restarted.backgroundWanted)
+        assertTrue("Settings offers Sign In Again from the start", restarted.status.value.needsSignIn)
+        // (The lock keeps the remote clean-up from going online.)
+        runBlocking { (SyncController::class.java.getDeclaredField("mutex").apply { isAccessible = true }.get(restarted) as Mutex).lock() }
+        restarted.signOut()
+        val next = SyncController(app)
+        next.state<FxaAccount?>("_account").value = signedInAccount()
+        assertTrue("a new sign-in starts over", next.backgroundWanted)
+        assertFalse(next.status.value.needsSignIn)
+    }
+
+    @Test
     fun signingOutDuringASyncSignsOutAtOnceAndForGood() {
         val sync = SyncController(app)
         fun field(name: String) = SyncController::class.java.getDeclaredField(name).apply { isAccessible = true }.get(sync)

@@ -104,7 +104,7 @@ class StrataApp : Application() {
         store.current.tabs.filter { it.hidden }.map { it.id }.toSet().takeIf { it.isNotEmpty() }?.let { store.removeTabs(it) }
         store.current.windows.filter { it.customTab }.forEach { store.removeWindow(it.id) }
         scheduleMaintenance()
-        if (sync.signedIn) sync.scheduleBackground()
+        sync.scheduleBackground() // or removes it, when signed out
     }
 
     /** One-time cleanups of earlier defaults. */

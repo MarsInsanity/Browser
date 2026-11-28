@@ -101,7 +101,11 @@ class SyncController(private val app: StrataApp) {
     private val _account = MutableStateFlow(runCatching { secure.read()?.let { FxaAccount.fromJson(it) } }.getOrNull())
     val account: StateFlow<FxaAccount?> = _account
 
-    private val _status = MutableStateFlow(SyncStatus(lastSyncMs = prefsFile.getLong("last_sync", 0)))
+    private val _status = MutableStateFlow(
+        prefsFile.getBoolean(NEEDS_SIGN_IN, false).let { needs ->
+            SyncStatus(lastSyncMs = prefsFile.getLong("last_sync", 0), needsSignIn = needs, error = if (needs) SIGN_IN_AGAIN else null)
+        },
+    )
     val status: StateFlow<SyncStatus> = _status
 
     private val _clients = MutableStateFlow<List<RemoteClient>>(emptyList())
@@ -215,7 +219,8 @@ class SyncController(private val app: StrataApp) {
                 scope.launch { runCatching { if (old.uid == acct.uid) auth.signOut(old) else client.signOut(old) } }
             }
             updatePrefs { p -> p.copy(engines = p.engines - outcome.declinedEngines.toSet()) }
-            scheduleBackground()
+            _status.value = _status.value.copy(needsSignIn = false, error = null)
+            needsSignIn(false) // and schedules the background job
             syncNow(manual = true)
         }
     }
@@ -246,6 +251,7 @@ class SyncController(private val app: StrataApp) {
         val gen = synchronized(accountLock) { persist(null); generation.incrementAndGet() }
         _clients.value = emptyList()
         _status.value = SyncStatus()
+        prefsFile.edit().remove(NEEDS_SIGN_IN).apply()
         deleteSignInProfile() // in case the sign-in sheet's session outlived it
         scope.launch {
             // Wait for a pass or poll still running: it drops what it got, and can't upload our records again
@@ -269,21 +275,23 @@ class SyncController(private val app: StrataApp) {
         scope.launch { syncOnce(manual) }
     }
 
-    suspend fun syncOnce(manual: Boolean) {
-        if (_account.value == null || !mutex.tryLock()) return
+    /** Runs a pass, then polls for sent tabs. False if the sync server couldn't be reached (the background job retries soon). */
+    suspend fun syncOnce(manual: Boolean): Boolean {
+        if (_account.value == null || !mutex.tryLock()) return true
         try {
             val (gen, acct) = currentAccount()
-            if (acct == null) return
-            runPass(acct, gen, manual)
+            if (acct == null) return true
+            val reached = runPass(acct, gen, manual)
             // Sent tabs come from the account server, not Sync storage: a failed pass (backoff, storage
             // errors, setup) must not stop them. Only a dead sign-in does.
             if (!_status.value.needsSignIn) pollCommands()
+            return reached
         } finally {
             mutex.unlock()
         }
     }
 
-    private suspend fun runPass(acct: FxaAccount, gen: Int, manual: Boolean) {
+    private suspend fun runPass(acct: FxaAccount, gen: Int, manual: Boolean): Boolean {
         try {
             _status.value = _status.value.copy(running = true, error = null)
             savedDownloads.join()
@@ -305,30 +313,35 @@ class SyncController(private val app: StrataApp) {
             )
             val sync = SyncClient(http, auth, SyncOptions(ignoreBackoff = manual))
             val result = sync.sync(acct, local)
-            if (!persistIfCurrent(gen, result.account)) return // signed out (or in again) during the pass: drop it
+            if (!persistIfCurrent(gen, result.account)) return true // signed out (or in again) during the pass: drop it
             _clients.value = result.remoteClients.filter { !it.isStale }
             if (result.engineStatus["spaces"] != EngineStatus.UNCHANGED) result.zenSpaces?.let { keepZenSpaces(it) }
             if (result.engineStatus["bookmarks"] != EngineStatus.UNCHANGED) result.bookmarks?.let { keepBookmarks(it) }
             historySpace?.let { applyHistory(it.storageId, result, unsynced.map { (item, _) -> item }) }
             for (cmd in result.clientCommands) {
-                if (cmd.command == "logout") { signOut(); return } // disconnected from another device
+                if (cmd.command == "logout") { signOut(); return true } // disconnected from another device
             }
             val now = System.currentTimeMillis()
             prefsFile.edit().putLong("last_sync", now).apply()
+            val signInWorksAgain = _status.value.needsSignIn
             _status.value = SyncStatus(lastSyncMs = now, error = result.errors.firstOrNull())
+            if (signInWorksAgain) needsSignIn(false)
         } catch (e: SyncException) {
-            if (e.account?.let { persistIfCurrent(gen, it) } == false) return
+            if (e.account?.let { persistIfCurrent(gen, it) } == false) return true
+            // A dead sign-in stays dead (across restarts too) until a pass works again or the user signs in again.
+            if (e is SyncException.AuthRequired) needsSignIn(true)
             _status.value = _status.value.copy(
                 running = false,
-                needsSignIn = e is SyncException.AuthRequired,
+                needsSignIn = e is SyncException.AuthRequired || _status.value.needsSignIn,
                 error = when (e) {
-                    is SyncException.AuthRequired -> "Sign in again to keep syncing."
+                    is SyncException.AuthRequired -> SIGN_IN_AGAIN
                     is SyncException.SetupRequired -> "Open Zen and turn on Sync to finish setting up."
                     is SyncException.Backoff -> "The sync server asked to wait a while."
                     is SyncException.Network -> "Couldn't reach the sync server."
                     else -> e.message ?: "Sync failed"
                 },
             )
+            return e !is SyncException.Network
         } catch (e: CancellationException) {
             throw e // stopped (Android ended the background job): not a failure to show
         } catch (t: Throwable) {
@@ -337,6 +350,7 @@ class SyncController(private val app: StrataApp) {
         } finally {
             _status.value = _status.value.copy(running = false)
         }
+        return true
     }
 
     /** Saves what a pass brought for the history Space's [storageId]; [uploaded] are the rows it was given to upload. */
@@ -450,11 +464,27 @@ class SyncController(private val app: StrataApp) {
             .toList()
     }
 
+    /** The background job is wanted while signed in with a sign-in that still works. */
+    internal val backgroundWanted: Boolean get() = _account.value != null && !prefsFile.getBoolean(NEEDS_SIGN_IN, false)
+
+    /** Schedules the background job when [backgroundWanted]; otherwise removes it. */
     fun scheduleBackground() {
+        if (!backgroundWanted) {
+            // Signed out, or the sign-in was revoked: waking up every half hour can't do anything until the next sign-in.
+            runCatching { WorkManager.getInstance(app).cancelUniqueWork(WORK) }
+            return
+        }
         val req = PeriodicWorkRequestBuilder<SyncWorker>(30, TimeUnit.MINUTES)
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build())
             .build()
-        runCatching { WorkManager.getInstance(app).enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, req) }
+        // UPDATE, not KEEP: a job scheduled by an older version takes the current constraints (and keeps its schedule).
+        runCatching { WorkManager.getInstance(app).enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.UPDATE, req) }
+    }
+
+    /** Remembers (across restarts) that the sign-in stopped working, or works again, and schedules the job to match. */
+    private fun needsSignIn(needed: Boolean) {
+        prefsFile.edit().putBoolean(NEEDS_SIGN_IN, needed).apply()
+        scheduleBackground()
     }
 
     // ---- Imports --------------------------------------------------------------------------
@@ -606,8 +636,8 @@ class SyncController(private val app: StrataApp) {
     class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
         override suspend fun doWork(): Result {
             val app = applicationContext as StrataApp
-            app.sync.syncOnce(manual = false)
-            return Result.success()
+            // Couldn't reach the server: try again soon (with backoff) instead of in half an hour.
+            return if (app.sync.syncOnce(manual = false)) Result.success() else Result.retry()
         }
     }
 
@@ -616,5 +646,7 @@ class SyncController(private val app: StrataApp) {
         private const val WORK = "firefox-sync"
         private const val FOREGROUND_POLL_MS = 3 * 60_000L
         private const val UNSEEN_RECEIVED = "unseen_received_tabs"
+        private const val NEEDS_SIGN_IN = "needs_sign_in"
+        private const val SIGN_IN_AGAIN = "Sign in again to keep syncing."
     }
 }
