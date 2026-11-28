@@ -45,7 +45,7 @@ import kotlin.math.roundToInt
 
 enum class DropZone { BEFORE, INTO, AFTER }
 
-data class DragInfo(val item: SidebarItem, val startTop: Float, val touchY: Float, val dy: Float) {
+data class DragInfo(val item: SidebarItem, val startTop: Float, val touchY: Float, val dy: Float, val dx: Float = 0f) {
     val pointerY: Float get() = startTop + touchY + dy
 }
 
@@ -53,7 +53,7 @@ data class DropTarget(val key: String, val zone: DropZone, val top: Int, val siz
 
 /** Drag-and-drop for one Space's sidebar list. */
 @Stable
-class SidebarDragState(private val c: WindowController, private val list: LazyListState) {
+class SidebarDragState(private val c: WindowController, private val list: LazyListState, private val splitThresholdPx: Float) {
     var drag by mutableStateOf<DragInfo?>(null)
         private set
     var target by mutableStateOf<DropTarget?>(null)
@@ -68,16 +68,28 @@ class SidebarDragState(private val c: WindowController, private val list: LazyLi
         }
 
         override fun onMove(delta: Offset) {
-            drag = drag?.let { it.copy(dy = it.dy + delta.y) }
-            updateTarget()
+            val d = drag?.let { it.copy(dy = it.dy + delta.y, dx = it.dx + delta.x) } ?: return
+            drag = d
+            // Dragging a tab out of the sidebar onto the page offers Split View.
+            c.splitDropHint = d.item is SidebarItem.TabRow && !c.compact && kotlin.math.abs(d.dx) > splitThresholdPx
+            if (c.splitDropHint) target = null else updateTarget()
         }
 
         override fun onEnd(cancelled: Boolean) {
             val d = drag
             val t = target
+            val toPage = c.splitDropHint
             drag = null
             target = null
-            if (!cancelled && d != null && t != null) drop(d.item, t)
+            c.splitDropHint = false
+            if (cancelled || d == null) return
+            if (toPage && d.item is SidebarItem.TabRow) {
+                val tab = d.item.tab
+                val sel = c.selectedTabId()
+                if (sel != null && sel != tab.id) c.splitWith(sel, tab.id) else c.select(tab.id)
+                return
+            }
+            if (t != null) drop(d.item, t)
         }
     }
 

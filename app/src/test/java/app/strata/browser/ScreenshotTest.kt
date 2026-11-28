@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.model.TabKind
@@ -107,6 +108,28 @@ class ScreenshotTest {
         }
         compose.waitForIdle()
         org.junit.Assert.assertEquals(folder.id, c.store.current.tab(saved.id)!!.folderId)
+
+        // Drag a current tab out of the sidebar onto the page: it opens in Split View with the selected tab.
+        val verge = c.store.current.tabs.first { it.title == "The Verge" }
+        val selected = c.store.current.tabs.first { it.title.startsWith("Jetpack") }
+        compose.runOnUiThread { c.select(selected.id) }
+        compose.waitForIdle()
+        compose.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction())[0]
+            .performScrollToNode(androidx.compose.ui.test.hasContentDescription(verge.displayTitle))
+        compose.waitForIdle()
+        val node = compose.onNodeWithContentDescription(verge.displayTitle)
+        run {
+            node.performTouchInput {
+                down(center)
+                advanceEventTime(800)
+                repeat(20) { moveBy(androidx.compose.ui.geometry.Offset(30f, 0f)); advanceEventTime(16) }
+                up()
+            }
+            compose.waitForIdle()
+            val group = c.store.current.split(c.store.current.tab(verge.id)!!.splitGroupId)
+            org.junit.Assert.assertNotNull(group)
+            org.junit.Assert.assertTrue(selected.id in group!!.tabIds)
+        }
     }
 
     @Test

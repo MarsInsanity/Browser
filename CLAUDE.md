@@ -1,0 +1,71 @@
+# Strata — notes for agents
+
+Strata is a desktop-class Android tablet browser (Kotlin + Jetpack Compose on Android System WebView) that
+mirrors the design and features of Crest (Mac/iOS, MPL-2.0). `docs/crest-parity-spec.md` is the reference
+for how things should look and behave; `docs/PARITY.md` tracks what is done. Never use Crest's name, icon
+or brand assets.
+
+## Build and test
+
+```bash
+./scripts/fetch-filters.sh                                   # filter lists + uBO resources into app/src/main/assets/filters (needed once)
+./gradlew :app:assembleDebug -PrustAbis=arm64-v8a            # one ABI is much faster locally
+./gradlew :sync:test                                          # Firefox Sync client (pure JVM, 49 tests)
+./gradlew :app:testDebugUnitTest                              # Robolectric logic + UI tests
+./gradlew :app:recordRoborazziDebug                           # renders the real UI to app/screenshots/*.png
+(cd rust/adblock-jni && cargo test --release --lib)           # adblock-rust bridge
+```
+
+Needs JDK 21, Android SDK 36, NDK 28.2 (`ANDROID_NDK_HOME`), Rust with Android targets + `cargo-ndk`, Node 22.
+`-PskipRust` skips the cargo build when `app/src/main/jniLibs` is already populated; `-PnoSync` builds the
+app without the `:sync` module.
+
+There is no emulator in the cloud container: verify UI changes with the Roborazzi screenshots
+(`app/src/test/.../ScreenshotTest.kt`) and read the PNGs. Add a screenshot or a Compose UI test for new UI.
+
+CI (`.github/workflows/build.yml`) runs the tests, builds a signed release APK and publishes a GitHub
+Release on pushes to `main` and `claude/zealous-pasteur-a2pnzh` (Obtainium installs from Releases).
+Version = `0.1.<run number>`.
+
+## Architecture
+
+- `StrataApp` owns the singletons: `Settings`, `HistoryDb`, `BrowserStore`, `ContentBlocker`, `Favicons`,
+  `Downloads`, `TabEngine`, `SyncController`.
+- `data/BrowserStore` — the source of truth for Spaces, tabs, folders, Split View groups and windows
+  (`SessionState`, immutable, a `StateFlow`), persisted as JSON with debounced atomic writes. Private
+  Space tabs are never written. `HistoryDb` (SQLite) holds history, the Archive, per-site settings and
+  download records, partitioned by a Space's `storageId` (Sub-Spaces share it).
+- `engine/TabEngine` — one `BrowserWebView` per loaded tab, shared by all windows through
+  `MutableContextWrapper`; attached into Compose `AndroidView` `FrameLayout`s by `PageSlot`. LRU unloading
+  (`maxLive`), `saveState`/`restoreState`, crash recovery (`onRenderProcessGone`), permission prompts
+  (`TabSession.prompt`), downloads, Peek pages. Each Space maps to a WebView `Profile` (`engine/Profiles`).
+- Blocking: `shouldInterceptRequest` → `ContentBlocker.match` → JNI → `rust/adblock-jni` (adblock-rust).
+  Cosmetic filtering runs in `assets/js/content.js` (document-start script, talks to `JsBridge` under a
+  random name). uBO scriptlets are injected per navigation with `addDocumentStartJavaScript` restricted to
+  the page origin (see `prepareScriptlets`), so page CSP can't block them. Lists: `adblock/FilterLists`,
+  updated by `FilterUpdateWorker`.
+- UI: `BrowserActivity` (a window; extra windows are document tasks) hosts `BrowserScreen`. Each window has
+  a `WindowController` (UI state + every browser action). Wide (≥600dp) = `Sidebar` + page card;
+  compact = `CompactLayout` (bottom toolbar + tab viewer). Overlays: `CommandPalette`, `PeekOverlay`,
+  `SiteControls`, `StudioOverlay`, `ReaderOverlay`, `SyncDialog`, utility panel (Archive/History/
+  Downloads/Devices). Tokens in `ui/theme` (`Metrics`, `Palettes`, `SpaceThemes`).
+- Input: `engine/BrowserWebView` handles trackpad swipe navigation and right click; `input/Shortcuts` maps
+  keyboard shortcuts; `ui/components/browserClickable` is the shared tap/long-press/right-click/drag gesture.
+- Sync: `sync/` is a pure-JVM Firefox Sync + Mozilla account client (`docs/zen-sync-protocol.md`);
+  `app/.../sync/SyncController` wires it to the store. It never writes `meta/global` or `crypto/keys`.
+
+## Conventions
+
+- Mutate state only through `BrowserStore`/`Settings` methods; UI reads `store.state` via `collectAsState`.
+- `TabSession` fields are Compose state: write them on the main thread (post from WebView/JS threads).
+- Gate every `WebViewCompat`/`WebSettingsCompat` call with `WebViewFeature.isFeatureSupported`.
+- Anything callable from page JavaScript must be harmless; side effects need a nonce (see `JsBridge`).
+- Keep the main thread free of disk/network work (favicons, history queries, list builds are async).
+- Don't add analytics or network calls beyond the page, filter list updates, search suggestions (opt-in)
+  and sync.
+
+## Known gaps (see docs/PARITY.md)
+
+Translation, passwords/autofill, Quick Window card, drag onto the page for Split View, pin reordering,
+hover previews, Getting Started guide, heraldic crest builder and sidebar patterns, grain texture,
+custom filter-list URLs, Firefox Sync passwords UI.

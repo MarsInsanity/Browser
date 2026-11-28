@@ -102,6 +102,18 @@ fun PageArea(c: WindowController, modifier: Modifier = Modifier) {
                 else PageSlot(c, group?.focusedTabId?.takeIf { group.tabIds.contains(it) } ?: tab.id, focused = true, Modifier.fillMaxSize())
             }
         }
+        if (c.splitDropHint) {
+            // Shown while a sidebar tab is dragged over the page.
+            Box(
+                Modifier.fillMaxSize().padding(8.dp).border(3.dp, LocalSpaceColors.current.accent, RoundedCornerShape(12.dp))
+                    .background(LocalSpaceColors.current.accent.copy(alpha = 0.10f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
+                    Text("Drop to open in Split View", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
 }
 

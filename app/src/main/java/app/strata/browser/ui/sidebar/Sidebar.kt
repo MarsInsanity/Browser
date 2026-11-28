@@ -308,7 +308,8 @@ fun SpaceList(c: WindowController, state: SessionState, space: Space) {
     val selected = c.selectedTabId(space.id, state)
     val focused = c.focusedTabId(state)
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val dragState = remember(space.id) { SidebarDragState(c, listState) }
+    val splitPx = with(LocalDensity.current) { 140.dp.toPx() }
+    val dragState = remember(space.id) { SidebarDragState(c, listState, splitPx) }
     dragState.items = items
     val dragging = dragState.drag?.item?.key
     Box(Modifier.fillMaxSize()) {
@@ -710,7 +711,15 @@ fun TabMenu(c: WindowController, tab: Tab, expanded: Boolean, onDismiss: () -> U
         }
         MenuEntry("Copy Link", Icons.Rounded.Link, onClick = act { c.copy(session.url.ifEmpty { tab.url }, "Link copied") })
         MenuEntry("Rename Tab…", Icons.Rounded.Edit, onClick = act { c.renameTarget = MenuTarget.TabItem(tab.id) })
-        if (tab.kind == TabKind.PIN) MenuEntry("Unpin Tab", Icons.Rounded.PushPin, onClick = act { c.unpin(tab.id) })
+        if (tab.kind == TabKind.PIN) {
+            MenuEntry("Unpin Tab", Icons.Rounded.PushPin, onClick = act { c.unpin(tab.id) })
+            val pins = c.pins(tab.spaceId)
+            val i = pins.indexOfFirst { it.id == tab.id }
+            if (i > 0) MenuEntry("Move Left", Icons.Rounded.ChevronLeft, onClick = act { c.store.moveTab(tab.id, TabKind.PIN, null, beforeId = pins[i - 1].id) })
+            if (i in 0 until pins.lastIndex) MenuEntry("Move Right", Icons.Rounded.ChevronRight, onClick = act {
+                c.store.moveTab(tab.id, TabKind.PIN, null, beforeId = pins.getOrNull(i + 2)?.id)
+            })
+        }
         else MenuEntry("Pin Tab", Icons.Rounded.PushPin, onClick = act { c.pin(tab.id) })
         when (tab.kind) {
             TabKind.TEMP -> MenuEntry("Save Tab", Icons.Rounded.BookmarkAdd, onClick = act { c.save(tab.id) })

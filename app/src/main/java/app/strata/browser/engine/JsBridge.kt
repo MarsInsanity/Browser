@@ -26,6 +26,7 @@ class JsBridge(
         fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int)
         fun onElementPicked(session: TabSession, selector: String, host: String)
         fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String)
+        fun onMediaChanged(session: TabSession) {}
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -57,7 +58,11 @@ class JsBridge(
         main.post {
             // Frames report independently; keep "playing" if any frame plays.
             val prev = session.media
-            session.media = if (!o.optBoolean("top") && !state.has && prev.has) prev else state
+            val next = if (!o.optBoolean("top") && !state.has && prev.has) prev else state
+            if (next != prev) {
+                session.media = next
+                events.onMediaChanged(session)
+            }
         }
     }
 
