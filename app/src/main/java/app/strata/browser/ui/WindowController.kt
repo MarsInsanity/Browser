@@ -134,11 +134,12 @@ class WindowController(val app: StrataApp, val windowId: String) {
     fun focusedSession(): TabSession? = focusedTabId()?.let { engine.session(it) }
 
     /**
-     * The page whose fullscreen view (video) this window shows: the focused tab's, else another
-     * tab's shown here (a split pane). Never a page shown in another window that has the same tab
-     * selected: that window took the video, and this one shows "open in another window".
+     * The page whose fullscreen view (video) this window shows: a Peek's, the focused tab's, else
+     * another tab's shown here (a split pane). Never a page shown in another window that has the
+     * same tab selected: that window took the video, and this one shows "open in another window".
      */
     fun fullscreenSession(s: SessionState = store.current): TabSession? {
+        peek?.session?.takeIf { it.fullscreenView != null }?.let { return it }
         val focused = focusedTabId(s)?.let { engine.session(it) }
         if (focused?.fullscreenView != null && (focused.hostWindowId == null || focused.hostWindowId == windowId)) return focused
         return s.tabs.firstNotNullOfOrNull { t -> engine.peekSession(t.id)?.takeIf { it.fullscreenView != null && it.hostWindowId == windowId } }
@@ -590,8 +591,15 @@ class WindowController(val app: StrataApp, val windowId: String) {
         activity?.showTabInMainWindow(top)
     }
 
+    fun exitFullscreen(s: TabSession) {
+        s.fullscreenCallback?.onCustomViewHidden()
+        s.fullscreenView = null
+    }
+
     /** Back for the system back gesture/button. Returns false when nothing could go back. */
     fun handleBack(): Boolean {
+        // Fullscreen covers everything else (a Peek's too): leave it first.
+        fullscreenSession()?.let { exitFullscreen(it); return true }
         when {
             peek != null -> { closePeek(); return true }
             contextMenu != null -> { contextMenu = null; return true }
@@ -606,7 +614,6 @@ class WindowController(val app: StrataApp, val windowId: String) {
             compact && tabViewer -> { tabViewer = false; return true }
         }
         val s = focusedSession() ?: return false
-        if (s.fullscreenView != null) { s.fullscreenCallback?.onCustomViewHidden(); s.fullscreenView = null; return true }
         if (s.webView?.canGoBack() == true) { engine.goBack(s.tabId); return true }
         if (customTab != null) {
             if (customTabStack.size > 1) { closeCustomTabPage(customTabStack.last()); return true }

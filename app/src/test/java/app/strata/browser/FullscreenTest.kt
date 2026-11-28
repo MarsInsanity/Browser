@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
+import app.strata.browser.ui.PeekState
 import app.strata.browser.ui.WindowController
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -68,5 +69,40 @@ class FullscreenTest {
         compose.setContent { BrowserScreen(c) }
         compose.waitForIdle()
         assertTrue("the window playing the video keeps it", video.parent === other)
+    }
+
+    @Test
+    fun backLeavesFullscreenFirstAndAPeekCanGoFullscreen() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://video.example.com/", TabKind.TEMP)
+        val c = WindowController(app, "back-window")
+        c.switchSpace(space.id)
+        c.select(tab.id)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val video = android.view.View(app)
+        compose.runOnUiThread {
+            c.findOpen = true // opened before the video went fullscreen, hidden under it
+            c.engine.session(tab.id).fullscreenView = video
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread { assertTrue(c.handleBack()) }
+        compose.waitForIdle()
+        assertNull("the first Back leaves fullscreen", c.engine.session(tab.id).fullscreenView)
+        assertTrue("and leaves the find bar alone", c.findOpen)
+
+        val peek = c.engine.session("peek-fullscreen")
+        val peekVideo = android.view.View(app)
+        compose.runOnUiThread {
+            c.peek = PeekState(peek, tab.id, space.id)
+            peek.fullscreenView = peekVideo
+        }
+        compose.waitForIdle()
+        assertTrue("a Peek's fullscreen video is shown", peekVideo.isAttachedToWindow)
+        compose.runOnUiThread { assertTrue(c.handleBack()) }
+        compose.waitForIdle()
+        assertNull(peek.fullscreenView)
+        assertNotNull("Back left fullscreen, not the Peek", c.peek)
     }
 }
