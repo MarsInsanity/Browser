@@ -30,6 +30,7 @@ class JsBridge(
         fun onMediaChanged(session: TabSession) {}
         fun onContextMenuRequest(session: TabSession, link: String?, linkText: String?, image: String?, selection: String?, editable: Boolean) {}
         fun onLinkAction(session: TabSession, action: String, url: String) {}
+        fun onPrintRequest(session: TabSession) {}
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -101,6 +102,21 @@ class JsBridge(
         val link = str("link")?.takeIf { it.startsWith("http") }
         val image = str("image")?.takeIf { it.startsWith("http") || it.startsWith("data:") }
         main.post { events.onContextMenuRequest(session, link, str("linkText"), image, str("selection"), o.optBoolean("editable")) }
+    }
+
+    @Volatile private var printedForInputAt = 0L
+
+    /**
+     * window.print() (see content.js): the print dialog, only right after a tap or click, and once
+     * per input, so a page can't open it by itself or over and over.
+     */
+    @JavascriptInterface
+    fun print() {
+        val wv = session.webView ?: return
+        val at = wv.lastInputAt
+        if (at == 0L || at == printedForInputAt || android.os.SystemClock.uptimeMillis() - at > 5000) return
+        printedForInputAt = at
+        main.post { events.onPrintRequest(session) }
     }
 
     /** Modifier clicks on links (Alt/Shift = Peek, Ctrl = background tab, middle click). */

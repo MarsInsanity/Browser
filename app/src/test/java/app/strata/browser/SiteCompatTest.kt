@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.data.DesktopMode
 import app.strata.browser.engine.ContextInfo
+import app.strata.browser.engine.JsBridge
 import app.strata.browser.engine.PagePrompt
 import app.strata.browser.engine.TabEngine
 import app.strata.browser.engine.TabSession
@@ -710,5 +711,32 @@ class SiteCompatTest {
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
         app.settings.update { it.copy(httpsUpgrade = false) }
+    }
+
+    @Test
+    fun aPagesPrintButtonOpensThePrintDialog() {
+        val printed = mutableListOf<String>()
+        val host = object : TestHost("print-window") { override fun print(session: TabSession) { printed += session.tabId } }
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://airline.example/boarding-pass", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val wv = app.engine.session(tab.id).webView!!
+        val bridge = wv.getTag(R.id.strata_bridge) as JsBridge
+        // A page calling print() by itself gets nothing.
+        bridge.print()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(emptyList<String>(), printed)
+        // Its Print button, tapped: the dialog, once per tap.
+        android.os.SystemClock.sleep(10)
+        val now = android.os.SystemClock.uptimeMillis()
+        wv.dispatchTouchEvent(android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, 10f, 10f, 0))
+        bridge.print()
+        bridge.print()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(listOf(tab.id), printed)
+        org.junit.Assert.assertTrue(app.assets.open("js/content.js").bufferedReader().readText().contains("B.print()"))
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
     }
 }

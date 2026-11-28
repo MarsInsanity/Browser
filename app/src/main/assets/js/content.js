@@ -49,6 +49,15 @@
     } catch (e) {}
   }
 
+  // ---- window.print ----------------------------------------------------------------------------
+  // WebView ignores scripted printing, so pages' own Print buttons (tickets, invoices, boarding
+  // passes) open the browser's print dialog instead. The Proxy keeps print looking native.
+  try {
+    if (typeof window.print === 'function') {
+      window.print = new Proxy(window.print, { apply: () => { try { B.print(); } catch (e) {} } });
+    }
+  } catch (e) {}
+
   // ---- Right click (mouse / two-finger trackpad click) ---------------------------------------
   // The page gets the contextmenu event first; if it doesn't handle it, the browser's menu opens.
   document.addEventListener('contextmenu', (e) => {

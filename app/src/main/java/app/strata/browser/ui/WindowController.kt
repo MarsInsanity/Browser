@@ -671,8 +671,9 @@ class WindowController(val app: StrataApp, val windowId: String) {
         activity?.startActivity(Intent.createChooser(intent, null))
     }
 
-    fun print() {
-        val s = focusedSession() ?: return
+    /** Prints a tab's page: the focused one, or the one whose own Print button was pressed. */
+    fun print(tabId: String? = focusedTabId()) {
+        val s = tabId?.let { engine.session(it) } ?: return
         val wv = s.webView ?: return
         val act = activity ?: return
         val pm = act.getSystemService(Context.PRINT_SERVICE) as PrintManager

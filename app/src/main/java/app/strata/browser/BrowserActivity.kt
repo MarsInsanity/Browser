@@ -590,6 +590,8 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         permissionLauncher.launch(missing.toTypedArray())
     }
 
+    override fun print(session: TabSession) = controller.print(session.tabId)
+
     override fun onPageClosedItself(tabId: String): Boolean {
         controller.onPageClosedItself(tabId)
         return true

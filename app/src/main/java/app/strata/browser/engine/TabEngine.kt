@@ -78,6 +78,8 @@ interface WindowHost {
     fun onSwipeNavigate(session: TabSession, back: Boolean)
     fun onElementPicked(session: TabSession, selector: String, host: String)
     fun openLinkFromPage(session: TabSession, url: String, background: Boolean)
+    /** A page asked to print itself (its own Print button). */
+    fun print(session: TabSession) {}
     /** An in-app browser view (Custom Tab) in another app's task. */
     val isCustomTab: Boolean get() = false
     /** A page closed itself (window.close). Returns false when the window doesn't handle it. */
@@ -539,6 +541,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 "background" -> host.openLinkFromPage(session, url, background = true)
                 "foreground" -> host.openLinkFromPage(session, url, background = false)
             }
+        }
+
+        override fun onPrintRequest(session: TabSession) {
+            hostFor(session)?.print(session)
         }
 
         override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {
