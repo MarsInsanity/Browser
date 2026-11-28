@@ -452,7 +452,10 @@ class SyncController(private val app: StrataApp) {
             val openUrls = here.filter { it.kind == TabKind.TEMP }.mapTo(mutableSetOf()) { it.url }
             fun add(t: ZenTab, kind: TabKind, urls: MutableSet<String>, folderId: () -> String?): String? {
                 if (!Urls.isHttp(t.url) || store.current.tab(_prefs.value.importedTabs[t.tabId]) != null || !urls.add(t.url)) return null
-                val id = store.openTab(space.id, t.url, kind, title = t.label, folderId = folderId()).id
+                val parent = folderId()
+                val id = store.openTab(space.id, t.url, kind, title = t.label, folderId = parent).id
+                // After everything placed before it, folders included (they count their order apart from tabs).
+                if (kind == TabKind.SAVED) store.placeTab(id, saved = true, folderId = parent, anchorId = null, after = true)
                 tabIds[t.tabId] = id
                 imported++
                 return id
@@ -460,21 +463,22 @@ class SyncController(private val app: StrataApp) {
             for (t in zen.essentials(zs.containerGuid)) add(t, TabKind.PIN, pinUrls) { null }
             // A folder is made (or found) only once something is added to it, so a folder whose tabs are all here
             // already, or that the user deleted after moving its tabs out, doesn't come back empty.
-            fun addItems(items: List<ZenItem>, folderId: () -> String?) {
+            // [seen]: the folders above, so folders that are each other's parent on the server can't recurse forever.
+            fun addItems(items: List<ZenItem>, seen: Set<String>, folderId: () -> String?) {
                 for (item in items) when (item) {
                     is ZenItem.Tab -> add(item.tab, TabKind.SAVED, savedUrls, folderId)
-                    is ZenItem.Folder -> {
+                    is ZenItem.Folder -> if (item.folder.folderId !in seen) {
                         val zf = item.folder
                         val name = zf.name.ifBlank { "Folder" }
                         var id: String? = null
-                        addItems(zen.folderItems(zf.folderId)) {
+                        addItems(zen.folderItems(zf.folderId), seen + zf.folderId) {
                             id ?: run {
                                 val parentId = folderId()
                                 // Saved folders only: saved tabs put in a folder of open tabs are never listed.
                                 val known = store.current.folder(_prefs.value.importedFolders[zf.folderId] ?: folderIds[zf.folderId])
                                     ?.takeIf { it.spaceId == space.id && it.saved }
                                 (known ?: store.current.folders.firstOrNull { it.spaceId == space.id && it.saved && it.name == name && it.parentId == parentId }
-                                    ?: store.createFolder(space.id, name, parentId)).id
+                                    ?: store.createFolder(space.id, name, parentId).also { store.placeFolder(it.id, saved = true, parentId, anchorId = null, after = true) }).id
                                     .also { id = it; folderIds[zf.folderId] = it }
                             }
                         }
@@ -485,7 +489,7 @@ class SyncController(private val app: StrataApp) {
                     }
                 }
             }
-            addItems(zen.pinnedItems(zs.uuid)) { null }
+            addItems(zen.pinnedItems(zs.uuid), emptySet()) { null }
             for (t in zen.normalTabs(zs.uuid)) add(t, TabKind.TEMP, openUrls) { null }
         }
         val now = store.current
@@ -511,14 +515,21 @@ class SyncController(private val app: StrataApp) {
         val have = store.current.tabs.filter { it.folderId != null && it.folderId in inPrevious }.map { it.homeUrl ?: it.url }.toSet()
         var topId = previous?.id
         val top = {
-            topId ?: store.createFolder(spaceId, "Zen Bookmarks").id.also { id -> topId = id; updatePrefs { it.copy(bookmarksFolderId = id) } }
+            topId ?: store.createFolder(spaceId, "Zen Bookmarks").id.also { id ->
+                topId = id
+                store.placeFolder(id, saved = true, parentId = null, anchorId = null, after = true)
+                updatePrefs { it.copy(bookmarksFolderId = id) }
+            }
         }
         fun walk(node: BookmarkNode, folderId: () -> String) {
             for (child in node.children) {
                 if (count >= 2000) return
                 when (child.type) {
                     BookmarkType.BOOKMARK -> child.url?.takeIf { Urls.isHttp(it) && it !in have }?.let { url ->
-                        store.openTab(spaceId, url, TabKind.SAVED, title = child.title ?: url, folderId = folderId()); count++
+                        val parent = folderId()
+                        val id = store.openTab(spaceId, url, TabKind.SAVED, title = child.title ?: url, folderId = parent).id
+                        store.placeTab(id, saved = true, folderId = parent, anchorId = null, after = true) // keep the bookmarks' order
+                        count++
                     }
                     BookmarkType.FOLDER -> if (child.children.isNotEmpty()) {
                         val name = child.title?.ifBlank { null } ?: folderName(child.guid)
@@ -527,7 +538,10 @@ class SyncController(private val app: StrataApp) {
                             id ?: run {
                                 val parentId = folderId()
                                 (store.current.folders.firstOrNull { it.id in inPrevious && it.parentId == parentId && it.name == name }?.id
-                                    ?: store.createFolder(spaceId, name, parentId).id.also { f -> store.updateFolder(f) { it.copy(expanded = false) } })
+                                    ?: store.createFolder(spaceId, name, parentId).id.also { f ->
+                                        store.updateFolder(f) { it.copy(expanded = false) }
+                                        store.placeFolder(f, saved = true, parentId, anchorId = null, after = true)
+                                    })
                                     .also { id = it }
                             }
                         }

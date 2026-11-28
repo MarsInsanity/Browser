@@ -312,4 +312,57 @@ class SyncTest {
         assertEquals(1, store.current.folders.count { it.spaceId == space.id && it.name == "Bookmarks Toolbar" })
         assertEquals(3, store.current.tabs.count { it.spaceId == space.id && it.kind == TabKind.SAVED && it.url.contains(".example.com/") && it.folderId != null })
     }
+
+    @Test
+    fun importsKeepZenOrderAndSurviveFolderCycles() {
+        val sync = app.sync
+        val store = app.store
+        sync.keepZenSpaces(
+            zen(
+                """{"id":"{aaaa}","kind":"space","data":{"uuid":"{aaaa}","name":"Work","icon":"W","children":["T1","T2","F1","T3","FA"]}}""",
+                zenTab("T1", "https://one.example.com/"),
+                zenTab("T2", "https://two.example.com/"),
+                """{"id":"F1","kind":"folder","data":{"folderId":"F1","name":"Docs","workspaceUuid":"{aaaa}","children":["T4"]}}""",
+                zenTab("T4", "https://four.example.com/", ",\"folderId\":\"F1\""),
+                zenTab("T3", "https://three.example.com/"),
+                // Two devices moved these folders into each other before syncing.
+                """{"id":"FA","kind":"folder","data":{"folderId":"FA","name":"A","workspaceUuid":"{aaaa}","parentFolderId":"FB","children":["FB","T5"]}}""",
+                """{"id":"FB","kind":"folder","data":{"folderId":"FB","name":"B","workspaceUuid":"{aaaa}","parentFolderId":"FA","children":["FA"]}}""",
+                zenTab("T5", "https://five.example.com/", ",\"folderId\":\"FA\""),
+                """{"id":"layout","kind":"layout","data":{"spaces":["{aaaa}"],"essentials":{}}}""",
+            ),
+        )
+        assertEquals(5, sync.importZenSpaces())
+        val space = store.current.space(sync.prefs.value.importedSpaces["{aaaa}"])!!
+        val top = store.current.tabsIn(space.id).filter { it.folderId == null }.map { it.url to it.order } +
+            store.current.folders.filter { it.spaceId == space.id && it.parentId == null }.map { it.name to it.order }
+        assertEquals(
+            listOf("https://one.example.com/", "https://two.example.com/", "Docs", "https://three.example.com/", "A"),
+            top.sortedBy { it.second }.map { it.first },
+        )
+
+        sync.keepBookmarks(
+            BookmarkNode(
+                BookmarkNode.ROOT, BookmarkType.FOLDER, null, null, null,
+                listOf(
+                    BookmarkNode(
+                        BookmarkNode.TOOLBAR, BookmarkType.FOLDER, "Bookmarks Toolbar", null, BookmarkNode.ROOT,
+                        listOf(
+                            BookmarkNode("bmk000000001", BookmarkType.BOOKMARK, "First", "https://first.example.com/", BookmarkNode.TOOLBAR),
+                            BookmarkNode(
+                                "bmk000000002", BookmarkType.FOLDER, "News", null, BookmarkNode.TOOLBAR,
+                                listOf(BookmarkNode("bmk000000003", BookmarkType.BOOKMARK, "Paper", "https://paper.example.com/", "bmk000000002")),
+                            ),
+                            BookmarkNode("bmk000000004", BookmarkType.BOOKMARK, "Last", "https://last.example.com/", BookmarkNode.TOOLBAR),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(3, sync.importBookmarks(space.id))
+        val toolbar = store.current.folders.first { it.spaceId == space.id && it.name == "Bookmarks Toolbar" }
+        val inToolbar = store.current.tabs.filter { it.folderId == toolbar.id }.map { it.url to it.order } +
+            store.current.folders.filter { it.parentId == toolbar.id }.map { it.name to it.order }
+        assertEquals(listOf("https://first.example.com/", "News", "https://last.example.com/"), inToolbar.sortedBy { it.second }.map { it.first })
+    }
 }
