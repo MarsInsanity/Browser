@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -503,7 +504,37 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
         }
     }
     LaunchedEffect(selectedIndex) {
-        if (flat.isNotEmpty()) runCatching { listState.animateScrollToItem(selectedIndex.coerceAtMost(listState.layoutInfo.totalItemsCount - 1)) }
+        if (flat.isEmpty()) return@LaunchedEffect
+        // The list also holds a header per titled section: find the selected row's own index, and
+        // scroll only as far as needed to show it (it used to jump on every press, to a row off by
+        // the headers above). The first row of a section brings its header along.
+        var headers = 0
+        var start = 0
+        var titled = false
+        for (section in sections) {
+            if (section.items.isEmpty()) continue
+            if (section.title != null) headers++
+            if (selectedIndex < start + section.items.size) { titled = section.title != null; break }
+            start += section.items.size
+        }
+        val row = selectedIndex + headers
+        val top = if (selectedIndex == start && titled) row - 1 else row
+        val info = listState.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.index == row }
+        val above = row < (info.visibleItemsInfo.firstOrNull()?.index ?: 0)
+        runCatching {
+            when {
+                item == null && above -> listState.scrollToItem(top)
+                item == null -> {
+                    // Below the list: bring it up to the bottom edge.
+                    listState.scrollToItem(row)
+                    val shown = listState.layoutInfo
+                    shown.visibleItemsInfo.firstOrNull { it.index == row }?.let { listState.scrollBy((it.offset + it.size - shown.viewportEndOffset).coerceAtMost(0).toFloat()) }
+                }
+                item.offset < info.viewportStartOffset -> listState.scrollToItem(top)
+                item.offset + item.size > info.viewportEndOffset -> listState.scrollBy((item.offset + item.size - info.viewportEndOffset).toFloat())
+            }
+        }
     }
 }
 

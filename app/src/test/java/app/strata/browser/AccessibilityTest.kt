@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
@@ -502,6 +503,35 @@ class AccessibilityTest {
         compose.mainClock.advanceTimeBy(20_000)
         compose.waitForIdle()
         org.junit.Assert.assertNull(c.notice)
+    }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test
+    fun paletteArrowKeysScrollOnlyWhenTheRowIsOutOfView() {
+        val c = WindowController(app, "a11y-palette-keys")
+        val space = c.currentSpace().id
+        repeat(6) { app.store.openTab(space, "https://example.org/$it", TabKind.TEMP, title = "Example $it") }
+        c.paletteText = ""
+        c.palette = PaletteMode.EDIT
+        compose.setContent { BrowserScreen(c) }
+        val field = compose.onNode(androidx.compose.ui.test.hasSetTextAction())
+        val inPalette = androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("palette-sheet"))
+        // The second row is already in view: the list stays put, header included.
+        field.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.DirectionDown) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Recent Tabs").assertIsDisplayed()
+        // Down to the last row: it is scrolled into view, and the list never loses the selection.
+        repeat(12) {
+            field.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.DirectionDown) }
+            compose.waitForIdle()
+            compose.onNode(androidx.compose.ui.test.isSelected() and inPalette).assertIsDisplayed()
+        }
+        repeat(12) {
+            field.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.DirectionUp) }
+            compose.waitForIdle()
+            compose.onNode(androidx.compose.ui.test.isSelected() and inPalette).assertIsDisplayed()
+        }
+        compose.onNodeWithText("Recent Tabs").assertIsDisplayed()
     }
 
     @Test
