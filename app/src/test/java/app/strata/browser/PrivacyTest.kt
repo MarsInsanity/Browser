@@ -187,6 +187,34 @@ class PrivacyTest {
     }
 
     @Test
+    fun blockElementStoresOnlyAPlainSelectorForTheTabsOwnSite() {
+        val picked = mutableListOf<Pair<String, String>>()
+        val s = TabSession("picker").apply { url = "https://news.test/story" }
+        val events = object : JsBridge.Events {
+            override fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int) {}
+            override fun onElementPicked(session: TabSession, selector: String, host: String) { picked += selector to host }
+            override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {}
+        }
+        val bridge = JsBridge(s, app.blocker, levelFor = { BlockingLevel.OFF }, zoomFor = { 100 }, events = events)
+        fun pick(selector: String, host: String = "news.test") {
+            bridge.pickerNonce = "p-test"
+            bridge.picked("p-test", selector, host)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        }
+        // The page's scripts can tamper with what the picker builds: no further rules or rule types...
+        listOf("x\n@@||evil.example^\$document", "x\r||bank.example^", "div##+js(set-constant, a, 1)", "x#@#y", "x#?#y:has-text(a)", "a{color:red}", "x".repeat(1001))
+            .forEach { pick(it) }
+        assertTrue(picked.toString(), picked.isEmpty())
+        // ...and no other site: the rule is for the tab's own.
+        pick("div.ad > span:nth-of-type(2)", host = "bank.example")
+        assertEquals(listOf("div.ad > span:nth-of-type(2)" to "news.test"), picked)
+        // The custom list takes one rule at a time.
+        val before = app.settings.current.customFilters
+        app.blocker.addCustomFilter("news.test##x\n||bank.example^")
+        assertEquals(before, app.settings.current.customFilters)
+    }
+
+    @Test
     fun privateDownloadsAreListedOnlyInPrivateWindowsAndNeverWritten() {
         val sp = app.privateSpace()
         val normal = app.store.current.orderedSpaces().first { !it.isPrivate }

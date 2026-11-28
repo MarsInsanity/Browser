@@ -6,6 +6,7 @@ import android.os.Looper
 import android.webkit.JavascriptInterface
 import app.strata.browser.adblock.ContentBlocker
 import app.strata.browser.model.BlockingLevel
+import app.strata.browser.util.Urls
 import org.json.JSONObject
 import java.security.SecureRandom
 
@@ -175,11 +176,18 @@ class JsBridge(
         main.post { events.onLinkAction(session, a, url) }
     }
 
+    /**
+     * Block Element's choice. The picker runs among the page's scripts, which can tamper with what
+     * it builds (CSS.escape is theirs): the rule's host is the tab's own, never the one passed in,
+     * and a selector that would add further filter lines or rule types is refused.
+     */
+    @Suppress("UNUSED_PARAMETER")
     @JavascriptInterface
     fun picked(nonce: String?, selector: String?, host: String?) {
-        if (nonce == null || nonce != pickerNonce || selector.isNullOrBlank() || host.isNullOrBlank()) return
+        if (nonce == null || nonce != pickerNonce || selector == null || !isPlainSelector(selector)) return
+        val site = Urls.host(session.url)?.takeIf { it.isNotBlank() } ?: return
         pickerNonce = null
-        main.post { events.onElementPicked(session, selector.take(1000), host) }
+        main.post { events.onElementPicked(session, selector, site) }
     }
 
     @JavascriptInterface
@@ -202,6 +210,12 @@ class JsBridge(
         private const val MAX_URL = 8192
         private const val MAX_FRAMES = 32
         private val FRAME_ID = Regex("[a-z0-9]{1,16}")
+        /** What only filter syntax uses, never a selector the picker builds: rule separators, scriptlets, line breaks. */
+        private val FILTER_SYNTAX = Regex("""[\u0000-\u001f\u007f\u2028\u2029{}]|#[@?$%]?#|\+js\(""")
+
+        /** A CSS selector Block Element may store as `host##selector`. */
+        internal fun isPlainSelector(selector: String): Boolean =
+            selector.isNotBlank() && selector.length <= 1000 && !FILTER_SYNTAX.containsMatchIn(selector)
         private val random = SecureRandom()
 
         /** Random identifier used for the bridge name and nonces. */
