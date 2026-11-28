@@ -359,6 +359,10 @@ fun StartPage(c: WindowController, modifier: Modifier = Modifier) {
                 Spacer(Modifier.width(12.dp))
                 Text("Search or enter address", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp)
             }
+            if (!c.app.settings.current.gettingStartedShown && !space.isPrivate) {
+                Spacer(Modifier.height(24.dp))
+                TipsCard { c.app.settings.update { it.copy(gettingStartedShown = true) } }
+            }
             if (top.isNotEmpty() && !space.isPrivate) {
                 Spacer(Modifier.height(32.dp))
                 LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.heightIn(max = 280.dp), userScrollEnabled = false) {
@@ -374,6 +378,31 @@ fun StartPage(c: WindowController, modifier: Modifier = Modifier) {
                             Text(Urls.displayHost(item.url), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TipsCard(onDismiss: () -> Unit) {
+    val tips = listOf(
+        Icons.Rounded.TouchApp to "Hold a link to Peek at it. Hold a tab for its menu, or hold and drag to move it, file it in a folder, pin it, or drop it on the page for Split View.",
+        Icons.Rounded.Swipe to "Swipe two fingers sideways on a trackpad to go back and forward. Right-click works everywhere.",
+        Icons.Rounded.Keyboard to "Ctrl+T searches and opens, Ctrl+S hides the sidebar, Alt+1…9 switches Spaces. Press Meta+/ for every shortcut.",
+        Icons.Rounded.Layers to "Spaces keep their own sign-ins and history. Pinned and saved tabs stay above the line; open tabs below it are archived when idle.",
+    )
+    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Getting started", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text("Got it") }
+            }
+            for ((icon, text) in tips) {
+                Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.Top) {
+                    Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Text(text, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
