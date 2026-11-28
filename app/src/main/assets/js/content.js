@@ -166,6 +166,73 @@
       }
       return (t) => t.includes(arg);
     };
+    // A literal must match whole (uBO's :matches-attr), a /regex/ anywhere.
+    const exactMatcher = (arg) => {
+      const unquoted = arg.length >= 2 && (arg[0] === '"' || arg[0] === "'") && arg[arg.length - 1] === arg[0] ? arg.slice(1, -1) : arg;
+      if (unquoted.length > 2 && unquoted.startsWith('/') && unquoted.lastIndexOf('/') > 0) return textMatcher(unquoted);
+      return (t) => t === unquoted;
+    };
+    // :matches-attr(name="value"): either side a literal or a /regex/, the value optional.
+    const attrMatcher = (arg) => {
+      const s = String(arg).trim();
+      let i = 0;
+      if (s[0] === '/') {
+        for (i = 1; i < s.length && !(s[i] === '/' && s[i - 1] !== '\\'); i++);
+        for (i++; i < s.length && /[a-z]/i.test(s[i]); i++);
+      } else if (s[0] === '"' || s[0] === "'") {
+        i = s.indexOf(s[0], 1) + 1 || s.length;
+      } else {
+        i = s.indexOf('=') < 0 ? s.length : s.indexOf('=');
+      }
+      const name = exactMatcher(s.slice(0, i).trim());
+      const rest = s.slice(i).trim();
+      const value = rest.startsWith('=') ? exactMatcher(rest.slice(1).trim()) : null;
+      return (n) => {
+        for (const a of n.attributes) if (name(a.name) && (!value || value(a.value))) return true;
+        return false;
+      };
+    };
+
+    // The first compound selector of a relative one (" + ul li" -> "+", "ul", " li").
+    const splitRelative = (sel) => {
+      let i = 0;
+      while (i < sel.length && /\s/.test(sel[i])) i++;
+      let comb = i > 0 ? ' ' : '';
+      if (sel[i] === '>' || sel[i] === '+' || sel[i] === '~') {
+        comb = sel[i++];
+        while (i < sel.length && /\s/.test(sel[i])) i++;
+      }
+      const start = i;
+      let depth = 0, quote = '';
+      for (; i < sel.length; i++) {
+        const c = sel[i];
+        if (c === '\\') { i++; continue; }
+        if (quote) { if (c === quote) quote = ''; continue; }
+        if (c === '"' || c === "'") quote = c;
+        else if (c === '(' || c === '[') depth++;
+        else if (c === ')' || c === ']') depth--;
+        else if (depth === 0 && (/\s/.test(c) || c === '>' || c === '+' || c === '~')) break;
+      }
+      return { comb, compound: sel.slice(start, i), rest: sel.slice(i) };
+    };
+    // A CSS segment after a procedural operator continues from the nodes matched so far
+    // ("A:has-text(x) + B", "A:has-text(x) > B", "A:has-text(x):not(.b)"), as in uBO and Brave.
+    const relative = (n, sel) => {
+      const t = sel.trimStart();
+      if (t[0] === '>' || (t !== sel && t[0] !== '+' && t[0] !== '~')) return Array.from(n.querySelectorAll(':scope ' + t));
+      const { comb, compound, rest } = splitRelative(sel);
+      if (!compound) return [];
+      let found = [];
+      if (comb === '+') {
+        const x = n.nextElementSibling;
+        if (x && x.matches(compound)) found.push(x);
+      } else if (comb === '~') {
+        for (let x = n.nextElementSibling; x; x = x.nextElementSibling) if (x.matches(compound)) found.push(x);
+      } else if (n.matches(compound)) {
+        found.push(n);
+      }
+      return rest.trim() ? found.flatMap((f) => relative(f, rest)) : found;
+    };
 
     const step = (nodes, op) => {
       const out = new Set();
@@ -175,13 +242,22 @@
             try { document.querySelectorAll(op.arg).forEach((n) => out.add(n)); } catch (e) {}
           } else {
             for (const n of nodes) {
-              try {
-                if (n.matches(op.arg)) out.add(n);
-                else n.querySelectorAll(op.arg).forEach((c) => out.add(c));
-              } catch (e) {}
+              try { relative(n, op.arg).forEach((c) => out.add(c)); } catch (e) {}
             }
           }
           break;
+        case 'matches-path': {
+          // Checked on every pass, so single-page apps changing route are followed.
+          if (textMatcher(op.arg)(location.pathname + location.search)) {
+            for (const n of nodes || [document.documentElement]) out.add(n);
+          }
+          break;
+        }
+        case 'matches-attr': {
+          const m = attrMatcher(op.arg);
+          for (const n of nodes || []) if (m(n)) out.add(n);
+          break;
+        }
         case 'has-text': {
           const m = textMatcher(op.arg);
           for (const n of nodes || []) if (m(n.textContent || '')) out.add(n);
