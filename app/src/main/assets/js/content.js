@@ -128,9 +128,18 @@
   // page's network requests; the rules themselves are the frame's own.
   const topUrl = isTop ? location.href
     : (location.ancestorOrigins && location.ancestorOrigins.length ? location.ancestorOrigins[location.ancestorOrigins.length - 1] + '/' : '');
+  // about:blank and srcdoc frames (ads written into friendly frames, editors, mail bodies) have no
+  // address of their own: they get the rules, exceptions and generichide of the page that made them.
+  const pageUrl = (() => {
+    if (/^https?:/i.test(location.href)) return location.href;
+    try {
+      for (let w = window; w !== w.parent;) { w = w.parent; if (/^https?:/i.test(w.location.href)) return w.location.href; }
+    } catch (e) {}
+    return location.ancestorOrigins && location.ancestorOrigins.length ? location.ancestorOrigins[0] + '/' : location.href;
+  })();
   let res = null;
   try {
-    const raw = B.cosmetic(location.href, topUrl);
+    const raw = B.cosmetic(pageUrl, topUrl);
     if (raw) res = JSON.parse(raw);
   } catch (e) { res = null; }
 
