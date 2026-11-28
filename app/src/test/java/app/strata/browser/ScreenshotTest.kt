@@ -274,10 +274,14 @@ class ScreenshotTest {
             .setDefaultColorSchemeParams(androidx.browser.customtabs.CustomTabColorSchemeParams.Builder().setToolbarColor(0xFF1F6FEB.toInt()).build())
             .setShowTitle(true)
             .build().intent.setData(android.net.Uri.parse("https://github.com/explore")).setPackage(app.packageName)
-        val activity = org.robolectric.Robolectric.buildActivity(CustomTabActivity::class.java, intent).setup().get()
+        val built = org.robolectric.Robolectric.buildActivity(CustomTabActivity::class.java, intent).setup()
+        val activity = built.get()
         app.engine.session(activity.controller.customTabStack.single()).title = "Explore GitHub"
-        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        // The activity recomposes on the compose rule's clock, which only the rule advances.
+        compose.waitForIdle()
+        compose.onNodeWithText("Explore GitHub").assertExists()
         activity.window.decorView.captureRoboImage("screenshots/custom-tab.png")
+        built.pause().stop().destroy()
     }
 
     @Test
