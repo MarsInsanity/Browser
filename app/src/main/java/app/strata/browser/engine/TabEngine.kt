@@ -269,6 +269,11 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         if (s.media.playing || prev.playing) s.lastPlayingAt = SystemClock.uptimeMillis()
         wv.syncMediaVisibility()
         if (s.media.playing) return
+        scheduleMediaRelease(s)
+    }
+
+    /** Unless something plays again by then, the page goes back to normal hidden behaviour after the grace period. */
+    private fun scheduleMediaRelease(s: TabSession) {
         main.postDelayed({
             val v = s.webView ?: return@postDelayed
             if (keepsPlaying(s)) return@postDelayed
@@ -741,8 +746,12 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             // pauses the video again straight away.
             s.lastPlayingAt = SystemClock.uptimeMillis()
             holdForMedia(s, wv, null)
+            // A hidden tab was paused, and WebView keeps a paused page hidden whatever the window says.
+            wv.onResume()
             wv.syncMediaVisibility()
             main.postDelayed({ evaluate(tabId, "window['${JsBridge.NAME}media'] && window['${JsBridge.NAME}media']('$cmd')") }, 120)
+            // If nothing starts playing, the page doesn't stay parked and visible.
+            scheduleMediaRelease(s)
             return
         }
         evaluate(tabId, "window['${JsBridge.NAME}media'] && window['${JsBridge.NAME}media']('$cmd')")

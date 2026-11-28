@@ -8,6 +8,7 @@ import app.strata.browser.engine.TabSession
 import app.strata.browser.engine.WindowHost
 import app.strata.browser.model.TabKind
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,6 +68,27 @@ class MediaTest {
         assertTrue("the page stays visible for the next track", keepsVisible(s))
         ShadowLooper.idleMainLooper(31, TimeUnit.SECONDS)
         assertFalse("and is let go once the grace period has passed", keepsVisible(s))
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun playFromTheNotificationThatNeverStartsLetsThePageGoAgain() {
+        val container = android.widget.FrameLayout(app)
+        val holder = android.widget.FrameLayout(app)
+        val host = host(holder)
+        app.engine.registerHost(host)
+        val s = loadedTab(host, container)
+        report(s, has = true, playing = true)
+        report(s, has = true, playing = false)
+        ShadowLooper.idleMainLooper(31, TimeUnit.SECONDS)
+        app.engine.detach(s.tabId, container)
+        assertNull("paused a while ago: the tab leaves the window", s.webView!!.parent)
+        app.engine.mediaCommand(s.tabId, "toggle")
+        assertTrue("Play parks the page so it can play hidden", s.webView!!.parent === holder)
+        assertTrue(keepsVisible(s))
+        ShadowLooper.idleMainLooper(31, TimeUnit.SECONDS)
+        assertNull("nothing started: hidden and paused again", s.webView!!.parent)
+        assertFalse(keepsVisible(s))
         app.engine.unregisterHost(host)
     }
 }
