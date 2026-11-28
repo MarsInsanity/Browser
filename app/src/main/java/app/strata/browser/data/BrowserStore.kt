@@ -49,7 +49,11 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         val loaded = runCatching {
             if (!file.baseFile.exists()) null
             else json.decodeFromString(SessionState.serializer(), file.readFully().decodeToString())
-        }.onFailure { Log.w(TAG, "Session restore failed", it) }.getOrNull()
+        }.onFailure {
+            Log.w(TAG, "Session restore failed", it)
+            // The next save replaces it with the seed Spaces: keep the user's Spaces and tabs somewhere.
+            runCatching { file.baseFile.copyTo(File(context.filesDir, "session.json.broken-${System.currentTimeMillis()}"), overwrite = true) }
+        }.getOrNull()
         val state = loaded ?: SessionState()
         return if (state.spaces.isEmpty()) seed(state) else sanitize(state)
     }
