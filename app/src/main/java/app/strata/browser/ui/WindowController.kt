@@ -592,15 +592,18 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     fun reopenClosed() {
         val space = currentSpace()
-        val last = app.history.lastArchived(space.id) ?: return
-        restoreArchived(last.id)
+        scope.launch { withContext(Dispatchers.IO) { app.history.lastArchived(space.id) }?.let { restoreArchived(it) } }
     }
 
+    /** An Archive row, looked up off the main thread (the Archive can hold many thousands). */
     fun restoreArchived(id: String) {
-        val item = app.history.archived(null, limit = 500).firstOrNull { it.id == id } ?: return
+        scope.launch { withContext(Dispatchers.IO) { app.history.archivedById(id) }?.let { restoreArchived(it) } }
+    }
+
+    private fun restoreArchived(item: app.strata.browser.data.ArchivedTab) {
         val space = store.current.space(item.spaceId) ?: currentSpace()
         val tab = store.openTab(space.id, item.url, TabKind.TEMP, title = item.title, nextToOpener = false)
-        app.history.removeArchived(id)
+        app.history.removeArchived(item.id)
         if (space.id != currentSpace().id) switchSpace(space.id)
         select(tab.id)
     }

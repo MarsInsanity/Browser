@@ -295,7 +295,20 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         }
     }
 
-    fun lastArchived(spaceId: String): ArchivedTab? = archived(spaceId, limit = 1).firstOrNull()
+    /** Not on the main thread: waits for the archive writes queued so far (a tab archived a moment ago is found). */
+    fun lastArchived(spaceId: String): ArchivedTab? { writer.submit {}.get(); return archived(spaceId, limit = 1).firstOrNull() }
+
+    /** One Archive row, however old (not on the main thread; waits for queued writes like [lastArchived]). */
+    fun archivedById(id: String): ArchivedTab? {
+        writer.submit {}.get()
+        return readableDatabase.rawQuery("SELECT id, storage_id, space_id, url, title, closed_at, tab_json FROM archive WHERE id=?", arrayOf(id)).use { c ->
+            if (!c.moveToFirst()) null
+            else ArchivedTab(
+                c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getLong(5),
+                c.getString(6)?.let { runCatching { json.decodeFromString(Tab.serializer(), it) }.getOrNull() },
+            )
+        }
+    }
 
     fun removeArchived(id: String) = writer.execute {
         writableDatabase.delete("archive", "id=?", arrayOf(id))

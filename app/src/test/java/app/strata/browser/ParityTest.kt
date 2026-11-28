@@ -451,4 +451,25 @@ class ParityTest {
         app.history.awaitWrites()
         assertTrue(app.history.archived(space.id).none { it.id == saved.id })
     }
+
+    @Test
+    fun anOldArchiveRowCanBeRestoredHoweverManyTabsWereArchivedSince() {
+        val store = app.store
+        val space = store.createSpace("Old archive", "🗄", store.current.spaces.first().theme)
+        val busy = store.createSpace("Busy", "🐝", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-archive-restore")
+        c.switchSpace(space.id)
+        val old = Tab(spaceId = space.id, url = "https://old.test/", title = "Old page")
+        app.history.archiveTab(old, space.storageId)
+        app.history.awaitWrites()
+        app.history.writableDatabase.execSQL("UPDATE archive SET closed_at=? WHERE id=?", arrayOf<Any>(System.currentTimeMillis() - 86_400_000L, old.id))
+        // Another Space archived more since than the lookup used to search.
+        repeat(510) { i -> app.history.archiveTab(Tab(spaceId = busy.id, url = "https://busy.test/$i", title = "Busy $i"), busy.storageId) }
+        c.restoreArchived(old.id)
+        val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        val deadline = System.currentTimeMillis() + 10_000
+        while (store.current.tabsIn(space.id).none { it.url == old.url } && System.currentTimeMillis() < deadline) { looper.idle(); Thread.sleep(10) }
+        val back = store.current.tabsIn(space.id).single { it.url == old.url }
+        assertEquals(back.id, c.selectedTabId(space.id))
+    }
 }
