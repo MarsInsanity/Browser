@@ -19,6 +19,7 @@ import app.strata.browser.model.BlockingLevel
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.components.HttpAuthField
 import app.strata.browser.util.Urls
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -868,5 +869,18 @@ class SiteCompatTest {
         org.junit.Assert.assertTrue(js, js.contains(".catch(") && js.contains("blobFailed") && js.contains("dlname"))
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun httpSignInFieldsAreTheSitesLoginForPasswordManagers() {
+        val user = HttpAuthField(app, "router.local", password = false)
+        val pass = HttpAuthField(app, "router.local", password = true)
+        assertEquals(true, user.autofillHints?.contains(android.view.View.AUTOFILL_HINT_USERNAME))
+        assertEquals(true, pass.autofillHints?.contains(android.view.View.AUTOFILL_HINT_PASSWORD))
+        assertEquals(android.view.View.IMPORTANT_FOR_AUTOFILL_YES, pass.importantForAutofill)
+        assertEquals(android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD, pass.inputType and android.text.InputType.TYPE_MASK_VARIATION)
+        val structure = RecordingStructure()
+        pass.onProvideAutofillStructure(structure, 0)
+        assertEquals("matched to the site, not to Strata", "router.local", structure.recordedDomain)
     }
 }

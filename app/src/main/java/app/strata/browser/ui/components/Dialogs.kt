@@ -34,10 +34,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
+import androidx.core.widget.doAfterTextChanged
 import app.strata.browser.engine.PagePrompt
 
 @Composable
@@ -158,18 +158,38 @@ fun PagePromptDialog(prompt: PagePrompt) {
         is PagePrompt.HttpAuth -> {
             var user by remember(prompt) { mutableStateOf("") }
             var pass by remember(prompt) { mutableStateOf("") }
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val submit = {
+                // Ends the autofill session, so the password manager can offer to save the login.
+                runCatching { context.getSystemService(android.view.autofill.AutofillManager::class.java)?.commit() }
+                prompt.onResult(user, pass)
+            }
+            val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
+            val hintColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
             AlertDialog(
                 onDismissRequest = { prompt.onResult(null, null) },
                 title = { Text("Sign in to ${prompt.host}") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (prompt.realm.isNotBlank()) Text(prompt.realm, style = MaterialTheme.typography.bodySmall)
-                        OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true)
-                        OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                        // Android views, not Compose fields (Compose autofill is off): password managers
+                        // fill these and save them as the site's login.
+                        androidx.compose.ui.viewinterop.AndroidView({
+                            HttpAuthField(it, prompt.host, password = false).apply {
+                                hint = "Username"; setTextColor(textColor); setHintTextColor(hintColor)
+                                doAfterTextChanged { e -> user = e?.toString().orEmpty() }
+                            }
+                        }, Modifier.fillMaxWidth())
+                        androidx.compose.ui.viewinterop.AndroidView({
+                            HttpAuthField(it, prompt.host, password = true).apply {
+                                hint = "Password"; setTextColor(textColor); setHintTextColor(hintColor)
+                                doAfterTextChanged { e -> pass = e?.toString().orEmpty() }
+                                setOnEditorActionListener { _, _, _ -> submit(); true } // Enter / Done signs in
+                            }
+                        }, Modifier.fillMaxWidth())
                     }
                 },
-                confirmButton = { TextButton(onClick = { prompt.onResult(user, pass) }) { Text("Sign In") } },
+                confirmButton = { TextButton(onClick = submit) { Text("Sign In") } },
                 dismissButton = { TextButton(onClick = { prompt.onResult(null, null) }) { Text("Cancel") } },
             )
         }
@@ -225,6 +245,26 @@ fun PagePromptDialog(prompt: PagePrompt) {
                 },
             )
         }
+    }
+}
+
+/**
+ * A sign-in field of an HTTP authentication prompt that Android autofill services (Bitwarden) see
+ * as [host]'s login: hints, and the site as the web domain, so they match the site, not Strata.
+ */
+class HttpAuthField(context: android.content.Context, private val host: String, password: Boolean) : android.widget.EditText(context) {
+    init {
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_YES
+        setAutofillHints(if (password) AUTOFILL_HINT_PASSWORD else AUTOFILL_HINT_USERNAME)
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or
+            if (password) android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD else android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        if (password) typeface = android.graphics.Typeface.DEFAULT
+        imeOptions = if (password) android.view.inputmethod.EditorInfo.IME_ACTION_DONE else android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
+    }
+
+    override fun onProvideAutofillStructure(structure: android.view.ViewStructure, flags: Int) {
+        super.onProvideAutofillStructure(structure, flags)
+        structure.setWebDomain(host)
     }
 }
 

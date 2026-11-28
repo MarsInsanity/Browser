@@ -84,4 +84,14 @@ class SiteCompatUiTest {
         compose.waitForIdle()
         org.junit.Assert.assertEquals("allow", c.app.history.siteSettings(c.currentSpace().storageId, "bank.example")["popups"])
     }
+
+    @Test
+    fun theHttpSignInDialogShowsItsFields() {
+        var answer: Pair<String?, String?>? = null
+        compose.setContent { PagePromptDialog(PagePrompt.HttpAuth("router.local", "Admin") { u, p -> answer = u to p }) }
+        compose.onNodeWithText("Sign in to router.local").assertExists()
+        compose.onNodeWithText("Sign In").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals("" to "", answer)
+    }
 }
