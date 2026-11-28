@@ -323,6 +323,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 val restored = restoreState(s.tabId)?.let { runCatching { wv.restoreState(it) }.getOrNull() }
                 if (restored == null || restored.size == 0) {
                     if (url != Urls.NEW_TAB) load(s, url)
+                } else {
+                    // Nothing is in the back/forward cache after a restore: the neighbouring entries
+                    // (also reached by page-initiated history.back()) load as fresh documents.
+                    prepareHistory(s, restored, (0 until restored.size).sortedBy { kotlin.math.abs(it - restored.currentIndex) }.take(RESTORED_ENTRIES))
                 }
             }
         }
@@ -559,11 +563,25 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.scriptlets[origin] = "$level|$generation" to handler // an empty bundle is remembered too
             if (handler != null && origin == own) added = true
         }
-        while (s.scriptlets.size > MAX_SCRIPTLET_ORIGINS) {
-            val oldest = s.scriptlets.keys.first()
+        // Least recently used first. Only live registrations count toward the cap: the many origins
+        // with empty bundles (siblings, mostly) must not push out the scriptlets of a site in the history.
+        while (s.scriptlets.values.count { it.second != null } > MAX_SCRIPTLET_ORIGINS) {
+            val oldest = s.scriptlets.entries.first { it.value.second != null }.key
             s.scriptlets.remove(oldest)?.second?.let { runCatching { it.remove() } }
         }
+        while (s.scriptlets.size > MAX_SCRIPTLET_ENTRIES) {
+            s.scriptlets.remove(s.scriptlets.keys.first())?.second?.let { runCatching { it.remove() } }
+        }
         return added
+    }
+
+    /** Registers scriptlets for the history entries at [indices], once per origin. */
+    private fun prepareHistory(s: TabSession, list: android.webkit.WebBackForwardList, indices: Iterable<Int>) {
+        val seen = HashSet<String>()
+        for (i in indices) {
+            val url = list.getItemAtIndex(i)?.url ?: continue
+            if (seen.add(Urls.originOf(url) ?: continue)) prepareScriptlets(s, url)
+        }
     }
 
     /**
@@ -816,17 +834,19 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun extraHeaders(): Map<String, String> =
         if (app.settings.current.doNotTrack) mapOf("DNT" to "1", "Sec-GPC" to "1") else emptyMap()
 
+    // Chromium skips entries added without a user gesture (client-side redirectors such as t.co), so
+    // the page Back or Forward shows can be a few entries away: register the next few.
     fun goBack(tabId: String) {
         val wv = sessions[tabId]?.webView ?: return
         val list = wv.copyBackForwardList()
-        if (list.currentIndex > 0) list.getItemAtIndex(list.currentIndex - 1)?.url?.let { prepareScriptlets(session(tabId), it) }
+        prepareHistory(session(tabId), list, (list.currentIndex - 1 downTo maxOf(0, list.currentIndex - HISTORY_STEP_ENTRIES)))
         if (wv.canGoBack()) wv.goBack()
     }
 
     fun goForward(tabId: String) {
         val wv = sessions[tabId]?.webView ?: return
         val list = wv.copyBackForwardList()
-        if (list.currentIndex < list.size - 1) list.getItemAtIndex(list.currentIndex + 1)?.url?.let { prepareScriptlets(session(tabId), it) }
+        prepareHistory(session(tabId), list, (list.currentIndex + 1..minOf(list.size - 1, list.currentIndex + HISTORY_STEP_ENTRIES)))
         if (wv.canGoForward()) wv.goForward()
     }
 
@@ -868,8 +888,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     fun goToHistoryIndex(tabId: String, index: Int) {
         val wv = sessions[tabId]?.webView ?: return
-        val current = wv.copyBackForwardList().currentIndex
-        wv.goBackOrForward(index - current)
+        val list = wv.copyBackForwardList()
+        prepareHistory(session(tabId), list, listOf(index))
+        wv.goBackOrForward(index - list.currentIndex)
     }
 
     fun evaluate(tabId: String, script: String, callback: ((String?) -> Unit)? = null) {
@@ -1635,6 +1656,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         private const val MEDIA_GRACE_MS = 30_000L
         private const val BLOCKER_WAIT_MS = 4000L
         private const val MAX_SCRIPTLET_ORIGINS = 24
+        private const val MAX_SCRIPTLET_ENTRIES = 96
+        private const val HISTORY_STEP_ENTRIES = 3
+        private const val RESTORED_ENTRIES = 4
         private const val BLOCKED_BADGE_DELAY_MS = 250L
         /** Stands in for a blocked page that was requested anyway (the Blocked notice covers it). */
         private val BLOCKED_PAGE = "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><title>Blocked</title>".toByteArray()
