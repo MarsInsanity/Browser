@@ -100,6 +100,8 @@ class StrataApp : Application() {
                 history.wipeStorage(sp.storageId)
             }
         }
+        // Photos and videos taken for uploads (private tabs' too): no page of an earlier process can use them.
+        Thread { runCatching { java.io.File(cacheDir, "captures").deleteRecursively() } }.apply { priority = Thread.MIN_PRIORITY }.start()
         // Custom Tabs don't survive the process: their pages and windows go (a recreated Custom
         // Tab reopens its link).
         store.current.tabs.filter { it.hidden }.map { it.id }.toSet().takeIf { it.isNotEmpty() }?.let { store.removeTabs(it) }
