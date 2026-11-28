@@ -708,6 +708,16 @@ class SiteCompatTest {
         assertEquals(false, client.shouldOverrideUrlLoading(wv, request("http://old.example/page", redirect = true, gesture = true)))
         assertEquals("and later links aren't upgraded again", false, client.shouldOverrideUrlLoading(wv, request("http://old.example/other", redirect = false, gesture = true)))
 
+        // An upgraded address whose certificate is bad: its http:// page, without a warning.
+        assertEquals(true, client.shouldOverrideUrlLoading(wv, request("http://intranet.example/", redirect = false, gesture = true)))
+        val handler = sslHandler()
+        @Suppress("DEPRECATION") val cert = android.net.http.SslCertificate("x", "x", "2020-01-01", "2021-01-01")
+        @Suppress("DEPRECATION") client.onReceivedSslError(wv, handler, android.net.http.SslError(android.net.http.SslError.SSL_IDMISMATCH, cert, "https://intranet.example/"))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(true, shadowOf(handler).wasCancelCalled())
+        assertNull(app.engine.session(tab.id).prompt)
+        assertEquals("http://intranet.example/", shadowOf(wv).lastLoadedUrl)
+
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
         app.settings.update { it.copy(httpsUpgrade = false) }
