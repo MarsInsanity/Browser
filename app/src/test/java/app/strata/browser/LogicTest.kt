@@ -453,4 +453,15 @@ class LogicTest {
             app.strata.browser.ui.theme.SystemPalette.set(app.strata.browser.ui.theme.SystemPalette.BASELINE, isDynamic = false)
         }
     }
+    @Test
+    fun typedTabAddressesAreWebAddressesNotSearches() {
+        val u = app.strata.browser.util.Urls
+        assertEquals("https://portal.example.com/sso?app=payroll", u.address("  portal.example.com/sso?app=payroll "))
+        assertEquals("https://github.com/login?return_to=%2Fsettings", u.address("https://github.com/login?return_to=%2Fsettings"))
+        assertEquals("http://localhost:8080/admin", u.address("localhost:8080/admin"))
+        assertNull(u.address(""))
+        assertNull(u.address("payroll login"))
+        assertNull(u.address("javascript:alert(1)"))
+        assertNull(u.address("mailto:someone@example.com"))
+    }
 }

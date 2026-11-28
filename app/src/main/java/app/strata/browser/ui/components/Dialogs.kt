@@ -86,22 +86,41 @@ fun ConfirmDialog(
 }
 
 @Composable
-fun TextInputDialog(title: String, initial: String, label: String = "Name", confirm: String = "Save", onDismiss: () -> Unit, onSave: (String) -> Unit) {
+fun TextInputDialog(
+    title: String,
+    initial: String,
+    label: String = "Name",
+    confirm: String = "Save",
+    onDismiss: () -> Unit,
+    /** Shown under the field; replaced by the error while there is one. */
+    supporting: String? = null,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    /** An error message for input that can't be saved, or null. */
+    validate: (String) -> String? = { null },
+    onSave: (String) -> Unit,
+) {
     var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
+    var error by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    fun save() {
+        error = validate(value.text)
+        if (error == null) { onSave(value.text); onDismiss() }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             OutlinedTextField(
-                value, { value = it }, label = { Text(label) }, singleLine = true,
+                value, { value = it; error = null }, label = { Text(label) }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onSave(value.text); onDismiss() }),
+                isError = error != null,
+                supportingText = (error ?: supporting)?.let { t -> { Text(t) } },
+                keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Done, autoCorrectEnabled = keyboardType == KeyboardType.Text),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { save() }),
             )
         },
-        confirmButton = { TextButton(onClick = { onSave(value.text); onDismiss() }) { Text(confirm) } },
+        confirmButton = { TextButton(onClick = { save() }) { Text(confirm) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

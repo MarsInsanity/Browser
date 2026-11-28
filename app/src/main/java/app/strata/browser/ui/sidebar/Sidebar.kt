@@ -819,9 +819,13 @@ fun TabMenu(c: WindowController, tab: Tab, expanded: Boolean, onDismiss: () -> U
             // As in Zen: always offered on a pin. Goes back to the pinned address with fresh history.
             MenuEntry("Reset Pinned Tab", Icons.Rounded.RestartAlt, onClick = act { c.resetPinnedTab(tab.id) })
             if (away) MenuEntry("Replace Pinned URL with Current", Icons.Rounded.Update, onClick = act { c.store.setHomeUrl(tab.id, currentUrl) })
-        } else if (tab.kind == TabKind.SAVED && away) {
-            MenuEntry("Return to Saved URL", Icons.Rounded.Home, onClick = act { tab.homeUrl?.let { c.engine.load(tab.id, it) } })
-            MenuEntry("Replace with Current URL", Icons.Rounded.Update, onClick = act { c.store.setHomeUrl(tab.id, currentUrl) })
+            MenuEntry("Edit Pinned URL…", Icons.Rounded.InsertLink, onClick = act { c.editUrlTabId = tab.id })
+        } else if (tab.kind == TabKind.SAVED) {
+            if (away) {
+                MenuEntry("Return to Saved URL", Icons.Rounded.Home, onClick = act { tab.homeUrl?.let { c.engine.load(tab.id, it) } })
+                MenuEntry("Replace with Current URL", Icons.Rounded.Update, onClick = act { c.store.setHomeUrl(tab.id, currentUrl) })
+            }
+            MenuEntry("Edit Saved URL…", Icons.Rounded.InsertLink, onClick = act { c.editUrlTabId = tab.id })
         }
         if (session.audioMuted) MenuEntry("Unmute Tab", Icons.Rounded.VolumeUp, onClick = act { c.engine.setMuted(tab.id, false) })
         else MenuEntry("Mute Tab", Icons.Rounded.VolumeOff, onClick = act { c.engine.setMuted(tab.id, true) })

@@ -64,6 +64,7 @@ import app.strata.browser.data.SidebarEdge
 import app.strata.browser.ui.command.CommandPalette
 import app.strata.browser.ui.compact.CompactLayout
 import app.strata.browser.ui.components.TextInputDialog
+import app.strata.browser.util.Urls
 import app.strata.browser.ui.components.browserClickable
 import androidx.compose.material.icons.rounded.Lock
 import app.strata.browser.ui.overlays.PageContextMenu
@@ -130,6 +131,7 @@ fun BrowserScreen(c: WindowController) {
                 SyncDialog(c)
                 app.strata.browser.ui.overlays.WindowsDialog(c)
                 RenameDialog(c)
+                TabUrlDialog(c)
                 LockedOverlay(c)
                 NoticeBar(c, Modifier.align(Alignment.BottomCenter))
                 FullscreenLayer(c)
@@ -338,6 +340,22 @@ private fun RenameDialog(c: WindowController) {
             TextInputDialog("Rename Space", space.name, onDismiss = { c.renameTarget = null }) { v -> c.store.updateSpace(space.id) { it.copy(name = v.ifBlank { "Space" }) } }
         }
     }
+}
+
+/** Typing in the address a pinned or saved tab opens and resets to. */
+@Composable
+private fun TabUrlDialog(c: WindowController) {
+    val tab = c.editUrlTabId?.let { c.store.current.tab(it) } ?: return
+    val pinned = tab.kind == app.strata.browser.model.TabKind.PIN
+    TextInputDialog(
+        if (pinned) "Edit Pinned URL" else "Edit Saved URL",
+        tab.homeUrl ?: tab.url,
+        label = "URL",
+        onDismiss = { c.editUrlTabId = null },
+        supporting = "Where this tab opens and goes back to. Paste the full link, even one that redirects to a sign-in page.",
+        keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
+        validate = { if (Urls.address(it) == null) "Enter a web address, like example.com/app" else null },
+    ) { input -> Urls.address(input)?.let { c.setTabHomeUrl(tab.id, it) } }
 }
 
 /** A locked Space hides its tabs until the device owner authenticates. */

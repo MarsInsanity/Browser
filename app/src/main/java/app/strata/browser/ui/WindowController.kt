@@ -93,6 +93,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
     /** The floating sidebar was opened on purpose (edge handle tap or swipe), not by hovering: it stays until dismissed. */
     var floatingSticky by mutableStateOf(false)
     var renameTarget by mutableStateOf<MenuTarget?>(null)
+    /** The pinned or saved tab whose own address is being typed in. */
+    var editUrlTabId by mutableStateOf<String?>(null)
     var notice by mutableStateOf<Notice?>(null)
     var compact by mutableStateOf(false)
     /** A freeform / floating window (smaller than the screen both ways): HyperOS and other systems
@@ -451,6 +453,21 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     fun pin(tabId: String) = store.moveTab(tabId, TabKind.PIN, null)
     fun unpin(tabId: String) = store.moveTab(tabId, TabKind.SAVED, null)
+
+    /**
+     * Sets the address a pinned or saved tab opens and resets to, typed in by hand: for pages that
+     * redirect straight to a generic sign-in page, whose own address is what's worth keeping. A
+     * loaded tab stays on its page; an unloaded one opens the new address next time.
+     */
+    fun setTabHomeUrl(tabId: String, url: String) {
+        val tab = store.current.tab(tabId) ?: return
+        if (tab.kind == TabKind.TEMP) return
+        store.setHomeUrl(tabId, url)
+        if (!engine.isLoaded(tabId)) {
+            store.updateTab(tabId) { it.copy(url = url) }
+            engine.resetToHome(tabId)
+        }
+    }
 
     /** Zen's "Reset Pinned Tab": back to the pinned address, with its history cleared. */
     fun resetPinnedTab(tabId: String) {

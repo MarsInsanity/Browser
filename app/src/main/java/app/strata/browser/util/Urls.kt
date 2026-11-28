@@ -32,6 +32,19 @@ object Urls {
         return searchUrl(text, searchTemplate)
     }
 
+    /**
+     * What the user typed as a tab's own address (a pinned or saved tab's URL): a web address,
+     * with https:// added when left out, or null when it is empty or would be a search.
+     */
+    fun address(input: String): String? {
+        val text = input.trim()
+        if (text.isEmpty() || text.startsWith("javascript:", ignoreCase = true)) return null
+        val url = fixup(text, "$INTERNAL_SCHEME:search?q=%s")
+        if (url.startsWith("$INTERNAL_SCHEME:search?")) return null
+        val scheme = url.substringBefore(':').lowercase(Locale.ROOT)
+        return url.takeIf { scheme in setOf("http", "https", "file", "about", INTERNAL_SCHEME) }
+    }
+
     private fun withScheme(text: String): String {
         val host = text.substringBefore('/').substringBefore(':').lowercase(Locale.ROOT)
         val local = host == "localhost" || host.endsWith(".local") || host.startsWith("127.") || host.startsWith("192.168.") ||

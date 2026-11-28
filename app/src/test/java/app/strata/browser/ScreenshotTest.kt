@@ -17,6 +17,8 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeRight
@@ -553,6 +555,39 @@ class ScreenshotTest {
         } finally {
             strata.settings.update { it.copy(themeMode = ThemeMode.SYSTEM) }
         }
+    }
+
+    @Test
+    fun pinnedTabUrlCanBeTypedIn() {
+        val c = seeded()
+        val pin = c.store.current.tabs.first { it.title == "Calendar" && it.kind == TabKind.PIN }
+        compose.setContent { BrowserScreen(c) }
+        fun openDialog() {
+            compose.onNodeWithContentDescription("Calendar").performMouseInput { rightClick() }
+            compose.waitForIdle()
+            compose.onNodeWithText("Edit Pinned URL…").performClick()
+            compose.waitForIdle()
+        }
+        openDialog()
+        val field = compose.onNode(androidx.compose.ui.test.hasSetTextAction())
+        field.assertTextContains("https://calendar.google.com")
+        // Not an address: says so and keeps the dialog open.
+        field.performTextReplacement("calendar for work")
+        compose.onNodeWithText("Save").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Enter a web address, like example.com/app").assertExists()
+        org.junit.Assert.assertEquals("https://calendar.google.com", c.store.current.tab(pin.id)!!.homeUrl)
+        // A deep link that would redirect to a generic sign-in page; https:// is added.
+        field.performTextReplacement("calendar.google.com/calendar/u/1/r/week")
+        compose.onNodeWithText("Save").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Edit Pinned URL").assertCountEquals(0)
+        val tab = c.store.current.tab(pin.id)!!
+        org.junit.Assert.assertEquals("https://calendar.google.com/calendar/u/1/r/week", tab.homeUrl)
+        // Not loaded: it opens the new address next time.
+        org.junit.Assert.assertEquals("https://calendar.google.com/calendar/u/1/r/week", tab.url)
+        openDialog()
+        compose.onRoot().captureRoboImage("screenshots/wide-edit-pinned-url.png")
     }
 
     @Test
