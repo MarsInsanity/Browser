@@ -18,6 +18,9 @@ env:
   # Pushes to these branches publish a GitHub Release (what Obtainium installs).
   RELEASE_BRANCHES: 'main claude/zealous-pasteur-a2pnzh'
   NDK_VERSION: '28.2.13676358'
+  # The unattended weekly release builds with these, not whatever is newest; bump them on purpose.
+  RUST_TOOLCHAIN: '1.97.0'
+  CARGO_NDK_VERSION: '4.1.2'
 
 jobs:
   build:
@@ -51,7 +54,8 @@ jobs:
 
       - name: Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -59,7 +63,7 @@ jobs:
           workspaces: rust/adblock-jni
 
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked || cargo install cargo-ndk
+        run: cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
 
       - uses: actions/setup-node@v4
         with:

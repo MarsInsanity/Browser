@@ -49,6 +49,6 @@ fi
 git -C "$UBO" sparse-checkout set --no-cone /src/js/resources/ /src/web_accessible_resources/ "/src/js/*.js"
 git -C "$UBO" pull --ff-only -q || true
 curl -fsSL --retry 3 -o "$WORK/brave-resources.json" "$GH/brave/adblock-resources/master/dist/resources.json" || true
-(cd "$ROOT/scripts" && [ -d node_modules/acorn ] || npm install --no-audit --no-fund --silent)
+(cd "$ROOT/scripts" && [ -d node_modules/acorn ] || npm ci --no-audit --no-fund --silent)
 node "$ROOT/scripts/build-ubo-resources.mjs" "$UBO" "$OUT/resources.json" "$WORK/brave-resources.json"
 date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/VERSION"
