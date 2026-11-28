@@ -44,10 +44,17 @@ import app.strata.browser.StrataApp
 import app.strata.browser.util.Urls
 import kotlinx.coroutines.withTimeoutOrNull
 
+/** Receives a drag that started on a sidebar item. Positions are relative to the item. */
+interface DragHandler {
+    fun onStart(position: Offset)
+    fun onMove(delta: Offset)
+    fun onEnd(cancelled: Boolean)
+}
+
 /**
  * Click handling for sidebar items and chrome: tap, long press (touch), right click (mouse or
- * trackpad two-finger click), and middle click. Long press and secondary click both open the
- * item's context menu at the pointer position.
+ * trackpad two-finger click), middle click and double click. With [onDrag], a touch long press
+ * arms a drag (moving drags, releasing opens the context menu) and a mouse press-and-move drags.
  */
 fun Modifier.browserClickable(
     onClick: () -> Unit,
@@ -55,14 +62,16 @@ fun Modifier.browserClickable(
     onMiddleClick: (() -> Unit)? = null,
     onDoubleClick: (() -> Unit)? = null,
     label: String? = null,
+    onDrag: DragHandler? = null,
 ): Modifier = this
     .pointerHoverIcon(PointerIcon.Hand)
     .semantics {
         role = Role.Button
         if (label != null) contentDescription = label
     }
-    .pointerInput(onClick, onContextMenu, onMiddleClick, onDoubleClick) {
+    .pointerInput(onClick, onContextMenu, onMiddleClick, onDoubleClick, onDrag) {
         val longPress = viewConfiguration.longPressTimeoutMillis
+        val slop = viewConfiguration.touchSlop
         var lastTap = 0L
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
@@ -78,39 +87,84 @@ fun Modifier.browserClickable(
                 return@awaitEachGesture
             }
             val isMouse = down.type == PointerType.Mouse
-            var moved = false
-            val up = withTimeoutOrNull(if (isMouse || onContextMenu == null) Long.MAX_VALUE / 2 else longPress) {
+            val waitsForLongPress = !isMouse && (onContextMenu != null || onDrag != null)
+            var phase = PHASE_TIMEOUT
+            var up: androidx.compose.ui.input.pointer.PointerInputChange? = null
+            withTimeoutOrNull(if (waitsForLongPress) longPress else Long.MAX_VALUE / 2) {
                 while (true) {
                     val e = awaitPointerEvent()
-                    val change = e.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull null
-                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
-                    if (!change.pressed) return@withTimeoutOrNull change
+                    val ch = e.changes.firstOrNull { it.id == down.id }
+                    if (ch == null) { phase = PHASE_CANCEL; break }
+                    if (!ch.pressed) { phase = PHASE_UP; up = ch; break }
+                    if ((ch.position - down.position).getDistance() > slop) {
+                        if (isMouse && onDrag != null) ch.consume()
+                        phase = PHASE_MOVED
+                        break
+                    }
                 }
-                @Suppress("UNREACHABLE_CODE") null
             }
-            if (up == null) {
-                if (!moved && onContextMenu != null && !isMouse) onContextMenu(down.position)
-                return@awaitEachGesture
+
+            suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.dragLoop(handler: DragHandler, from: Offset) {
+                handler.onStart(from)
+                while (true) {
+                    val e = awaitPointerEvent()
+                    val ch = e.changes.firstOrNull { it.id == down.id }
+                    if (ch == null) { handler.onEnd(cancelled = true); return }
+                    if (!ch.pressed) { ch.consume(); handler.onEnd(cancelled = false); return }
+                    val delta = ch.position - ch.previousPosition
+                    if (delta != Offset.Zero) handler.onMove(delta)
+                    ch.consume()
+                }
             }
-            if (moved) return@awaitEachGesture
-            up.consume()
-            val now = up.uptimeMillis
-            if (onDoubleClick != null && now - lastTap < 300) {
-                lastTap = 0
-                onDoubleClick()
-            } else {
-                lastTap = now
-                onClick()
+
+            when (phase) {
+                PHASE_CANCEL -> return@awaitEachGesture
+                PHASE_UP -> {
+                    val change = up ?: return@awaitEachGesture
+                    change.consume()
+                    val now = change.uptimeMillis
+                    if (onDoubleClick != null && now - lastTap < 300) {
+                        lastTap = 0
+                        onDoubleClick()
+                    } else {
+                        lastTap = now
+                        onClick()
+                    }
+                }
+                PHASE_MOVED -> if (isMouse && onDrag != null) dragLoop(onDrag, down.position)
+                PHASE_TIMEOUT -> {
+                    if (onDrag == null) {
+                        onContextMenu?.invoke(down.position)
+                        return@awaitEachGesture
+                    }
+                    // Armed: moving starts a drag, lifting opens the menu.
+                    while (true) {
+                        val e = awaitPointerEvent()
+                        val ch = e.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                        if (!ch.pressed) { ch.consume(); onContextMenu?.invoke(down.position); return@awaitEachGesture }
+                        if ((ch.position - down.position).getDistance() > slop) {
+                            ch.consume()
+                            dragLoop(onDrag, down.position)
+                            return@awaitEachGesture
+                        }
+                    }
+                }
             }
         }
     }
+
+private const val PHASE_TIMEOUT = 0
+private const val PHASE_UP = 1
+private const val PHASE_MOVED = 2
+private const val PHASE_CANCEL = 3
 
 /** Favicon with a letter-tile fallback tinted with [tint]. */
 @Composable
 fun Favicon(url: String?, bitmap: Bitmap?, size: Dp, tint: Color, modifier: Modifier = Modifier, corner: Dp = size * 0.2f) {
     val app = StrataApp.instance
     val version = app.favicons.version.intValue
-    val icon = bitmap ?: remember(url, version) { app.favicons.get(url) }
+    val icon = bitmap ?: remember(url, version) { app.favicons.memory(url) }
+    if (icon == null) androidx.compose.runtime.LaunchedEffect(url) { app.favicons.ensureLoaded(url) }
     if (icon != null) {
         val image = remember(icon) { icon.asImageBitmap() }
         Image(image, contentDescription = null, modifier = modifier.size(size).clip(RoundedCornerShape(corner)))

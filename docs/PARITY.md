@@ -20,7 +20,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Archive with reasons, restore, retention [1.9] | ✅ | Close/clear/cleanup → Archive; restore; per-Space cleanup 12h/24h/7d/30d/Never; retention. Reason filters pending. |
 | Keep Loaded [4.8] | ✅ | Exempt from memory unloading. |
 | Clear / Clear All with undo [4.8] | ✅ | |
-| Drag and drop reordering [4.10] | ⏳ | Menus cover moves today (Move to Folder/Space, Pin, Save, Split). Drag reorder and drag-to-split are the next big UX item. |
+| Drag and drop reordering [4.10] | 🟡 | Long-press-drag (touch) or press-drag (mouse): reorder tabs and folders, move across the divider, file into folders, drop on a tab to make a folder, drop on the pins to pin. Drag onto the page for Split View, onto the Space picker, and pin reordering ⏳. |
 | Multi-select batch actions | ⏳ | |
 
 ## Chrome and layout

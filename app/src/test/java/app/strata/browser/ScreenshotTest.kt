@@ -3,6 +3,8 @@ package app.strata.browser
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.model.TabKind
@@ -75,6 +77,36 @@ class ScreenshotTest {
         c.switchSpace(c.store.current.orderedSpaces()[1].id)
         compose.setContent { BrowserScreen(c) }
         compose.onRoot().captureRoboImage("screenshots/wide-work-space.png")
+    }
+
+    @Test
+    fun dragTabToPinsAndIntoFolder() {
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        val tab = c.store.current.tabs.first { it.title.startsWith("Coroutines") }
+        compose.onNodeWithContentDescription(tab.displayTitle).performTouchInput {
+            down(center)
+            advanceEventTime(800)
+            repeat(20) { moveBy(androidx.compose.ui.geometry.Offset(0f, -22f)) ; advanceEventTime(16) }
+            up()
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(app.strata.browser.model.TabKind.PIN, c.store.current.tab(tab.id)!!.kind)
+
+        // Drag a saved tab onto a folder row: it is filed inside.
+        val saved = c.store.current.tabs.first { it.title.startsWith("Android") }
+        val folder = c.store.current.folders.first { it.name == "Weekend trip" }
+        val from = compose.onNodeWithContentDescription(saved.displayTitle).fetchSemanticsNode().boundsInRoot.center
+        val to = compose.onNodeWithContentDescription(folder.name).fetchSemanticsNode().boundsInRoot.center
+        val dy = (to.y - from.y) / 10f
+        compose.onNodeWithContentDescription(saved.displayTitle).performTouchInput {
+            down(center)
+            advanceEventTime(800)
+            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(0f, dy)); advanceEventTime(16) }
+            up()
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(folder.id, c.store.current.tab(saved.id)!!.folderId)
     }
 
     @Test

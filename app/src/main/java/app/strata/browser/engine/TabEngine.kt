@@ -119,7 +119,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             app.store.current.tab(tabId)?.let { t ->
                 s.url = t.url
                 s.title = t.displayTitle
-                s.favicon = app.favicons.get(t.url)
+                s.favicon = app.favicons.memory(t.url)
                 s.zoom = t.zoom ?: app.settings.current.defaultZoom
             }
         }
@@ -852,7 +852,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.levelCache = levelFor(s.tabId, url)
             s.loading = true
             s.find = null
-            s.favicon = app.favicons.get(url) ?: favicon
+            s.favicon = app.favicons.memory(url) ?: favicon
             s.certificate = null
             if (!docStartSupported) {
                 // Old WebView: inject as early as we can (after commit).
