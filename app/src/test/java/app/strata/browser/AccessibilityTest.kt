@@ -230,7 +230,7 @@ class AccessibilityTest {
         // Below 720dp the first screen is only the list of pages.
         org.robolectric.RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
         compose.setContent { SettingsRoot(app, null) {} }
-        val general = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.RequestFocus) and hasAnyDescendant(hasText("Browsing and startup")))
+        val general = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.RequestFocus) and hasText("Browsing and startup"))
         general.performSemanticsAction(SemanticsActions.RequestFocus)
         general.assertIsFocused()
         general.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
@@ -356,6 +356,32 @@ class AccessibilityTest {
         c.siteControls = true
         compose.setContent { BrowserScreen(c) }
         compose.onNode(androidx.compose.ui.test.hasContentDescription("Reset zoom") and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "125%"))
+            .assertHasClickAction()
+    }
+
+    @Test
+    fun eachControlIsReadAsOneStop() {
+        val c = WindowController(app, "a11y-merge")
+        app.store.openTab(c.currentSpace().id, "https://example.org/", TabKind.TEMP, title = "Example page")
+        compose.setContent { BrowserScreen(c) }
+        // A tab row is one node with its title; the favicon's fallback letter isn't read with it.
+        val row = compose.onNodeWithContentDescription("Example page").fetchSemanticsNode().config
+        org.junit.Assert.assertTrue(row[SemanticsProperties.Text].any { it.text == "Example page" })
+        org.junit.Assert.assertTrue(row[SemanticsProperties.Text].none { it.text == "E" })
+        // A chrome button says its name once, not again for its icon.
+        assertEquals(listOf("Settings"), compose.onNodeWithContentDescription("Settings").fetchSemanticsNode().config[SemanticsProperties.ContentDescription])
+    }
+
+    @Test
+    fun theCompactTabsButtonSaysHowManyTabsAreOpen() {
+        org.robolectric.RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = WindowController(app, "a11y-tab-count")
+        val space = c.currentSpace().id
+        app.store.openTab(space, "https://example.org/", TabKind.TEMP, title = "Example page")
+        val open = app.store.current.tabsIn(space).count { it.kind == TabKind.TEMP }
+        compose.setContent { BrowserScreen(c) }
+        // It used to be read as a bare number: the count was the only text in it.
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Tabs") and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "$open open"))
             .assertHasClickAction()
     }
 

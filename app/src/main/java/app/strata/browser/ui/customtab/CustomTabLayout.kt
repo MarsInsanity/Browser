@@ -141,7 +141,7 @@ private fun Toolbar(c: WindowController, cfg: CustomTabConfig, session: app.stra
         val close = cfg.closeIcon
         if (close != null) {
             Box(Modifier.size(44.dp).browserClickable({ c.activity?.finish() }, label = "Close"), contentAlignment = Alignment.Center) {
-                Image(remember(close) { close.asImageBitmap() }, "Close", Modifier.size(24.dp))
+                Image(remember(close) { close.asImageBitmap() }, null, Modifier.size(24.dp))
             }
         } else {
             ChromeButton(Icons.Rounded.Close, "Close", { c.activity?.finish() }, size = 44.dp, iconSize = 22.dp)
@@ -165,7 +165,7 @@ private fun Toolbar(c: WindowController, cfg: CustomTabConfig, session: app.stra
         cfg.actionButton?.let { action ->
             val icon = action.icon
             Box(Modifier.size(44.dp).browserClickable({ c.activity?.sendCustomTabAction(action, url) }, label = action.label), contentAlignment = Alignment.Center) {
-                if (icon != null) Image(remember(icon) { icon.asImageBitmap() }, action.label, Modifier.size(24.dp))
+                if (icon != null) Image(remember(icon) { icon.asImageBitmap() }, null, Modifier.size(24.dp))
                 else Text(action.label.take(2), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }

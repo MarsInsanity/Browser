@@ -98,6 +98,8 @@ import app.strata.browser.util.Urls
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.key
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.graphics.graphicsLayer
@@ -157,7 +159,8 @@ private fun NavStrip(c: WindowController) {
         Spacer(Modifier.weight(1f))
         if (s != null && s.blocked > 0) {
             Row(
-                Modifier.clip(RoundedCornerShape(12.dp)).browserClickable({ c.siteControls = true }).padding(horizontal = 8.dp, vertical = 6.dp),
+                Modifier.clip(RoundedCornerShape(12.dp)).browserClickable({ c.siteControls = true }, label = "Site controls", state = "${s.blocked} ads and trackers blocked")
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.Shield, null, Modifier.size(15.dp), tint = LocalSpaceColors.current.accent)
@@ -354,7 +357,7 @@ fun SpaceSwitcher(c: WindowController, state: SessionState, modifier: Modifier =
             Box(
                 Modifier.height(38.dp).width(44.dp).clip(segmentShape).browserClickable({ c.newSpaceDialog = true }, label = "New Space"),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.Add, "New Space", Modifier.size(20.dp), tint = colors.contentSecondary) }
+            ) { Icon(Icons.Rounded.Add, null, Modifier.size(20.dp), tint = colors.contentSecondary) }
         }
     }
 }
@@ -655,7 +658,8 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
                 Text("/", color = ink.copy(alpha = 0.45f), fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(end = 4.dp).browserClickable({ c.select(tab.id) }, onDoubleClick = {
                         tab.homeUrl?.let { c.engine.load(tab.id, it, c.activity) }
-                    }))
+                    // A shortcut for the row and for Return to Saved URL in its menu: not a second stop.
+                    }).semantics { hideFromAccessibility() })
             }
             val title = tab.customTitle?.takeIf { it.isNotBlank() } ?: session.title.ifBlank { tab.displayTitle }.ifBlank { "New Tab" }
             Text(

@@ -289,7 +289,7 @@ private fun CompactToolbar(c: WindowController, swipe: TabSwipe, sheet: TabSheet
             var newMenu by remember { mutableStateOf(false) }
             Box(Modifier.clip(RoundedCornerShape(24.dp)).background(colors.content.copy(alpha = 0.10f)).padding(2.dp)) {
                 Box(
-                    Modifier.size(44.dp).browserClickable({ c.tabViewer = true }, onContextMenu = { newMenu = true }, label = "Tabs"),
+                    Modifier.size(44.dp).browserClickable({ c.tabViewer = true }, onContextMenu = { newMenu = true }, label = "Tabs", state = "$count open"),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Rounded.CropSquare, null, Modifier.size(22.dp))

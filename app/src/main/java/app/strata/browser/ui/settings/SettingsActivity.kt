@@ -183,7 +183,7 @@ internal fun SettingsRoot(app: StrataApp, start: Page?, onClose: () -> Unit) {
 private fun TopBar(title: String, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).browserClickable(onBack, label = "Back", keyboard = true), contentAlignment = Alignment.Center) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, null)
         }
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
     }

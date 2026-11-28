@@ -50,6 +50,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
@@ -103,7 +104,9 @@ fun Modifier.browserClickable(
     state: String? = null,
 ): Modifier = this
     .pointerHoverIcon(PointerIcon.Hand)
-    .semantics {
+    // One node per control: its label, texts and icons are read together (a nested
+    // browserClickable, like a row's close button, stays its own node).
+    .semantics(mergeDescendants = true) {
         role = Role.Button
         if (label != null) contentDescription = label
         if (state != null) stateDescription = state
@@ -318,7 +321,8 @@ fun Favicon(url: String?, bitmap: Bitmap?, size: Dp, tint: Color, modifier: Modi
             contentAlignment = Alignment.Center,
         ) {
             // White on dark tints, dark ink on light ones (Harbor, Sunset, Ocean, Orchid…).
-            Text(letter, maxLines = 1, softWrap = false, style = tileGlyphStyle(size * 0.55f, SpaceThemes.inkOn(tint)))
+            // Decorative, like the icon it stands in for: kept out of the row or button around it.
+            Text(letter, Modifier.semantics(mergeDescendants = true) { hideFromAccessibility() }, maxLines = 1, softWrap = false, style = tileGlyphStyle(size * 0.55f, SpaceThemes.inkOn(tint)))
         }
     }
 }
@@ -372,7 +376,8 @@ fun ChromeButton(
             .then(if (enabled) Modifier.browserClickable(onClick, onLongPress, label = label) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = label, tint = tint.copy(alpha = if (enabled) 1f else 0.35f), modifier = Modifier.size(iconSize))
+        // The button carries the label; the icon would be read again as an image.
+        Icon(icon, contentDescription = if (enabled) null else label, tint = tint.copy(alpha = if (enabled) 1f else 0.35f), modifier = Modifier.size(iconSize))
     }
 }
 

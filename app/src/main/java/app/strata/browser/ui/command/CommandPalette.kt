@@ -477,7 +477,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
                         )
                     }
                     if (query.isNotEmpty()) {
-                        Icon(Icons.Rounded.Cancel, "Clear", Modifier.size(20.dp).browserClickable({ field = TextFieldValue("") }), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Rounded.Cancel, null, Modifier.size(20.dp).browserClickable({ field = TextFieldValue("") }, label = "Clear"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 if (flat.isNotEmpty()) {
