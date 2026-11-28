@@ -545,6 +545,29 @@ class ParityTest {
         assertTrue(row >= 0 && items.any { it is SidebarItem.TabRow && it.tab.id == a.id })
     }
 
+    @Test
+    fun undoingACloseBringsTheTabBackIntoItsFolder() {
+        val store = app.store
+        val space = store.createSpace("Close undo", "↩️", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-close-undo")
+        c.switchSpace(space.id)
+        val folder = store.createFolder(space.id, "Research").also { f -> store.updateFolder(f.id) { it.copy(saved = false) } }
+        store.openTab(space.id, "https://top.test/", TabKind.TEMP, title = "Top")
+        val page = store.openTab(space.id, "https://page.test/", TabKind.TEMP, title = "Page", folderId = folder.id)
+        c.select(page.id)
+        val before = store.current.tab(page.id)!!
+        c.close(page.id)
+        // The folder of open tabs went with its last tab.
+        assertNull(store.current.folder(folder.id))
+        c.notice!!.action!!.invoke()
+        // The same tab, in its folder and place (not a new tab at the top of Current), shown again.
+        assertEquals(before.copy(lastActiveAt = 0), store.current.tab(page.id)!!.copy(lastActiveAt = 0))
+        assertTrue(store.current.folder(folder.id) != null)
+        assertEquals(page.id, c.selectedTabId(space.id))
+        app.history.awaitWrites()
+        assertTrue(app.history.archived(space.id).none { it.id == page.id })
+    }
+
     @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     @Test
     fun escRejectsThePalettesCompletionSoReturnRunsWhatWasTyped() {

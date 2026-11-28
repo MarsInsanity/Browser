@@ -523,6 +523,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
             return left.getOrNull(cards.indexOf(tabId).coerceAtMost(left.lastIndex))
         }
         if (tab.kind == TabKind.TEMP) {
+            // For Undo: a folder of open tabs goes with its last tab.
+            val folders = folderChains(s, listOf(tab))
             if (archive) app.closeTab(tabId) else {
                 engine.close(tabId)
                 store.closeTab(tabId, archiveIt = false)
@@ -536,7 +538,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
                     ?: candidates.getOrNull(candidates.indexOfFirst { o -> order.indexOf(o.id) > idx }.takeIf { it >= 0 } ?: candidates.lastIndex)
                 if (next != null) select(next.id) else store.clearSelection(windowId, tab.spaceId)
             }
-            if (archive) notice = Notice("Tab archived", "Undo") { reopenClosed() }
+            if (archive) notice = Notice("Tab archived", "Undo") { undoDelete(tab, folders, wasSelected) }
         } else {
             // Pins and saved tabs unload and return to their home URL (and leave a split they were in).
             app.closeTab(tabId)
@@ -589,7 +591,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
     private fun folderChains(s: SessionState, tabs: List<Tab>): List<Folder> =
         tabs.flatMap { t -> generateSequence(s.folder(t.folderId)) { s.folder(it.parentId) }.toList() }.distinctBy { it.id }
 
-    /** Puts a deleted tab back as it was: a pin stays a pin, with its home address, folder and place. */
+    /** Puts a closed or deleted tab back as it was: a pin stays a pin, with its home address, folder and place. */
     private fun undoDelete(tab: Tab, folders: List<Folder>, select: Boolean) {
         if (store.current.space(tab.spaceId) == null) return
         store.update { st ->
