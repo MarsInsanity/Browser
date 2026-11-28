@@ -308,7 +308,8 @@ class SyncController(private val app: StrataApp) {
             if (result.engineStatus["bookmarks"] != EngineStatus.UNCHANGED) result.bookmarks?.let { keepBookmarks(it) }
             historySpace?.let { sp ->
                 for (v in result.remoteHistory) app.history.mergeRemoteVisit(sp.storageId, v.url, v.title, v.lastVisitMs)
-                app.history.markSynced(result.uploadedHistoryIds)
+                val readVisits = unsynced.associate { (item, _) -> item.id to item.visits }
+                app.history.markSynced(result.uploadedHistoryIds.associateWith { readVisits[it] ?: 0 })
             }
             for (cmd in result.clientCommands) {
                 if (cmd.command == "logout") { signOut(); return } // disconnected from another device

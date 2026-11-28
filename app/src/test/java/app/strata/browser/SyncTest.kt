@@ -395,4 +395,26 @@ class SyncTest {
         assertTrue(store.current.tab(sent.id)!!.lastActiveAt > System.currentTimeMillis() - 60_000)
         assertEquals(emptySet<String>(), sync.unseenReceivedTabs())
     }
+
+    @Test
+    fun aVisitDuringASyncPassIsUploadedByTheNextOne() {
+        val db = app.history
+        val sid = app.store.current.orderedSpaces().first { !it.isPrivate }.storageId
+        fun unsynced() = db.unsyncedHistory(sid).map { it.first }.filter { it.url.contains(".example.com/") }
+        fun waitFor(what: String, cond: () -> Boolean) {
+            val end = System.currentTimeMillis() + 5_000
+            while (!cond() && System.currentTimeMillis() < end) Thread.sleep(10)
+            assertTrue(what, cond())
+        }
+        db.recordVisit(sid, "https://a.example.com/", "A")
+        db.recordVisit(sid, "https://b.example.com/", "B")
+        waitFor("both recorded") { unsynced().size == 2 }
+        val read = unsynced() // a pass starts: these are uploaded
+        db.recordVisit(sid, "https://a.example.com/", "A") // visited again while the pass runs
+        waitFor("second visit recorded") { unsynced().first { it.url == "https://a.example.com/" }.visits == 2 }
+
+        db.markSynced(read.associate { it.id to it.visits }) // the pass ends
+        waitFor("b is synced") { unsynced().none { it.url == "https://b.example.com/" } }
+        assertEquals("a's new visit still goes up", listOf("https://a.example.com/"), unsynced().map { it.url })
+    }
 }

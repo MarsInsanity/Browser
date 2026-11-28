@@ -180,9 +180,20 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
             }
         }
 
-    fun markSynced(ids: Collection<Long>) = writer.execute {
-        if (ids.isEmpty()) return@execute
-        writableDatabase.execSQL("UPDATE history SET synced=1 WHERE id IN (${ids.joinToString(",")})")
+    /**
+     * Marks uploaded rows (id → visit count when they were read) as synced. A row visited again since it was read
+     * stays unsynced, so that visit goes up in the next pass instead of being lost.
+     */
+    fun markSynced(uploaded: Map<Long, Int>) = writer.execute {
+        if (uploaded.isEmpty()) return@execute
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for ((id, visits) in uploaded) db.execSQL("UPDATE history SET synced=1 WHERE id=? AND visits=?", arrayOf<Any>(id, visits))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     /** Merges a remote visit (from Firefox Sync) without marking it for re-upload. */
