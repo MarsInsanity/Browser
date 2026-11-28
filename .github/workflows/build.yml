@@ -10,12 +10,9 @@ on:
     # Weekly rebuild so bundled filter lists stay fresh even without code changes.
     - cron: '17 6 * * 1'
 
+# Only the release job can write; nothing that runs build tools or dependencies gets a write token.
 permissions:
-  contents: write
-
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  contents: read
 
 env:
   # Pushes to these branches publish a GitHub Release (what Obtainium installs).
@@ -26,17 +23,25 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # A newer push cancels this build, but never a release that is being published (its own job).
+    concurrency:
+      group: build-${{ github.ref }}
+      cancel-in-progress: true
+    outputs:
+      release: ${{ steps.gate.outputs.release }}
+      version: ${{ steps.version.outputs.name }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 30
+          persist-credentials: false
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
       - name: Install Android NDK
         run: |
@@ -49,7 +54,7 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust/adblock-jni
 
@@ -73,27 +78,6 @@ jobs:
           echo "VERSION_NAME=0.1.${{ github.run_number }}" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$(( 1000 + ${{ github.run_number }} ))" >> "$GITHUB_ENV"
           echo "name=0.1.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
-
-      - name: Signing key
-        env:
-          KEYSTORE_B64: ${{ secrets.STRATA_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.STRATA_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.STRATA_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.STRATA_KEY_PASSWORD }}
-        run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            {
-              echo "STRATA_KEYSTORE=$RUNNER_TEMP/release.jks"
-              echo "STRATA_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
-              echo "STRATA_KEY_ALIAS=$KEY_ALIAS"
-              echo "STRATA_KEY_PASSWORD=$KEY_PASSWORD"
-            } >> "$GITHUB_ENV"
-            echo "SIGNING_NOTE=Signed with the project's private release key." >> "$GITHUB_ENV"
-          else
-            echo "::warning::STRATA_KEYSTORE_* secrets are not set; signing with the public development key."
-            echo "SIGNING_NOTE=⚠️ Signed with the public development key (add the STRATA_KEYSTORE_* secrets to use a private key)." >> "$GITHUB_ENV"
-          fi
 
       # Robolectric fetches its Android framework jar (~200 MB) from Maven Central into ~/.m2 while the
       # tests run; setup-gradle only caches ~/.gradle.
@@ -121,7 +105,23 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build
-        run: ./gradlew --no-daemon --stacktrace :app:assembleRelease
+        # The signing secrets exist only in this step's environment, and the keystore only while it runs.
+        env:
+          KEYSTORE_B64: ${{ secrets.STRATA_KEYSTORE_BASE64 }}
+          STRATA_KEYSTORE_PASSWORD: ${{ secrets.STRATA_KEYSTORE_PASSWORD }}
+          STRATA_KEY_ALIAS: ${{ secrets.STRATA_KEY_ALIAS }}
+          STRATA_KEY_PASSWORD: ${{ secrets.STRATA_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export STRATA_KEYSTORE="$RUNNER_TEMP/release.jks"
+            echo "SIGNING_NOTE=Signed with the project's private release key." >> "$GITHUB_ENV"
+          else
+            echo "::warning::STRATA_KEYSTORE_* secrets are not set; signing with the public development key."
+            echo "SIGNING_NOTE=⚠️ Signed with the public development key (add the STRATA_KEYSTORE_* secrets to use a private key)." >> "$GITHUB_ENV"
+          fi
+          ./gradlew --no-daemon --stacktrace :app:assembleRelease
 
       - name: Collect APK
         run: |
@@ -141,11 +141,6 @@ jobs:
           echo "SIGNING_CERT=${CERT}" >> "$GITHUB_ENV"
           echo "Signing certificate SHA-256: ${CERT}"
           ls -la dist
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: strata-${{ steps.version.outputs.name }}
-          path: dist/
 
       - name: Decide whether to release
         id: gate
@@ -185,15 +180,35 @@ jobs:
             git log -n 15 --pretty='- %s' 2>/dev/null || true
           } > dist/NOTES.md
 
-      - name: Publish GitHub release
-        if: steps.gate.outputs.release == 'true'
-        uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v4
         with:
-          tag_name: v${{ steps.version.outputs.name }}
-          name: Strata ${{ steps.version.outputs.name }}
-          body_path: dist/NOTES.md
-          target_commitish: ${{ github.sha }}
-          make_latest: true
-          files: |
-            dist/strata-${{ steps.version.outputs.name }}.apk
-            dist/SHA256SUMS
+          name: strata-${{ steps.version.outputs.name }}
+          path: dist/
+
+  # Publishing gets the write token but no signing secrets, and is never cancelled halfway: a
+  # cancelled publish could leave the latest release without its APK for Obtainium.
+  release:
+    needs: build
+    if: needs.build.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: strata-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        # gh keeps the release a draft until the files are uploaded, then publishes it as latest.
+        run: |
+          gh release create "v${VERSION}" "dist/strata-${VERSION}.apk" dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Strata ${VERSION}" --notes-file dist/NOTES.md --latest
