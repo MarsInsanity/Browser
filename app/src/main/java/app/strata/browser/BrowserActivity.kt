@@ -1,5 +1,6 @@
 package app.strata.browser
 
+import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.app.PictureInPictureParams
 import android.content.Context
@@ -96,17 +97,20 @@ class BrowserActivity : ComponentActivity(), WindowHost {
         app.store.ensureWindow(windowId, isBlank = blank)
         controller = WindowController(app, windowId).also { it.activity = this }
         app.engine.registerHost(this)
-        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_PRIVATE, false) && !controller.isPrivate()) {
+        pruneWindows()
+        // A closed window reopened from Recents relaunches with its original intent: restore the
+        // window as it was instead of repeating what that intent asked for.
+        val fresh = savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+        if (fresh && intent.getBooleanExtra(EXTRA_PRIVATE, false) && !controller.isPrivate()) {
             controller.togglePrivate()
         }
-
-        intent.getStringExtra(EXTRA_TAB)?.let { tabId ->
+        if (fresh) intent.getStringExtra(EXTRA_TAB)?.let { tabId ->
             app.store.current.tab(tabId)?.let { t ->
                 app.store.updateWindow(windowId) { it.copy(spaceId = t.spaceId) }
                 controller.select(tabId)
             }
         }
-        if (savedInstanceState == null) handleIntent(intent)
+        if (fresh) handleIntent(intent)
         if (app.store.current.window(windowId)?.selectedTabs.isNullOrEmpty() && app.store.current.tabs.isEmpty() && !app.store.current.onboarded) {
             onboard()
         }
@@ -134,6 +138,25 @@ class BrowserActivity : ComponentActivity(), WindowHost {
         val id = newId()
         app.store.ensureWindow(id, app.store.current.window(main)?.spaceId)
         return id
+    }
+
+    /**
+     * Forgets windows whose task has left Recents. A closed window stays in Recents (it can be
+     * reopened there with its Space and tab), so its state is kept until the task is swiped away.
+     */
+    private fun pruneWindows() {
+        val bases = runCatching {
+            getSystemService(ActivityManager::class.java).appTasks.mapNotNull { t -> runCatching { t.taskInfo.baseIntent }.getOrNull() }
+        }.getOrNull() ?: return
+        val ids = HashSet<String>()
+        for (base in bases) {
+            val id = runCatching { base.getStringExtra(EXTRA_WINDOW) }.getOrNull()
+            // A window task without its extras means the system hid them: don't guess.
+            if (id == null && base.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT != 0) return
+            id?.let { ids += it }
+        }
+        val keep = ids + setOfNotNull(mainWindowIdOrNull(), windowId)
+        staleWindows(app.store.current.windows.map { it.id }, keep) { app.engine.host(it) != null }.forEach { app.store.removeWindow(it) }
     }
 
     private fun mainWindowId(): String {
@@ -197,16 +220,20 @@ class BrowserActivity : ComponentActivity(), WindowHost {
     }
 
     /**
-     * Opens another window. On a tablet it opens beside this one (Android puts a full-screen app
-     * into split screen for an adjacent launch since 12L); in freeform and desktop windowing it
-     * opens as its own window.
+     * Opens another window: its own window in freeform and desktop windowing, the other side in
+     * split screen, and a full-screen task (switch with Recents or the taskbar) otherwise.
+     *
+     * Only an app already in multi-window mode launches adjacent: from full screen, an adjacent
+     * launch of the same app is refused by split screen on most devices and the new window never
+     * shows up.
      */
     fun openWindow(tabId: String?, blank: Boolean = false, privateWindow: Boolean = false) {
         val space = tabId?.let { app.store.current.tab(it)?.spaceId } ?: controller.currentSpace().id
         val intent = windowIntent(this, app, space, tabId, blank, privateWindow)
-        val largeScreen = resources.configuration.smallestScreenWidthDp >= 600
-        if (isInMultiWindowMode || (Build.VERSION.SDK_INT >= 32 && largeScreen)) intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
-        runCatching { startActivity(intent) }.onFailure {
+        if (isInMultiWindowMode) intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+        runCatching { startActivity(intent) }.onSuccess {
+            if (!isInMultiWindowMode) android.widget.Toast.makeText(this, "Opened a new window. Switch windows from Recents.", android.widget.Toast.LENGTH_SHORT).show()
+        }.onFailure {
             app.store.removeWindow(intent.getStringExtra(EXTRA_WINDOW) ?: return@onFailure)
             android.widget.Toast.makeText(this, "Couldn't open a new window", android.widget.Toast.LENGTH_SHORT).show()
         }
@@ -379,7 +406,6 @@ class BrowserActivity : ComponentActivity(), WindowHost {
         if (!::controller.isInitialized) { super.onDestroy(); return }
         app.engine.unregisterHost(this)
         controller.dispose()
-        if (isFinishing && !isChangingConfigurations && windowId != mainWindowIdOrNull()) app.store.removeWindow(windowId)
         controller.activity = null
         super.onDestroy()
     }
@@ -396,7 +422,15 @@ class BrowserActivity : ComponentActivity(), WindowHost {
         const val ACTION_PRIVATE = "app.strata.browser.PRIVATE"
         const val ACTION_SYNC_SIGNIN = "app.strata.browser.SYNC_SIGNIN"
 
-        /** An intent for a new window (its own document task) showing [spaceId], or [tabId]. */
+        /** Windows to forget: not in [keep] (Recents and the main window) and not open. */
+        fun staleWindows(windows: List<String>, keep: Set<String>, isOpen: (String) -> Boolean): List<String> =
+            windows.filter { it !in keep && !isOpen(it) }
+
+        /**
+         * An intent for a new window (its own document task) showing [spaceId], or [tabId].
+         * Documents leave Recents when they finish unless told otherwise; a closed window stays
+         * there like any app, so it can be reopened.
+         */
         fun windowIntent(context: Context, app: StrataApp, spaceId: String?, tabId: String? = null, blank: Boolean = false, privateWindow: Boolean = false): Intent {
             val id = newId()
             app.store.ensureWindow(id, spaceId, blank)
@@ -405,7 +439,7 @@ class BrowserActivity : ComponentActivity(), WindowHost {
                 .putExtra(EXTRA_BLANK, blank)
                 .putExtra(EXTRA_PRIVATE, privateWindow)
                 .apply { tabId?.let { putExtra(EXTRA_TAB, it) } }
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS)
         }
 
         fun isPairingLink(url: String): Boolean {

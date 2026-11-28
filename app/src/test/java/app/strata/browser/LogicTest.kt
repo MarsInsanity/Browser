@@ -21,6 +21,20 @@ class LogicTest {
     private val ddg = "https://duckduckgo.com/?q=%s"
 
     @Test
+    fun windowsStayInRecentsAndArePrunedWhenGone() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val intent = BrowserActivity.windowIntent(app, app, app.store.current.orderedSpaces().first().id)
+        val flags = intent.flags
+        org.junit.Assert.assertTrue("closed windows must stay in Recents", flags and android.content.Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS != 0)
+        org.junit.Assert.assertTrue(flags and android.content.Intent.FLAG_ACTIVITY_NEW_DOCUMENT != 0)
+        org.junit.Assert.assertTrue(flags and android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK != 0)
+        assertEquals("adjacent launches only from multi-window mode", 0, flags and android.content.Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+        assertNotNull(app.store.current.window(intent.getStringExtra(BrowserActivity.EXTRA_WINDOW)!!))
+        // Kept: the main window, windows still in Recents, and open windows.
+        assertEquals(listOf("gone"), BrowserActivity.staleWindows(listOf("main", "recent", "open", "gone"), setOf("main", "recent")) { it == "open" })
+    }
+
+    @Test
     fun urlFixup() {
         assertEquals("https://example.com", Urls.fixup("example.com", ddg))
         assertEquals("https://example.com/path?q=1", Urls.fixup("example.com/path?q=1", ddg))
