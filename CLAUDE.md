@@ -90,6 +90,8 @@ Version = `0.1.<run number>`.
   keeps telling WebView its window is visible (`syncMediaVisibility`) and `TabEngine.detach` parks a
   playing tab in the window's `mediaHolder` instead of removing it. Don't call `onPause()` on those.
 - Never rely on `resolveActivity` for external links (Android 11+ package visibility); try and catch.
+- Window extras (`EXTRA_WINDOW`, `EXTRA_PRIVATE`, …) go only to the non-exported `WindowActivity` slots: the
+  exported `BrowserActivity` drops them, and `ShortcutActivity` reopens a named window only with `BrowserActivity.TOKEN`.
 - Motion: overlays use `OverlayTransition` (backdrop fades; sheets slide up in compact, spring from their
   anchor in wide; `rememberLast` keeps content while leaving). The compact tab swipe (`TabSwipe`) slides
   page + address with the neighbour's snapshot (`TabEngine.snapshot`, captured on detach in compact
