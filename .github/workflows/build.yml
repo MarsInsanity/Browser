@@ -96,7 +96,8 @@ jobs:
           fi
 
       - name: Build
-        run: ./gradlew --no-daemon --stacktrace :sync:test :app:testDebugUnitTest --tests 'app.strata.browser.LogicTest' :app:assembleRelease
+        # The whole app suite: the UI and gesture tests (drag to pins, sheet taps, tab swipe) guard a release too.
+        run: ./gradlew --no-daemon --stacktrace :sync:test :app:testDebugUnitTest :app:assembleRelease
 
       - name: Collect APK
         run: |
