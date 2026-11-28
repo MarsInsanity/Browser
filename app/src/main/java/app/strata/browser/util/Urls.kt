@@ -72,8 +72,61 @@ object Urls {
     /** Host without a leading "www." for display. */
     fun displayHost(url: String?): String {
         val h = host(url) ?: return url.orEmpty()
-        val unicode = runCatching { IDN.toUnicode(h) }.getOrDefault(h)
+        val unicode = runCatching { displayIdn(h) }.getOrDefault(h)
         return unicode.removePrefix("www.")
+    }
+
+    /**
+     * A host as Chrome would show it: each punycode label in Unicode only when it can't pass for
+     * another name. Labels that mix scripts, are all Latin look-alikes (Cyrillic "аррӏе" for
+     * apple), or hold invisible characters, combining accents or symbols keep their xn-- form.
+     */
+    fun displayIdn(host: String): String {
+        if (!host.contains("xn--")) return host
+        val labels = host.split('.')
+        val tld = labels.last().let { if (it.startsWith("xn--")) runCatching { IDN.toUnicode(it) }.getOrDefault(it) else it }
+        return labels.joinToString(".") { label ->
+            val unicode = if (label.startsWith("xn--")) runCatching { IDN.toUnicode(label) }.getOrNull() else null
+            if (unicode == null || unicode == label || !isSafeLabel(unicode, tld)) label else unicode
+        }
+    }
+
+    private val latinLookalikes = mapOf(
+        Character.UnicodeScript.CYRILLIC to "аысԁеԍһіюјӏорԗԛѕԝхуъьҽпгѵѡ",
+        Character.UnicodeScript.GREEK to "αγεηικνορτυχω",
+        Character.UnicodeScript.ARMENIAN to "ահոսւօցզ",
+    )
+
+    /** Scripts that may share a label (Japanese, Chinese, Korean, each with Latin), as in Chrome. */
+    private val scriptMixes = listOf(
+        setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA),
+        setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.HAN, Character.UnicodeScript.BOPOMOFO),
+        setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.HAN, Character.UnicodeScript.HANGUL),
+    )
+
+    private fun isSafeLabel(label: String, tld: String): Boolean {
+        // Punycode that decodes to plain ASCII is a disguise.
+        if (label.all { it.code < 0x80 }) return false
+        val scripts = mutableSetOf<Character.UnicodeScript>()
+        var i = 0
+        while (i < label.length) {
+            val cp = label.codePointAt(i)
+            i += Character.charCount(cp)
+            // Combining accents (on Latin letters) and invisible characters (zero-width joiners...).
+            if (cp in 0x0300..0x036F || Character.getType(cp) == Character.FORMAT.toInt()) return false
+            when (val script = Character.UnicodeScript.of(cp)) {
+                // Digits and hyphens; anything else shared (slashes, dots, dashes look-alikes) is a symbol.
+                Character.UnicodeScript.COMMON -> if (cp !in '0'.code..'9'.code && cp != '-'.code && cp != 0x30FC) return false
+                Character.UnicodeScript.INHERITED -> {}
+                else -> scripts += script
+            }
+        }
+        if (scripts.size > 1 && scriptMixes.none { it.containsAll(scripts) }) return false
+        val script = scripts.singleOrNull() ?: return true
+        val lookalikes = latinLookalikes[script] ?: return true
+        // Fine under a top-level domain in the same script (.рф), as in Chrome.
+        if (tld.any { it.code >= 0x80 && Character.UnicodeScript.of(it.code) == script }) return true
+        return !label.all { it in lookalikes || it in '0'..'9' || it == '-' }
     }
 
     /** Short, human address for the sidebar field (host + path for non-root pages). */
