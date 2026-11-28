@@ -40,6 +40,8 @@ class Favicons(context: Context) {
         }.build()
     }
     private val inflight = ConcurrentHashMap.newKeySet<String>()
+    /** Unit tests set this (app/build.gradle.kts): screenshots must not depend on live sites. */
+    private val offline = System.getProperty("strata.offline") == "true"
 
     /** Bumped whenever a new icon lands, so Compose can re-read. */
     val version = mutableIntStateOf(0)
@@ -60,7 +62,7 @@ class Favicons(context: Context) {
             try {
                 if (get(url) != null) {
                     android.os.Handler(android.os.Looper.getMainLooper()).post { version.intValue++ }
-                } else if (allowNetwork && Urls.isHttp(url) && fetchedHosts.add(host)) {
+                } else if (allowNetwork && !offline && Urls.isHttp(url) && fetchedHosts.add(host)) {
                     val origin = Urls.originOf(url) ?: return@execute
                     for (path in listOf("/apple-touch-icon.png", "/favicon.ico")) {
                         val bmp = runCatching {

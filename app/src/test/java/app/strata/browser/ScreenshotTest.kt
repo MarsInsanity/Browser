@@ -38,6 +38,8 @@ import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.WindowController
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +53,18 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w1280dp-h800dp-land-mdpi")
 class ScreenshotTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val zone = java.util.TimeZone.getDefault()
+
+    /** The start page greets by the hour: always morning, so the images don't change with the time of day. */
+    @Before
+    fun morning() {
+        val offset = ((9 - java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC).hour) % 24 + 24) % 24
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(java.time.ZoneOffset.ofHours(if (offset > 14) offset - 24 else offset)))
+    }
+
+    @After
+    fun restoreZone() = java.util.TimeZone.setDefault(zone)
 
     private fun seeded(): WindowController {
         val app = ApplicationProvider.getApplicationContext<StrataApp>()
@@ -454,6 +468,7 @@ class ScreenshotTest {
         val c = seeded()
         compose.setContent { BrowserScreen(c) }
         compose.onRoot().captureRoboImage("screenshots/wide-start-dark.png")
+        compose.onNodeWithText("Good morning").assertExists()
     }
 
     @Test

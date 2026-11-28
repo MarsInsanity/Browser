@@ -95,7 +95,11 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
-            all { it.systemProperty("robolectric.graphicsMode", "NATIVE") }
+            all {
+                it.systemProperty("robolectric.graphicsMode", "NATIVE")
+                // No favicon fetches from live sites: they made screenshots depend on the network.
+                it.systemProperty("strata.offline", "true")
+            }
         }
     }
 
