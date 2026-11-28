@@ -14,6 +14,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
@@ -304,6 +305,15 @@ fun ChromeButton(
     ) {
         Icon(icon, contentDescription = label, tint = tint.copy(alpha = if (enabled) 1f else 0.35f), modifier = Modifier.size(iconSize))
     }
+}
+
+/** A FilterChip whose selection also shows as a check, not only as a fill barely lighter or darker than the surface. */
+@Composable
+fun CheckChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, modifier: Modifier = Modifier) {
+    androidx.compose.material3.FilterChip(
+        selected, onClick, label, modifier,
+        leadingIcon = if (selected) { { Icon(androidx.compose.material.icons.Icons.Rounded.Check, null, Modifier.size(androidx.compose.material3.FilterChipDefaults.IconSize)) } } else null,
+    )
 }
 
 @Composable

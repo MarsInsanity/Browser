@@ -40,7 +40,7 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TabletAndroid
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import app.strata.browser.ui.components.CheckChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -312,7 +312,7 @@ fun SyncSettings(app: StrataApp) {
         Text("Sync", fontWeight = FontWeight.SemiBold)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((engine, label) in listOf("tabs" to "Open tabs", "history" to "History", "bookmarks" to "Bookmarks", "spaces" to "Zen spaces")) {
-                FilterChip(engine in prefs.engines, {
+                CheckChip(engine in prefs.engines, {
                     app.sync.updatePrefs { p -> p.copy(engines = if (engine in p.engines) p.engines - engine else p.engines + engine) }
                     if (engine == "tabs") app.sync.syncNow() // stop (or start) sharing open tabs now, not at the next sync
                 }, label = { Text(label) })
@@ -324,7 +324,7 @@ fun SyncSettings(app: StrataApp) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val spaces = session.orderedSpaces().filter { !it.isPrivate }
             for (sp in spaces) {
-                FilterChip((prefs.historySpaceId ?: spaces.firstOrNull()?.id) == sp.id, { app.sync.updatePrefs { it.copy(historySpaceId = sp.id) } }, label = { Text(sp.name) })
+                CheckChip((prefs.historySpaceId ?: spaces.firstOrNull()?.id) == sp.id, { app.sync.updatePrefs { it.copy(historySpaceId = sp.id) } }, label = { Text(sp.name) })
             }
         }
         Spacer(Modifier.height(8.dp))

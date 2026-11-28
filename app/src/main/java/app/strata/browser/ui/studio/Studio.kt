@@ -26,7 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
+import app.strata.browser.ui.components.CheckChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -218,17 +218,17 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                 1 -> {
                     Label("Search engine")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(space.settings.searchEngine == null, { strata.store.updateSpaceSettings(space.id) { it.copy(searchEngine = null) } }, label = { Text("Default") })
+                        CheckChip(space.settings.searchEngine == null, { strata.store.updateSpaceSettings(space.id) { it.copy(searchEngine = null) } }, label = { Text("Default") })
                         for (e in SearchEngines.builtIn) {
-                            FilterChip(space.settings.searchEngine == e.id, { strata.store.updateSpaceSettings(space.id) { it.copy(searchEngine = e.id) } }, label = { Text(e.name) })
+                            CheckChip(space.settings.searchEngine == e.id, { strata.store.updateSpaceSettings(space.id) { it.copy(searchEngine = e.id) } }, label = { Text(e.name) })
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                     Label("Ads and trackers")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(space.settings.blocking == null, { strata.store.setSpaceBlocking(space.id, null); strata.engine.refreshBlockingLevels() }, label = { Text("Default") })
+                        CheckChip(space.settings.blocking == null, { strata.store.setSpaceBlocking(space.id, null); strata.engine.refreshBlockingLevels() }, label = { Text("Default") })
                         for (level in BlockingLevel.entries) {
-                            FilterChip(space.settings.blocking == level, {
+                            CheckChip(space.settings.blocking == level, {
                                 strata.store.setSpaceBlocking(space.id, level); strata.blocker.prepare(level); strata.engine.refreshBlockingLevels()
                             }, label = { Text(level.name.lowercase().replaceFirstChar { it.uppercase() }) })
                         }
@@ -237,21 +237,21 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                     Label("Desktop site")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf<Pair<String, Boolean?>>("Default" to null, "Always" to true, "Never" to false).forEach { (label, v) ->
-                            FilterChip(space.settings.desktopMode == v, { strata.store.updateSpaceSettings(space.id) { it.copy(desktopMode = v) } }, label = { Text(label) })
+                            CheckChip(space.settings.desktopMode == v, { strata.store.updateSpaceSettings(space.id) { it.copy(desktopMode = v) } }, label = { Text(label) })
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                     Label("Clean up open tabs")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(12 to "After 12 Hours", 24 to "After 24 Hours", 168 to "After 7 Days", 720 to "After 30 Days", 0 to "Never").forEach { (h, label) ->
-                            FilterChip(space.settings.cleanupHours == h, { strata.store.updateSpaceSettings(space.id) { it.copy(cleanupHours = h) } }, label = { Text(label) })
+                            CheckChip(space.settings.cleanupHours == h, { strata.store.updateSpaceSettings(space.id) { it.copy(cleanupHours = h) } }, label = { Text(label) })
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                     Label("Keep history")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever").forEach { (d, label) ->
-                            FilterChip(space.settings.retentionDays == d, { strata.store.updateSpaceSettings(space.id) { it.copy(retentionDays = d) } }, label = { Text(label) })
+                            CheckChip(space.settings.retentionDays == d, { strata.store.updateSpaceSettings(space.id) { it.copy(retentionDays = d) } }, label = { Text(label) })
                         }
                     }
                 }
@@ -262,10 +262,10 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                         fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(space.storageId == space.id, { strata.store.setSharedStorage(space.id, null); strata.engine.let { e -> strata.store.current.tabsIn(space.id).forEach { e.unload(it.id) } } },
+                        CheckChip(space.storageId == space.id, { strata.store.setSharedStorage(space.id, null); strata.engine.let { e -> strata.store.current.tabsIn(space.id).forEach { e.unload(it.id) } } },
                             label = { Text("Own website data") })
                         for (o in others) {
-                            FilterChip(space.storageId == o.storageId && space.storageId != space.id, {
+                            CheckChip(space.storageId == o.storageId && space.storageId != space.id, {
                                 strata.store.setSharedStorage(space.id, o.id)
                                 strata.store.current.tabsIn(space.id).forEach { strata.engine.unload(it.id) }
                             }, label = { Text("Share with ${o.name}") })
@@ -415,9 +415,9 @@ fun NewSpaceDialog(c: WindowController) {
                 Spacer(Modifier.height(12.dp))
                 Text("Website data", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(shareWith == null, { shareWith = null }, label = { Text("Separate") })
+                    CheckChip(shareWith == null, { shareWith = null }, label = { Text("Separate") })
                     for (o in c.store.current.orderedSpaces().filter { !it.isPrivate }) {
-                        FilterChip(shareWith == o.id, { shareWith = o.id }, label = { Text("Sub-Space of ${o.name}") })
+                        CheckChip(shareWith == o.id, { shareWith = o.id }, label = { Text("Sub-Space of ${o.name}") })
                     }
                 }
             }

@@ -1,6 +1,7 @@
 package app.strata.browser
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -18,6 +19,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.data.AppSettings
+import app.strata.browser.data.ThemeMode
 import app.strata.browser.engine.PagePrompt
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
@@ -26,6 +29,7 @@ import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.PagePromptDialog
 import app.strata.browser.ui.settings.Page
 import app.strata.browser.ui.settings.SettingsRoot
+import app.strata.browser.ui.theme.StrataTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -84,5 +88,27 @@ class AccessibilityTest {
         compose.setContent { PagePromptDialog(prompt) }
         compose.onNode(isToggleable()).assertTextContains("Remember for this site").assertIsOn().performClick()
         compose.onNode(isToggleable()).assertIsOff()
+    }
+
+    @Test
+    fun themeControlsAndPrimaryTextStandOutFromEverySurface() {
+        val schemes = mutableMapOf<ThemeMode, androidx.compose.material3.ColorScheme>()
+        compose.setContent {
+            for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+                StrataTheme(AppSettings(themeMode = mode)) { schemes[mode] = androidx.compose.material3.MaterialTheme.colorScheme }
+            }
+        }
+        compose.waitForIdle()
+        fun contrast(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color) =
+            androidx.core.graphics.ColorUtils.calculateContrast(a.toArgb(), b.toArgb())
+        for ((mode, s) in schemes) {
+            // An off Switch and text field borders are drawn in outline (WCAG 1.4.11: 3:1).
+            for (surface in listOf(s.surface, s.background, s.surfaceContainerHigh, s.surfaceContainerHighest)) {
+                org.junit.Assert.assertTrue("$mode outline on $surface", contrast(s.outline, surface) >= 3.0)
+            }
+            org.junit.Assert.assertTrue("$mode text on primary", contrast(s.onPrimary, s.primary) >= 4.5)
+        }
+        val dark = schemes.getValue(ThemeMode.DARK)
+        org.junit.Assert.assertTrue("dark primary text", contrast(dark.primary, dark.surfaceContainerHigh) >= 4.5)
     }
 }

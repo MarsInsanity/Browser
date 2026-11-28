@@ -41,7 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.FilterChip
+import app.strata.browser.ui.components.CheckChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -252,7 +252,7 @@ private fun <T> Choice(title: String, options: List<Pair<T, String>>, selected: 
         subtitle?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Spacer(Modifier.height(6.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            for ((value, label) in options) FilterChip(selected == value, { onSelect(value) }, label = { Text(label) })
+            for ((value, label) in options) CheckChip(selected == value, { onSelect(value) }, label = { Text(label) })
         }
     }
 }
@@ -277,7 +277,7 @@ private fun ActionItem(title: String, subtitle: String? = null, danger: Boolean 
 }
 
 @Composable
-private fun Divider() = HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+private fun Divider() = HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
 // ---- Pages ------------------------------------------------------------------------------------
 
