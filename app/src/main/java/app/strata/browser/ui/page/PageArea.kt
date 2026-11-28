@@ -75,6 +75,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -342,7 +347,7 @@ internal fun ErrorOverlay(error: PageError, onRetry: () -> Unit, onBack: () -> U
         }
         Icon(icon, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.semantics { paneTitle = title; heading() })
         Spacer(Modifier.height(8.dp))
         Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         Spacer(Modifier.height(20.dp))
@@ -382,7 +387,8 @@ private fun FindBar(c: WindowController, tabId: String, modifier: Modifier) {
                 decorationBox = { inner -> if (query.isEmpty()) Text("Find in page", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp); inner() },
             )
             val f = session.find
-            if (f != null && query.isNotEmpty()) Text(if (f.total == 0) "No matches" else "${f.active} of ${f.total}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (f != null && query.isNotEmpty()) Text(if (f.total == 0) "No matches" else "${f.active} of ${f.total}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             ChromeButton(Icons.Rounded.KeyboardArrowUp, "Previous", { c.engine.findNext(tabId, false) }, tint = MaterialTheme.colorScheme.onSurface)
             ChromeButton(Icons.Rounded.KeyboardArrowDown, "Next", { c.engine.findNext(tabId, true) }, tint = MaterialTheme.colorScheme.onSurface)
             ChromeButton(Icons.Rounded.Close, "Done", { c.closeFind() }, tint = MaterialTheme.colorScheme.onSurface)

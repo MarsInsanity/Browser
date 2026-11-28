@@ -61,6 +61,10 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -360,16 +364,21 @@ private fun SidebarWithHandle(c: WindowController, width: Dp, left: Boolean) {
 @Composable
 private fun NoticeBar(c: WindowController, modifier: Modifier) {
     val notice = c.notice
+    val a11y = androidx.compose.ui.platform.LocalAccessibilityManager.current
     LaunchedEffect(notice?.id) {
         if (notice != null) {
-            delay(if (notice.action != null) 5000 else 2200)
+            // Longer when the user asked for more time to act on messages (Accessibility settings).
+            val base = if (notice.action != null) 5000L else 2200L
+            delay(a11y?.calculateRecommendedTimeoutMillis(base, containsIcons = false, containsText = true, containsControls = notice.action != null) ?: base)
             if (c.notice?.id == notice.id) c.notice = null
         }
     }
     AnimatedVisibility(notice != null, modifier.navigationBarsPadding().padding(bottom = if (c.compact) 72.dp else 20.dp),
         enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
         val n = app.strata.browser.ui.components.rememberLast(notice) ?: return@AnimatedVisibility
-        Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 10.dp, color = Color(0xFF28251F), modifier = Modifier.widthIn(max = 460.dp).padding(horizontal = 16.dp)) {
+        // Spoken when it appears (TalkBack would otherwise never learn that Undo is offered).
+        Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 10.dp, color = Color(0xFF28251F), modifier = Modifier.widthIn(max = 460.dp).padding(horizontal = 16.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite; dismiss { c.notice = null; true } }) {
             Row(Modifier.padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(n.text, color = Color(0xFFFFFDF7), modifier = Modifier.padding(vertical = 12.dp).weight(1f, fill = false))
                 if (n.action != null && n.actionLabel != null) {

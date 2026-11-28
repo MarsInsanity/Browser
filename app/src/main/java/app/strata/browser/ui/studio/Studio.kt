@@ -51,6 +51,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,7 +85,7 @@ fun StudioOverlay(c: WindowController) {
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            sheet.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 720.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 860.dp).absorbTaps(),
+            sheet.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 720.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 860.dp).absorbTaps().semantics { paneTitle = "Edit Space" },
             shape = RoundedCornerShape(if (c.compact) 0.dp else 24.dp),
             shadowElevation = 18.dp,
         ) {

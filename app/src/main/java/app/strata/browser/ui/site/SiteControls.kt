@@ -38,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,7 +71,8 @@ fun SiteControls(c: WindowController) {
                 .widthIn(max = if (c.compact) 640.dp else 340.dp)
                 .fillMaxWidth()
                 .heightIn(max = 640.dp)
-                .absorbTaps(),
+                .absorbTaps()
+                .semantics { paneTitle = "Site controls" },
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = if (c.compact) 0.dp else 24.dp, bottomEnd = if (c.compact) 0.dp else 24.dp),
             shadowElevation = 14.dp,
             color = MaterialTheme.colorScheme.surface,

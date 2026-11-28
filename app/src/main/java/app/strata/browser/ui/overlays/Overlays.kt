@@ -48,6 +48,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,7 +86,7 @@ fun PeekOverlay(c: WindowController) {
         val h = if (c.compact) maxHeight - 96.dp else (maxHeight * 0.78f).coerceIn(minOf(430.dp, maxHeight - 120.dp), 820.dp)
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.graphicsLayer { scaleX = entrance.value; scaleY = entrance.value; alpha = ((entrance.value - 0.85f) / 0.15f).coerceIn(0f, 1f) }) {
             Surface(
-                Modifier.size(w, h).absorbTaps(),
+                Modifier.size(w, h).absorbTaps().semantics { paneTitle = "Peek" },
                 shape = RoundedCornerShape(if (c.compact) 24.dp else 15.dp),
                 shadowElevation = 24.dp,
                 color = Color.White,
@@ -278,7 +280,7 @@ fun ReaderOverlay(c: WindowController) {
     var serif by remember { mutableStateOf(true) }
     val html = remember(content, size, serif, dark) { readerHtml(content.title, content.byline, content.site, content.html, size, serif, dark) }
     app.strata.browser.ui.components.OverlayTransition(c.reader != null, c.compact, fromBottom = true) { _, sheet ->
-    Box(sheet.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    Box(sheet.fillMaxSize().background(MaterialTheme.colorScheme.surface).semantics { paneTitle = "Reader" }) {
         AndroidView(
             factory = { ctx ->
                 WebView(ctx).apply {

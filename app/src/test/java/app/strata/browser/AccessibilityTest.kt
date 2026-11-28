@@ -2,6 +2,10 @@ package app.strata.browser
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -11,6 +15,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
+import app.strata.browser.ui.Notice
 import app.strata.browser.ui.WindowController
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -43,5 +48,18 @@ class AccessibilityTest {
         compose.onNodeWithContentDescription("Reading list").performSemanticsAction(SemanticsActions.OnLongClick)
         compose.waitForIdle()
         compose.onNodeWithText("New Nested Folder").assertExists()
+    }
+
+    @Test
+    fun noticesAndSheetsAreAnnouncedWhenTheyAppear() {
+        val c = WindowController(app, "a11y-announce")
+        val tab = app.store.openTab(c.currentSpace().id, "https://example.org/", TabKind.TEMP, title = "Example page")
+        compose.runOnUiThread { c.select(tab.id) }
+        c.engine.session(tab.id).url = tab.url
+        c.siteControls = true
+        c.notice = Notice("Tab deleted", "Undo") {}
+        compose.setContent { BrowserScreen(c) }
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion) and hasAnyDescendant(hasText("Tab deleted"))).assertExists()
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Site controls")).assertExists()
     }
 }
