@@ -61,6 +61,13 @@ Version = `0.1.<run number>`.
 - Gate every `WebViewCompat`/`WebSettingsCompat` call with `WebViewFeature.isFeatureSupported`.
 - Anything callable from page JavaScript must be harmless; side effects need a nonce (see `JsBridge`).
 - Keep the main thread free of disk/network work (favicons, history queries, list builds are async).
+- `AndroidView(update = …)` re-runs whenever snapshot state read inside it changes. `PageSlot` reads only
+  `hostWindowId` and `error` on purpose; `TabEngine.attach` runs under `Snapshot.withoutReadObservation`.
+  A crashed page is never recreated automatically more than once a minute (`onRenderProcessGone`).
+- Every WebView needs `onRenderProcessGone` returning true (Reader and sign-in WebViews included),
+  otherwise a renderer OOM kill takes the whole app down.
+- `MediaService` must call `startForeground` before it can stop; only the tracked tab may stop it.
+- Never rely on `resolveActivity` for external links (Android 11+ package visibility); try and catch.
 - Don't add analytics or network calls beyond the page, filter list updates, search suggestions (opt-in)
   and sync.
 

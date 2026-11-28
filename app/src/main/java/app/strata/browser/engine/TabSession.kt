@@ -78,6 +78,7 @@ class TabSession(val tabId: String) {
     internal var scriptletHandler: ScriptHandler? = null
     internal var scriptletKey: String? = null
     internal var lastLoadedAt: Long = 0
+    internal var lastCrashAt: Long = 0
     var lastHiddenAt: Long = System.currentTimeMillis()
 
     fun resetForNavigation(newUrl: String) {

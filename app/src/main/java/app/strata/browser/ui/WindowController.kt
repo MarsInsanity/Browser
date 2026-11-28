@@ -360,6 +360,9 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     fun unload(tabId: String) {
+        // An unloaded tab that stayed on screen would just load again, so show the Start Page.
+        val tab = store.current.tab(tabId)
+        if (tab != null && selectedTabId(tab.spaceId) == tabId) store.clearSelection(windowId, tab.spaceId)
         engine.unload(tabId)
     }
 

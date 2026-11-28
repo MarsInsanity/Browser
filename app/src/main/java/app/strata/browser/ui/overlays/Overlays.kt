@@ -226,10 +226,16 @@ fun ReaderOverlay(c: WindowController) {
                             c.open(request.url.toString())
                             return true
                         }
+
+                        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                            c.reader = null
+                            return true
+                        }
                     }
                 }
             },
             update = { wv -> wv.loadDataWithBaseURL(c.engine.session(content.tabId).url, html, "text/html", "utf-8", null) },
+            onRelease = { wv -> wv.destroy() },
             modifier = Modifier.fillMaxSize().padding(top = 52.dp),
         )
         Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {

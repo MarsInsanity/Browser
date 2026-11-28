@@ -54,22 +54,41 @@ class BrowserActivity : ComponentActivity(), WindowHost {
     override val isCompact: Boolean get() = controller.compact
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var captureUri: Uri? = null
     private var permissionCallback: ((Boolean) -> Unit)? = null
+    private val pendingPermissions = ArrayDeque<Pair<Array<String>, (Boolean) -> Unit>>()
     private var immersive = false
 
     private val fileChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
+        var picked = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+        // A camera capture writes to the file we provided and returns no data.
+        val capture = captureUri
+        if (picked == null && result.resultCode == RESULT_OK && capture != null) picked = arrayOf(capture)
+        fileCallback?.onReceiveValue(picked)
         fileCallback = null
+        captureUri = null
     }
 
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-        permissionCallback?.invoke(grants.values.any { it })
+        // A page asking for camera and microphone only gets them if both were granted.
+        permissionCallback?.invoke(grants.isNotEmpty() && grants.values.all { it })
         permissionCallback = null
+        pendingPermissions.removeFirstOrNull()?.let { (perms, cb) -> requestAndroidPermissions(perms, cb) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Shares, text selections and links can launch us inside another app's task (or above
+        // Settings). Hand those to the existing main window instead of creating a duplicate.
+        if (!isTaskRoot && intent.getStringExtra(EXTRA_WINDOW) == null && savedInstanceState == null) {
+            startActivity(
+                Intent(intent).setClass(this, BrowserActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+            finish()
+            return
+        }
         windowId = savedInstanceState?.getString(EXTRA_WINDOW)
             ?: intent.getStringExtra(EXTRA_WINDOW)
             ?: mainWindowId()
@@ -116,7 +135,7 @@ class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(EXTRA_WINDOW, windowId)
+        if (this::windowId.isInitialized) outState.putString(EXTRA_WINDOW, windowId)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -200,6 +219,8 @@ class BrowserActivity : ComponentActivity(), WindowHost {
 
     /** Asks for the device lock (fingerprint, face or screen lock) before showing a locked Space. */
     fun authenticate(title: String, onSuccess: () -> Unit) {
+        // Without a screen lock there is nothing to verify against.
+        if (!getSystemService(KeyguardManager::class.java).isDeviceSecure) { onSuccess(); return }
         if (Build.VERSION.SDK_INT >= 30) {
             val prompt = android.hardware.biometrics.BiometricPrompt.Builder(this)
                 .setTitle(title)
@@ -211,6 +232,7 @@ class BrowserActivity : ComponentActivity(), WindowHost {
             prompt.authenticate(android.os.CancellationSignal(), ContextCompat.getMainExecutor(this),
                 object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) = onSuccess()
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {}
                 })
         } else {
             val km = getSystemService(KeyguardManager::class.java)
@@ -241,12 +263,31 @@ class BrowserActivity : ComponentActivity(), WindowHost {
             val intent = params.createIntent().apply {
                 if (params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             }
-            val chooser = if (params.isCaptureEnabled) {
-                val type = params.acceptTypes.joinToString()
-                val capture = if (type.contains("video")) Intent(android.provider.MediaStore.ACTION_VIDEO_CAPTURE) else Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
-                Intent.createChooser(intent, null).putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(capture))
-            } else intent
-            fileChooser.launch(chooser)
+            val type = params.acceptTypes.joinToString()
+            val wantsMedia = type.isBlank() || type.contains("image") || type.contains("video") || type.contains("*/*")
+            if (!wantsMedia) {
+                fileChooser.launch(intent)
+                return true
+            }
+            // Offer the camera next to the file picker; it needs the CAMERA permission and an output file.
+            requestAndroidPermissions(arrayOf(android.Manifest.permission.CAMERA)) { granted ->
+                val chooser = Intent.createChooser(intent, null)
+                if (granted) runCatching {
+                    val video = type.contains("video") && !type.contains("image")
+                    val dir = java.io.File(cacheDir, "captures").apply { mkdirs() }
+                    val file = java.io.File(dir, "capture-${System.currentTimeMillis()}.${if (video) "mp4" else "jpg"}")
+                    val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
+                    captureUri = uri
+                    val capture = Intent(if (video) android.provider.MediaStore.ACTION_VIDEO_CAPTURE else android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                        .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+                        .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(capture))
+                }
+                runCatching { fileChooser.launch(chooser) }.onFailure {
+                    fileCallback?.onReceiveValue(null)
+                    fileCallback = null
+                }
+            }
             true
         } catch (t: Throwable) {
             fileCallback = null
@@ -261,6 +302,11 @@ class BrowserActivity : ComponentActivity(), WindowHost {
     override fun requestAndroidPermissions(permissions: Array<String>, onResult: (Boolean) -> Unit) {
         val missing = permissions.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isEmpty()) { onResult(true); return }
+        if (permissionCallback != null) {
+            // One system dialog at a time; later requests wait their turn.
+            pendingPermissions.addLast(permissions to onResult)
+            return
+        }
         permissionCallback = onResult
         permissionLauncher.launch(missing.toTypedArray())
     }
@@ -274,7 +320,7 @@ class BrowserActivity : ComponentActivity(), WindowHost {
     // ---- Input & lifecycle ----------------------------------------------------------------
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (Shortcuts.handle(controller, event)) return true
+        if (::controller.isInitialized && Shortcuts.handle(controller, event)) return true
         return super.dispatchKeyEvent(event)
     }
 
@@ -285,6 +331,7 @@ class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        if (!::controller.isInitialized) return
         val s = controller.focusedSession() ?: return
         if (s.fullscreenView != null && s.media.playing && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
             runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
@@ -293,7 +340,7 @@ class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun onResume() {
         super.onResume()
-        app.engine.registerHost(this)
+        if (::controller.isInitialized) app.engine.registerHost(this)
     }
 
     override fun onStop() {
@@ -302,6 +349,7 @@ class BrowserActivity : ComponentActivity(), WindowHost {
     }
 
     override fun onDestroy() {
+        if (!::controller.isInitialized) { super.onDestroy(); return }
         app.engine.unregisterHost(this)
         controller.dispose()
         if (isFinishing && !isChangingConfigurations && windowId != mainWindowIdOrNull()) app.store.removeWindow(windowId)

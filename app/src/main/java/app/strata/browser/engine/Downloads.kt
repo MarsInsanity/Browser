@@ -40,7 +40,10 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         referer: String?,
         storageId: String?,
     ): Long? {
-        if (url.startsWith("data:")) return saveDataUrl(url, contentDisposition, mimeType)
+        if (url.startsWith("data:")) return runCatching { saveDataUrl(url, contentDisposition, mimeType) }.getOrElse {
+            Toast.makeText(context, "Couldn't save this file", Toast.LENGTH_SHORT).show()
+            null
+        }
         if (!url.startsWith("http")) return null
         val mime = mimeType?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
             ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(MimeTypeMap.getFileExtensionFromUrl(url))
@@ -95,7 +98,7 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         val header = url.substringBefore(',')
         val payload = url.substringAfter(',')
         val mime = header.removePrefix("data:").substringBefore(';').ifBlank { mimeType ?: "application/octet-stream" }
-        val bytes = if (header.endsWith(";base64")) Base64.decode(payload, Base64.DEFAULT) else Uri.decode(payload).toByteArray()
+        val bytes = if (header.endsWith(";base64")) Base64.decode(Uri.decode(payload), Base64.DEFAULT) else Uri.decode(payload).toByteArray()
         val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
         val name = URLUtil.guessFileName("download.$ext", contentDisposition, mime)
         saveBytes(bytes, name, mime)
