@@ -25,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,9 +36,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
+import androidx.core.widget.doAfterTextChanged
 import app.strata.browser.engine.PagePrompt
 
 @Composable
@@ -156,12 +158,14 @@ fun PagePromptDialog(prompt: PagePrompt) {
                     "camera" -> "your camera"; "microphone" -> "your microphone"; "location" -> "your location"; "midi" -> "MIDI devices"; else -> it
                 }
             }
+            val downloads = prompt.resources == listOf("downloads")
             AlertDialog(
                 onDismissRequest = { prompt.onResult(false, false) },
-                title = { Text("Use $what?") },
+                title = { Text(if (downloads) "Download multiple files?" else "Use $what?") },
                 text = {
                     Column {
-                        Text("${app.strata.browser.util.Urls.displayHost(prompt.origin)} wants to use $what.")
+                        val site = app.strata.browser.util.Urls.displayHost(prompt.origin)
+                        Text(if (downloads) "$site wants to download several files." else "$site wants to use $what.")
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(remember, { remember = it })
                             Text("Remember for this site")
@@ -192,35 +196,74 @@ fun PagePromptDialog(prompt: PagePrompt) {
             confirmButton = { TextButton(onClick = { prompt.onResult(false) }) { Text("Go Back") } },
             dismissButton = { TextButton(onClick = { prompt.onResult(true) }) { Text("Visit Anyway", color = MaterialTheme.colorScheme.error) } },
         )
-        is PagePrompt.HttpAuth -> {
+        // Keyed: a sign-in asked again (a wrong password) gets new fields; the previous request's
+        // views would keep writing to, and answering, the request that is gone.
+        is PagePrompt.HttpAuth -> key(prompt) {
             var user by remember(prompt) { mutableStateOf("") }
             var pass by remember(prompt) { mutableStateOf("") }
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val submit = {
+                // Ends the autofill session, so the password manager can offer to save the login.
+                runCatching { context.getSystemService(android.view.autofill.AutofillManager::class.java)?.commit() }
+                prompt.onResult(user, pass)
+            }
+            val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
+            val hintColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
             AlertDialog(
                 onDismissRequest = { prompt.onResult(null, null) },
                 title = { Text("Sign in to ${prompt.host}") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (prompt.realm.isNotBlank()) Text(prompt.realm, style = MaterialTheme.typography.bodySmall)
-                        OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true)
-                        OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                        // Android views, not Compose fields (Compose autofill is off): password managers
+                        // fill these and save them as the site's login.
+                        androidx.compose.ui.viewinterop.AndroidView({
+                            HttpAuthField(it, prompt.host, password = false).apply {
+                                hint = "Username"; setTextColor(textColor); setHintTextColor(hintColor)
+                                doAfterTextChanged { e -> user = e?.toString().orEmpty() }
+                            }
+                        }, Modifier.fillMaxWidth())
+                        androidx.compose.ui.viewinterop.AndroidView({
+                            HttpAuthField(it, prompt.host, password = true).apply {
+                                hint = "Password"; setTextColor(textColor); setHintTextColor(hintColor)
+                                doAfterTextChanged { e -> pass = e?.toString().orEmpty() }
+                                // Enter / Done signs in, once: a hardware Enter reports its key down and its key up.
+                                setOnEditorActionListener { _, _, e -> if (e == null || e.action == android.view.KeyEvent.ACTION_DOWN) submit(); true }
+                            }
+                        }, Modifier.fillMaxWidth())
                     }
                 },
-                confirmButton = { TextButton(onClick = { prompt.onResult(user, pass) }) { Text("Sign In") } },
+                confirmButton = { TextButton(onClick = submit) { Text("Sign In") } },
                 dismissButton = { TextButton(onClick = { prompt.onResult(null, null) }) { Text("Cancel") } },
             )
         }
         is PagePrompt.ExternalApp -> AlertDialog(
             onDismissRequest = { prompt.onResult(false) },
             title = { Text("Open in ${prompt.label}?") },
-            text = { Text("This page wants to open another app.") },
+            text = {
+                // Say what the link does: a premium-rate number or a stranger's address should be visible.
+                val target = android.net.Uri.decode(prompt.url.substringAfter(':').removePrefix("//").substringBefore('?')).take(80)
+                Text(
+                    when (prompt.url.substringBefore(':').lowercase()) {
+                        "tel" -> "This page wants to call $target."
+                        "sms", "smsto" -> "This page wants to send a text to $target."
+                        "mailto" -> "This page wants to write an email to $target."
+                        else -> "This page wants to open another app."
+                    },
+                )
+            },
             confirmButton = { TextButton(onClick = { prompt.onResult(true) }) { Text("Open") } },
             dismissButton = { TextButton(onClick = { prompt.onResult(false) }) { Text("Cancel") } },
         )
         is PagePrompt.JsDialog -> {
             var text by remember(prompt) { mutableStateOf(prompt.default ?: "") }
+            var stop by remember(prompt) { mutableStateOf(false) }
+            val answer = { ok: Boolean, value: String? ->
+                if (stop) prompt.suppress?.invoke()
+                prompt.onResult(ok, value)
+            }
             AlertDialog(
-                onDismissRequest = { prompt.onResult(false, null) },
+                onDismissRequest = { answer(false, null) },
                 title = { Text(if (prompt.kind == PagePrompt.JsDialog.Kind.BEFORE_UNLOAD) "Leave this page?" else prompt.origin) },
                 text = {
                     Column {
@@ -229,16 +272,43 @@ fun PagePromptDialog(prompt: PagePrompt) {
                             Spacer(Modifier.size(8.dp))
                             OutlinedTextField(text, { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
+                        if (prompt.suppress != null) {
+                            Spacer(Modifier.size(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(stop, { stop = it })
+                                Text("Don't allow more dialogs from this page")
+                            }
+                        }
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { prompt.onResult(true, text) }) { Text(if (prompt.kind == PagePrompt.JsDialog.Kind.BEFORE_UNLOAD) "Leave" else "OK") }
+                    TextButton(onClick = { answer(true, text) }) { Text(if (prompt.kind == PagePrompt.JsDialog.Kind.BEFORE_UNLOAD) "Leave" else "OK") }
                 },
                 dismissButton = if (prompt.kind == PagePrompt.JsDialog.Kind.ALERT) null else {
-                    { TextButton(onClick = { prompt.onResult(false, null) }) { Text(if (prompt.kind == PagePrompt.JsDialog.Kind.BEFORE_UNLOAD) "Stay" else "Cancel") } }
+                    { TextButton(onClick = { answer(false, null) }) { Text(if (prompt.kind == PagePrompt.JsDialog.Kind.BEFORE_UNLOAD) "Stay" else "Cancel") } }
                 },
             )
         }
+    }
+}
+
+/**
+ * A sign-in field of an HTTP authentication prompt that Android autofill services (Bitwarden) see
+ * as [host]'s login: hints, and the site as the web domain, so they match the site, not Strata.
+ */
+class HttpAuthField(context: android.content.Context, private val host: String, password: Boolean) : android.widget.EditText(context) {
+    init {
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_YES
+        setAutofillHints(if (password) AUTOFILL_HINT_PASSWORD else AUTOFILL_HINT_USERNAME)
+        inputType = android.text.InputType.TYPE_CLASS_TEXT or
+            if (password) android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD else android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        if (password) typeface = android.graphics.Typeface.DEFAULT
+        imeOptions = if (password) android.view.inputmethod.EditorInfo.IME_ACTION_DONE else android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
+    }
+
+    override fun onProvideAutofillStructure(structure: android.view.ViewStructure, flags: Int) {
+        super.onProvideAutofillStructure(structure, flags)
+        structure.setWebDomain(host)
     }
 }
 

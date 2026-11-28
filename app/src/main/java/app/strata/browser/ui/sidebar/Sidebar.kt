@@ -163,7 +163,10 @@ private fun NavStrip(c: WindowController) {
                 Text("${s.blocked}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-        ChromeButton(Icons.Rounded.MoreHoriz, "Page actions", { c.siteControls = true }, enabled = s != null)
+        Box {
+            ChromeButton(Icons.Rounded.MoreHoriz, "Page actions", { c.siteControls = true }, enabled = s != null)
+            app.strata.browser.ui.site.PageActionsBadge(s, Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp))
+        }
     }
 }
 
@@ -648,7 +651,7 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
             if (away) {
                 Text("/", color = ink.copy(alpha = 0.45f), fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(end = 4.dp).browserClickable({ c.select(tab.id) }, onDoubleClick = {
-                        tab.homeUrl?.let { c.engine.load(tab.id, it) }
+                        tab.homeUrl?.let { c.engine.load(tab.id, it, c.activity) }
                     }))
             }
             val title = tab.customTitle?.takeIf { it.isNotBlank() } ?: session.title.ifBlank { tab.displayTitle }.ifBlank { "New Tab" }
@@ -936,7 +939,7 @@ fun TabMenu(c: WindowController, tab: Tab, expanded: Boolean, onDismiss: () -> U
             MenuEntry("Edit Pinned URL…", Icons.Rounded.InsertLink, onClick = act { c.editUrlTabId = tab.id })
         } else if (tab.kind == TabKind.SAVED) {
             if (away) {
-                MenuEntry("Return to Saved URL", Icons.Rounded.Home, onClick = act { tab.homeUrl?.let { c.engine.load(tab.id, it) } })
+                MenuEntry("Return to Saved URL", Icons.Rounded.Home, onClick = act { tab.homeUrl?.let { c.engine.load(tab.id, it, c.activity) } })
                 MenuEntry("Replace with Current URL", Icons.Rounded.Update, onClick = act { c.store.setHomeUrl(tab.id, currentUrl) })
             }
             MenuEntry("Edit Saved URL…", Icons.Rounded.InsertLink, onClick = act { c.editUrlTabId = tab.id })

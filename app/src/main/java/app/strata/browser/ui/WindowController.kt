@@ -100,6 +100,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
     var editUrlTabId by mutableStateOf<String?>(null)
     var notice by mutableStateOf<Notice?>(null)
     var compact by mutableStateOf(false)
+    /** The window is under 600dp wide. [compact] also follows the "always use the compact layout" setting. */
+    var phoneSized by mutableStateOf(false)
     /** A freeform / floating window (smaller than the screen both ways): HyperOS and other systems
      *  draw their window handle over the top and a resize bar over the bottom of the content. */
     var floatingWindow by mutableStateOf(false)
@@ -395,11 +397,12 @@ class WindowController(val app: StrataApp, val windowId: String) {
         val url = Urls.fixup(input, searchTemplate(space))
         val current = focusedTabId()
         palette = null
+        if (Urls.isExternalScheme(url)) { openInApp(url); return }
         when (where) {
             OpenIn.CURRENT -> {
                 val tab = store.current.tab(current)
                 if (tab == null || tab.spaceId != space.id) openNew(url, space, select = true)
-                else engine.load(tab.id, url).also { store.updateTab(tab.id) { it.copy(url = url) } }
+                else engine.load(tab.id, url, activity).also { store.updateTab(tab.id) { it.copy(url = url) } }
             }
             OpenIn.NEW_TAB -> openNew(url, space, select = true)
             OpenIn.BACKGROUND -> openNew(url, space, select = false)
@@ -421,9 +424,10 @@ class WindowController(val app: StrataApp, val windowId: String) {
         if (where == OpenIn.CURRENT && sel != null && sel.url == Urls.NEW_TAB && !engine.isLoaded(sel.id)) {
             val url = Urls.fixup(input, searchTemplate())
             palette = null
+            if (Urls.isExternalScheme(url)) { openInApp(url); return }
             store.updateTab(sel.id) { it.copy(url = url) }
             engine.session(sel.id).url = url
-            engine.load(sel.id, url)
+            engine.load(sel.id, url, activity)
             return
         }
         open(input, if (where == OpenIn.CURRENT) OpenIn.NEW_TAB else where)
@@ -443,7 +447,13 @@ class WindowController(val app: StrataApp, val windowId: String) {
         return tab
     }
 
+    /** Hands an app link (mailto:, tel:, intent:, market:…) to its app: a tab can't load it. */
+    fun openInApp(url: String) {
+        if (!engine.openExternal(focusedTabId(), url, activity)) notice = Notice("No app can open this link")
+    }
+
     fun peekUrl(url: String, source: TabSession?) {
+        if (Urls.isExternalScheme(url)) { openInApp(url); return }
         val space = source?.let { store.current.space(store.current.tab(it.tabId)?.spaceId) } ?: currentSpace()
         val host = activity ?: return
         peek?.let { engine.discardPeek(it.session.tabId) }
@@ -480,14 +490,17 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     // ---- Closing --------------------------------------------------------------------------
 
-    fun close(tabId: String) {
+    fun close(tabId: String, archive: Boolean = true) {
         val s = store.current
         val tab = s.tab(tabId) ?: return
         val wasSelected = selectedTabId(tab.spaceId) == tabId || focusedTabId() == tabId
         val order = orderedTabs(tab.spaceId).map { it.id }
         val idx = order.indexOf(tabId)
         if (tab.kind == TabKind.TEMP) {
-            app.closeTab(tabId)
+            if (archive) app.closeTab(tabId) else {
+                engine.close(tabId)
+                store.closeTab(tabId, archiveIt = false)
+            }
             if (wasSelected) {
                 val opener = tab.openerId?.let { store.current.tab(it) }
                 val candidates = orderedTabs(tab.spaceId).filter { it.kind == TabKind.TEMP }
@@ -495,12 +508,23 @@ class WindowController(val app: StrataApp, val windowId: String) {
                     ?: candidates.getOrNull(candidates.indexOfFirst { o -> order.indexOf(o.id) > idx }.takeIf { it >= 0 } ?: candidates.lastIndex)
                 if (next != null) select(next.id) else store.clearSelection(windowId, tab.spaceId)
             }
-            notice = Notice("Tab archived", "Undo") { reopenClosed() }
+            if (archive) notice = Notice("Tab archived", "Undo") { reopenClosed() }
         } else {
             // Pins and saved tabs unload and return to their home URL.
             app.closeTab(tabId)
             if (wasSelected) store.clearSelection(windowId, tab.spaceId)
         }
+    }
+
+    /**
+     * A page closed itself (window.close): a pop-up that finished (Sign in with Google, PayPal)
+     * goes, unarchived, and its opener is shown again.
+     */
+    fun onPageClosedItself(tabId: String) {
+        val tab = store.current.tab(tabId)
+        // Custom Tab pages leave its stack; pins and saved tabs go back to their home page.
+        if (tab == null || tab.hidden || tab.kind != TabKind.TEMP) { app.closeTab(tabId); return }
+        close(tabId, archive = tab.openerId?.let { store.current.tab(it) } == null)
     }
 
     /** Ctrl+W. On a pinned tab: reset it to its pinned address and stay on it (as Zen does). */
@@ -797,8 +821,9 @@ class WindowController(val app: StrataApp, val windowId: String) {
         activity?.startActivity(Intent.createChooser(intent, null))
     }
 
-    fun print() {
-        val s = focusedSession() ?: return
+    /** Prints a tab's page: the focused one, or the one whose own Print button was pressed. */
+    fun print(tabId: String? = focusedTabId()) {
+        val s = tabId?.let { engine.session(it) } ?: return
         val wv = s.webView ?: return
         val act = activity ?: return
         val pm = act.getSystemService(Context.PRINT_SERVICE) as PrintManager
@@ -845,7 +870,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         if (!Urls.isHttp(s.url)) return
         val lang = java.util.Locale.getDefault().language.ifBlank { "en" }
         val url = "https://translate.google.com/translate?sl=auto&tl=$lang&u=" + android.net.Uri.encode(s.url)
-        engine.load(s.tabId, url)
+        engine.load(s.tabId, url, activity)
     }
 
     fun blockElement() {
@@ -873,6 +898,15 @@ class WindowController(val app: StrataApp, val windowId: String) {
         engine.reload(id)
     }
 
+    /** Site Controls' "Allow" for a blocked pop-up: pop-ups are allowed for the site, and the page reloads to retry. */
+    fun allowPopups(tabId: String) {
+        val s = engine.session(tabId)
+        val host = Urls.host(s.url) ?: return
+        val space = store.current.space(store.current.tab(tabId)?.spaceId) ?: currentSpace()
+        app.history.setSiteSetting(space.storageId, host, "popups", "allow")
+        engine.reload(tabId)
+    }
+
     fun clearSiteData() {
         val s = focusedSession() ?: return
         val host = Urls.host(s.url) ?: return
@@ -886,6 +920,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
             cm.setCookie(s.url, "$name=; Max-Age=0; Path=/")
         }
         cm.flush()
+        // Client certificates picked for sites are asked for again.
+        runCatching { android.webkit.WebView.clearClientCertPreferences(null) }
         app.engine.evaluate(s.tabId, "try{localStorage.clear();sessionStorage.clear();indexedDB.databases&&indexedDB.databases().then(d=>d.forEach(x=>indexedDB.deleteDatabase(x.name)))}catch(e){}")
         notice = Notice("Cookies cleared for $host")
         engine.reload(s.tabId)

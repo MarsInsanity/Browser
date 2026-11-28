@@ -217,7 +217,7 @@ fun paletteActions(c: WindowController): List<PaletteItem.Action> = buildList {
         add(PaletteItem.Action("Actual Size", Icons.Rounded.CropFree, "Ctrl 0") { c.zoom(0) })
         add(PaletteItem.Action("Clear Cookies for This Site", Icons.Rounded.Cookie, null) { c.clearSiteData() })
         add(PaletteItem.Action("Open in New Window", Icons.Rounded.OpenInBrowser, null) { c.activity?.openWindow(tab.id) })
-        if (tab.kind != TabKind.TEMP && tab.homeUrl != null) add(PaletteItem.Action("Return to Saved URL", Icons.Rounded.Home, null) { c.engine.load(tab.id, tab.homeUrl) })
+        if (tab.kind != TabKind.TEMP && tab.homeUrl != null) add(PaletteItem.Action("Return to Saved URL", Icons.Rounded.Home, null) { c.engine.load(tab.id, tab.homeUrl, c.activity) })
     }
 }
 

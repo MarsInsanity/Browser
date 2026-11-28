@@ -110,16 +110,18 @@ fun BrowserScreen(c: WindowController) {
             BoxWithConstraints(Modifier.fillMaxSize().then(if (sheet) Modifier else Modifier.background(colors.backgroundBrush()))) {
                 // In picture-in-picture the window is tiny but still the same window: keep its layout,
                 // or the playing page is re-attached into the compact layout and reloads as a mobile site.
-                val layout = remember { BooleanArray(1) }
-                val compact = if (c.inPictureInPicture) layout[0] else (settings.compactLayout || maxWidth < 600.dp).also { layout[0] = it }
-                SideEffect { c.compact = compact }
+                val layout = remember { BooleanArray(2) }
+                val phoneSized = if (c.inPictureInPicture) layout[1] else (maxWidth < 600.dp).also { layout[1] = it }
+                val compact = if (c.inPictureInPicture) layout[0] else (settings.compactLayout || phoneSized).also { layout[0] = it }
+                SideEffect { c.compact = compact; c.phoneSized = phoneSized }
                 // Resized between phone and wide sizes (e.g. floating window ↔ full screen): once it
-                // settles, pages switch between mobile and desktop sites.
-                var lastCompact by remember { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
-                LaunchedEffect(compact) {
-                    val previous = lastCompact
-                    lastCompact = compact
-                    if (previous != null && previous != compact) {
+                // settles, pages switch between mobile and desktop sites. The compact layout setting
+                // alone doesn't change what sites get.
+                var lastPhoneSized by remember { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
+                LaunchedEffect(phoneSized) {
+                    val previous = lastPhoneSized
+                    lastPhoneSized = phoneSized
+                    if (previous != null && previous != phoneSized) {
                         delay(700)
                         c.activity?.let { c.engine.refreshDesktopModes(it) }
                     }

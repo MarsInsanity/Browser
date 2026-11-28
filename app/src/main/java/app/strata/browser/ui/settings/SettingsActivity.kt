@@ -309,10 +309,16 @@ private fun General(app: StrataApp, s: AppSettings, session: SessionState, set: 
         }
     }
     Section("Passwords and passkeys") {
-        val service = remember { autofillServiceLabel(context) }
+        // Read again when the user comes back from Android's settings with a service picked.
+        var service by remember { mutableStateOf(autofillServiceLabel(context)) }
+        androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+            service = autofillServiceLabel(context)
+            onPauseOrDispose {}
+        }
         ActionItem(
             "Choose password manager",
-            if (service != null) "Sign-in forms and passkeys are filled by $service" else "No autofill service is on. Pick Bitwarden or another password manager in Android's settings",
+            // Passkeys come from Android's credential providers, set up separately (Passwords, passkeys & accounts).
+            if (service != null) "Sign-in forms are filled by $service" else "No autofill service is on. Pick Bitwarden or another password manager in Android's settings",
         ) { openAutofillSettings(context) }
     }
     Note("Password managers fill sign-in forms through Android: tap a username or password field and pick a login. For passkeys, Bitwarden may ask you to trust Strata as a browser the first time.")

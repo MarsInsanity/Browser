@@ -263,7 +263,10 @@ private fun CompactToolbar(c: WindowController, swipe: TabSwipe, sheet: TabSheet
                         .graphicsLayer { translationX = swipe.offset.value / swipe.pageWidth * capsuleWidth },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ChromeButton(Icons.Rounded.MoreHoriz, "Page actions", { c.siteControls = true }, size = 36.dp, iconSize = 18.dp, enabled = s != null)
+                    Box {
+                        ChromeButton(Icons.Rounded.MoreHoriz, "Page actions", { c.siteControls = true }, size = 36.dp, iconSize = 18.dp, enabled = s != null)
+                        app.strata.browser.ui.site.PageActionsBadge(s, Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp))
+                    }
                     val url = s?.url.orEmpty()
                     if (url.isEmpty() || url == Urls.NEW_TAB) {
                         Icon(Icons.Rounded.Search, null, Modifier.size(15.dp), tint = colors.contentSecondary)

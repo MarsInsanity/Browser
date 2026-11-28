@@ -25,12 +25,26 @@ sealed interface PageError {
 
 /** A pending decision the page asked for (permissions, certificate errors, HTTP auth, ...). */
 sealed interface PagePrompt {
-    data class Permission(val origin: String, val resources: List<String>, val onResult: (Boolean, Boolean) -> Unit) : PagePrompt
+    /** [request]: the page's PermissionRequest, if any (so its cancellation clears only this prompt). */
+    data class Permission(val origin: String, val resources: List<String>, val request: Any? = null, val onResult: (Boolean, Boolean) -> Unit) : PagePrompt
     data class SslError(val url: String, val primaryError: Int, val certificate: SslCertificate?, val onResult: (Boolean) -> Unit) : PagePrompt
     data class HttpAuth(val host: String, val realm: String, val onResult: (String?, String?) -> Unit) : PagePrompt
     data class ExternalApp(val url: String, val label: String, val onResult: (Boolean) -> Unit) : PagePrompt
-    data class JsDialog(val kind: Kind, val origin: String, val message: String, val default: String?, val onResult: (Boolean, String?) -> Unit) : PagePrompt {
+    /** [suppress]: offered from a page's second dialog on, stops it from showing more (alert loops). */
+    data class JsDialog(
+        val kind: Kind, val origin: String, val message: String, val default: String?, val suppress: (() -> Unit)? = null,
+        val onResult: (Boolean, String?) -> Unit,
+    ) : PagePrompt {
         enum class Kind { ALERT, CONFIRM, PROMPT, BEFORE_UNLOAD }
+    }
+
+    /** Answers no (deny, cancel, stay): the page gets an answer even when the prompt is never shown. */
+    fun decline() = when (this) {
+        is Permission -> onResult(false, false)
+        is SslError -> onResult(false)
+        is HttpAuth -> onResult(null, null)
+        is ExternalApp -> onResult(false)
+        is JsDialog -> onResult(false, null)
     }
 }
 
@@ -56,8 +70,22 @@ class TabSession(val tabId: String) {
     var media by mutableStateOf(MediaState())
     var find by mutableStateOf<FindState?>(null)
     var hoverUrl by mutableStateOf<String?>(null)
+    /** The page tried to open a pop-up without a tap and it was blocked (Site Controls offers Allow). */
+    var popupBlocked by mutableStateOf(false)
     var error by mutableStateOf<PageError?>(null)
-    var prompt by mutableStateOf<PagePrompt?>(null)
+    private var pendingPrompt by mutableStateOf<PagePrompt?>(null)
+    /**
+     * What the page waits on. One is shown at a time: a new prompt declines the pending one, whose
+     * callback (a permission request, a certificate or sign-in handler) would otherwise never be
+     * answered and leave the page waiting.
+     */
+    var prompt: PagePrompt?
+        get() = pendingPrompt
+        set(value) {
+            val old = pendingPrompt
+            if (old != null && value != null && old !== value) old.decline() // its callback clears the slot
+            pendingPrompt = value
+        }
     var desktop by mutableStateOf(true)
     var zoom by mutableIntStateOf(100)
     var audioMuted by mutableStateOf(false)
@@ -95,6 +123,35 @@ class TabSession(val tabId: String) {
     /** Using the sign-in compatibility identity (see TabEngine.handleSignInRejection). */
     @Volatile var compatIdentity: Boolean = false
     var lastHiddenAt: Long = System.currentTimeMillis()
+    /** A reload the browser started on its own (not the user): it never sends a form again. Main thread. */
+    internal var automaticReload = false
+    /**
+     * The current navigation was started by the browser (an address, a link from another app, a
+     * Custom Tab) or by a tap: its server redirects may hand over to an app (OAuth callbacks).
+     */
+    internal var externalAllowedChain = false
+    /** The current navigation already switched between the desktop and mobile site (redirects switch once). */
+    internal var modeSwitchedInChain = false
+    /** The identity was made for a phone-sized window (phone, not tablet, when not desktop). */
+    internal var phoneIdentity = false
+    /** A pop-up or new tab that hasn't shown a page yet (null once it has); true when a tap opened it. */
+    internal var freshPopup: Boolean? = null
+    /** Downloads the current page started (the first goes through; more without a tap ask first). */
+    internal var downloadsThisPage = 0
+    /** HTTPS upgrades and tracking-parameter strips made in the current navigation (loop guards). */
+    internal val upgradedInChain = HashSet<String>()
+    internal val strippedInChain = HashSet<String>()
+    /** The http:// address last upgraded to https, to fall back to when HTTPS doesn't work. */
+    internal var upgradedFrom: String? = null
+    /** Hosts without working HTTPS (they redirect back to http, or refuse it): never upgraded again. */
+    internal val httpOnlyHosts = HashSet<String>()
+    /** The address the main frame is loading (or last loaded): certificate errors from other hosts are subresources. */
+    internal var pendingMainUrl: String? = null
+    /** The Activity the WebView was built in: Chromium ties its autofill and passkey plumbing to it for good. */
+    internal var webViewActivity: java.lang.ref.WeakReference<android.content.Context>? = null
+    /** JavaScript dialogs the current page showed, and whether the user stopped it from showing more. */
+    internal var jsDialogs = 0
+    internal var dialogsSuppressed = false
 
     fun resetForNavigation(newUrl: String) {
         url = newUrl
@@ -110,5 +167,9 @@ class TabSession(val tabId: String) {
         themeColor = null
         media = MediaState()
         hoverUrl = null
+        popupBlocked = false
+        jsDialogs = 0
+        dialogsSuppressed = false
+        downloadsThisPage = 0
     }
 }

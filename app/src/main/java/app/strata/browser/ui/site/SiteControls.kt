@@ -95,9 +95,17 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
             Text(host.ifBlank { "New Tab" }, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val secure = Urls.isSecure(url)
-                Icon(if (secure) Icons.Rounded.Lock else Icons.Rounded.LockOpen, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                // HTTPS with a certificate error the user chose to ignore.
+                val badCertificate = !secure && url.startsWith("https://")
+                Icon(
+                    if (badCertificate) Icons.Rounded.Warning else if (secure) Icons.Rounded.Lock else Icons.Rounded.LockOpen, null, Modifier.size(12.dp),
+                    tint = if (badCertificate) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(Modifier.width(4.dp))
-                Text(if (secure) "Connection is secure" else "Connection is not secure", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (badCertificate) "Certificate is not valid" else if (secure) "Connection is secure" else "Connection is not secure", fontSize = 12.sp,
+                    color = if (badCertificate) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -107,6 +115,22 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
         Tile(Icons.Rounded.Share, "Share", Modifier.weight(1f)) { c.share(); c.siteControls = false }
         Tile(Icons.Rounded.PushPin, if (tab?.kind == TabKind.PIN) "Unpin" else "Pin Tab", Modifier.weight(1f)) { tab?.let { c.togglePin(it.id) }; c.siteControls = false }
         Tile(Icons.Rounded.Search, "Find", Modifier.weight(1f)) { c.siteControls = false; c.openFind() }
+    }
+    if (session.popupBlocked) {
+        // A pop-up the page opened without a tap was blocked: allow them for the site and retry.
+        Spacer(Modifier.height(12.dp))
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.errorContainer).padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Block, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+            Spacer(Modifier.width(10.dp))
+            Text("Pop-up blocked", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = MaterialTheme.colorScheme.onErrorContainer)
+            Text(
+                "Allow", color = MaterialTheme.colorScheme.primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).browserClickable({ c.siteControls = false; c.allowPopups(session.tabId) }).padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
     }
     Spacer(Modifier.height(12.dp))
     // Ads and trackers
@@ -165,6 +189,13 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
     SitePermissions(c, session)
 }
 
+/** The dot on Page Actions while something waits there (a blocked pop-up). */
+@Composable
+fun PageActionsBadge(session: app.strata.browser.engine.TabSession?, modifier: Modifier = Modifier) {
+    if (session?.popupBlocked != true) return
+    Box(modifier.size(7.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.error))
+}
+
 @Composable
 private fun SitePermissions(c: WindowController, session: app.strata.browser.engine.TabSession) {
     val host = Urls.host(session.url) ?: return
@@ -176,6 +207,7 @@ private fun SitePermissions(c: WindowController, session: app.strata.browser.eng
         Triple("microphone", "Microphone", Icons.Rounded.Mic),
         Triple("location", "Location", Icons.Rounded.LocationOn),
         Triple("popups", "Pop-ups", Icons.Rounded.OpenInNew),
+        Triple("downloads", "Automatic Downloads", Icons.Rounded.Download),
     )
     Spacer(Modifier.height(12.dp))
     Text("PERMISSIONS", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))

@@ -27,14 +27,17 @@ class JsBridge(
         fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int)
         fun onElementPicked(session: TabSession, selector: String, host: String)
         fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String)
+        fun onBlobFailed(session: TabSession, tooLarge: Boolean) {}
         fun onMediaChanged(session: TabSession, prev: MediaState) {}
         fun onContextMenuRequest(session: TabSession, link: String?, linkText: String?, image: String?, selection: String?, editable: Boolean) {}
         fun onLinkAction(session: TabSession, action: String, url: String) {}
+        fun onPrintRequest(session: TabSession) {}
     }
 
     private val main = Handler(Looper.getMainLooper())
     @Volatile var pickerNonce: String? = null
-    @Volatile var blobNonce: String? = null
+    /** One nonce per blob download in flight ("download all" starts several at once); each is used once. */
+    val blobNonces: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** Cosmetic resources for a frame at [url], at the blocking level of the top-level page [top]. */
     @JavascriptInterface
@@ -134,6 +137,21 @@ class JsBridge(
         main.post { events.onContextMenuRequest(session, link, str("linkText"), image, str("selection"), o.optBoolean("editable")) }
     }
 
+    @Volatile private var printedForInputAt = 0L
+
+    /**
+     * window.print() (see content.js): the print dialog, only right after a tap or click, and once
+     * per input, so a page can't open it by itself or over and over.
+     */
+    @JavascriptInterface
+    fun print() {
+        val wv = session.webView ?: return
+        val at = wv.lastInputAt
+        if (at == 0L || at == printedForInputAt || android.os.SystemClock.uptimeMillis() - at > 5000) return
+        printedForInputAt = at
+        main.post { events.onPrintRequest(session) }
+    }
+
     /** Modifier clicks on links (Alt/Shift = Peek, Ctrl = background tab, middle click). */
     @JavascriptInterface
     fun link(action: String?, url: String?) {
@@ -153,8 +171,17 @@ class JsBridge(
 
     @JavascriptInterface
     fun blob(nonce: String?, base64: String?, mime: String?, fileName: String?) {
-        if (nonce == null || nonce != blobNonce || base64 == null) return
-        main.post { events.onBlobDownloaded(session, base64, mime ?: "application/octet-stream", fileName ?: "download") }
+        if (nonce == null || base64 == null || !blobNonces.remove(nonce)) return
+        // The page names the file (<a download>): never a path.
+        val name = fileName.orEmpty().replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim().take(120).ifBlank { "download" }
+        main.post { events.onBlobDownloaded(session, base64, mime ?: "application/octet-stream", name) }
+    }
+
+    /** The page couldn't hand over a blob download (gone, unreadable or too large). */
+    @JavascriptInterface
+    fun blobFailed(nonce: String?, reason: String?) {
+        if (nonce == null || !blobNonces.remove(nonce)) return
+        main.post { events.onBlobFailed(session, reason == "large") }
     }
 
     companion object {

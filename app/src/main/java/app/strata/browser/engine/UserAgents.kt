@@ -34,16 +34,30 @@ object UserAgents {
     @Volatile private var stableAndroid: String? = null
     @Volatile private var stableDesktop: String? = null
     @Volatile var followStable: Boolean = true
-    private var initialized = false
+    @Volatile private var initialized = false
 
+    /**
+     * Loads the WebView version and the cached Chrome versions before any identity is applied.
+     * Called from several threads (and before every WebView is configured): calls wait for one in
+     * progress, and the first on the main thread settles it, so no page ever gets the placeholder.
+     */
+    @Synchronized
     fun init(context: Context) {
         if (initialized) return
-        initialized = true
-        val ua = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()
-        ua?.let { Regex("Chrome/([\\d.]+)").find(it)?.groupValues?.get(1)?.let { v -> webviewFull = v } }
+        val onMain = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+        // The default user agent names the Chromium version itself, but reading it starts Chromium,
+        // which waits for the main thread (possibly blocked here): only there. Elsewhere the WebView
+        // package's version (not always Chromium's numbering) stands in until the main thread reads it.
+        val version = (if (onMain) runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()
+            ?.let { Regex("Chrome/([\\d.]+)").find(it)?.groupValues?.get(1) } else null)
+            ?: runCatching { androidx.webkit.WebViewCompat.getCurrentWebViewPackage(context)?.versionName }.getOrNull()
+                ?.let { Regex("^\\d+\\.\\d+\\.\\d+\\.\\d+").find(it)?.value }
+        version?.let { webviewFull = it }
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         stableAndroid = prefs.getString("stable_android", null)
         stableDesktop = prefs.getString("stable_desktop", null)
+        // configure() calls this on the main thread before any identity is applied.
+        initialized = onMain
     }
 
     private fun newest(a: String, b: String?): String = if (b != null && compare(b, a) > 0) b else a
@@ -82,10 +96,17 @@ object UserAgents {
         else "Mozilla/5.0 (Android ${Build.VERSION.RELEASE}; Mobile; rv:$v.0) Gecko/$v.0 Firefox/$v.0"
     }
 
-    /** Firefox ships every four weeks; 133 was released on 2024-11-26. */
+    /**
+     * A Firefox version that has certainly shipped (a never-released version is a classic sign of a
+     * spoofed UA). Firefox ships about every four weeks, 147 on 2026-01-13, but its summer and
+     * year-end cycles run longer: count four-week cycles two weeks late, lose one a year, and stay
+     * one release behind.
+     */
     fun firefoxVersion(now: Long = System.currentTimeMillis()): Int {
-        val base = 1_732_579_200_000L // 2024-11-26T00:00:00Z
-        return 133 + ((now - base) / (28L * 86_400_000)).toInt().coerceAtLeast(0)
+        val base = 1_768_262_400_000L // 2026-01-13T00:00:00Z, Firefox 147
+        val days = (now - base) / 86_400_000L
+        if (days < 0) return 146
+        return 147 + ((days - 14) / 28).toInt().coerceAtLeast(0) - (days / 365).toInt() - 1
     }
 
     data class Brand(val brand: String, val version: String)
@@ -141,7 +162,7 @@ object UserAgents {
                 // which keeps them consistent with navigator.platform and the GPU.
                 builder.setPlatform("Linux").setPlatformVersion("").setArchitecture("arm").setModel("").setBitness(64)
             } else {
-                builder.setPlatform("Android").setPlatformVersion(Build.VERSION.RELEASE).setModel(Build.MODEL ?: "")
+                builder.setPlatform("Android").setPlatformVersion(platformVersion(Build.VERSION.RELEASE)).setModel(Build.MODEL ?: "")
             }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA_FORM_FACTORS)) {
                 builder.setFormFactors(
@@ -156,6 +177,18 @@ object UserAgents {
             }
             WebSettingsCompat.setUserAgentMetadata(view.settings, builder.build())
         }.onFailure { Log.w(TAG, "UA metadata", it) }
+    }
+
+    /** The client hints Chrome sends with every request (tablet identity), for requests made outside WebView. */
+    fun lowEntropyHints(): Map<String, String> {
+        val brands = brandList(major(), full = false, fullVersion = fullVersion(false)).joinToString(", ") { "\"${it.brand}\";v=\"${it.version}\"" }
+        return mapOf("sec-ch-ua" to brands, "sec-ch-ua-mobile" to "?0", "sec-ch-ua-platform" to "\"Android\"")
+    }
+
+    /** Android's version the way Chrome reports it in sec-ch-ua-platform-version: "17" → "17.0.0". */
+    fun platformVersion(release: String?): String {
+        val parts = release.orEmpty().split('.').map { p -> p.filter(Char::isDigit).toIntOrNull() ?: 0 }
+        return (parts + listOf(0, 0, 0)).take(3).joinToString(".")
     }
 
     private fun brandFull(b: Brand, full: String): String =
