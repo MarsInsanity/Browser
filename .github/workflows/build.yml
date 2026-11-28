@@ -95,6 +95,14 @@ jobs:
             echo "SIGNING_NOTE=⚠️ Signed with the public development key (add the STRATA_KEYSTORE_* secrets to use a private key)." >> "$GITHUB_ENV"
           fi
 
+      # Robolectric fetches its Android framework jar (~200 MB) from Maven Central into ~/.m2 while the
+      # tests run; setup-gradle only caches ~/.gradle.
+      - name: Cache Robolectric framework jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+
       - name: Tests
         # The whole app suite: the UI and gesture tests (drag to pins, sheet taps, tab swipe) guard a release too.
         # --continue: a sync failure still lets the app tests report.
