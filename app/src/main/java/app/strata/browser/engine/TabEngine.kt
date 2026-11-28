@@ -1150,7 +1150,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     prepareScriptlets(s, url)
                     return false
                 }
-                "about", "data", "blob", "javascript", "file", "content" -> return false
+                // Pages can't open data: documents in the tab (a phishing trick Chrome blocks); images and
+                // files still show or download. A typed data: URL never comes through here.
+                "data" -> return isDataDocument(url)
+                "about", "blob", "javascript", "file", "content" -> return false
                 else -> {
                     // Redirects of a navigation the browser started have no gesture: an app's OAuth
                     // callback (com.example.app:/oauth2redirect) or a market:// link from an ad.
@@ -1542,6 +1545,13 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
         /** Where a site's Desktop/Mobile choice is kept: m.youtube.com, www.youtube.com and youtube.com share one. */
         fun desktopSiteKey(url: String?): String? = Urls.host(url?.let { desktopAddress(it) })?.removePrefix("www.")
+
+        /** A data: URL that would render as a page (HTML, XML, SVG, or no type given). */
+        fun isDataDocument(url: String): Boolean {
+            val mime = url.substringAfter(':').substringBefore(',').substringBefore(';').trim().lowercase()
+            return mime.isEmpty() || mime == "text/html" || mime == "application/xhtml+xml" || mime == "image/svg+xml" ||
+                mime == "text/xml" || mime == "application/xml" || mime.endsWith("+xml")
+        }
 
         private const val MEDIA_GRACE_MS = 30_000L
         private const val BLOCKER_WAIT_MS = 4000L

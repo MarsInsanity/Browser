@@ -372,4 +372,23 @@ class SiteCompatTest {
         assertEquals("tel:+15550100", shadowOf(app).nextStartedActivity?.dataString)
         assertEquals(tabs, app.store.current.tabs.size)
     }
+
+    @Test
+    fun pagesCantOpenDataDocumentsInTheTab() {
+        val host = TestHost("data-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://example.com/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val wv = app.engine.session(tab.id).webView!!
+        val client = shadowOf(wv).webViewClient
+        for (url in listOf("data:text/html,<h1>Sign in to your bank", "data:text/html;base64,PGgxPg==", "data:,hello", "data:image/svg+xml,<svg/>", "data:application/xhtml+xml,x")) {
+            assertEquals(url, true, client.shouldOverrideUrlLoading(wv, request(url, redirect = false, gesture = true)))
+        }
+        for (url in listOf("data:image/png;base64,iVBORw0KGgo=", "data:application/pdf;base64,JVBERi0=", "data:text/plain,hi")) {
+            assertEquals(url, false, client.shouldOverrideUrlLoading(wv, request(url, redirect = false, gesture = true)))
+        }
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
 }
