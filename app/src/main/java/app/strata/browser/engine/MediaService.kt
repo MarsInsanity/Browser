@@ -150,13 +150,17 @@ class MediaService : Service() {
     }
 
     private fun buildNotification(s: TabSession?, playing: Boolean): Notification {
-        val title = s?.let { it.media.title.ifBlank { it.title.ifBlank { Urls.displayHost(it.url) } } } ?: "Strata"
-        val host = s?.let { Urls.displayHost(it.url) } ?: ""
+        // Private browsing leaves no trace: nothing of the page on the lock screen, in the shade or
+        // in the session metadata that cars, headphones and watches read.
+        val private = s != null && (application as StrataApp).engine.isPrivate(s.tabId)
+        val title = if (private) "Private tab" else s?.let { it.media.title.ifBlank { it.title.ifBlank { Urls.displayHost(it.url) } } } ?: "Strata"
+        val host = if (private) "" else s?.let { Urls.displayHost(it.url) } ?: ""
+        val art = if (private) null else s?.favicon
         session?.setMetadata(
             MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
                 .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, host)
-                .apply { s?.favicon?.let { putBitmap(MediaMetadataCompat.METADATA_KEY_ART, it) } }
+                .apply { art?.let { putBitmap(MediaMetadataCompat.METADATA_KEY_ART, it) } }
                 .build(),
         )
         session?.setPlaybackState(
@@ -175,7 +179,7 @@ class MediaService : Service() {
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(host)
-            .setLargeIcon(s?.favicon)
+            .setLargeIcon(art)
             .setContentIntent(open)
             .setDeleteIntent(stop)
             .setOngoing(playing)

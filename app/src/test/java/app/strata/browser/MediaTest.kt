@@ -260,4 +260,24 @@ class MediaTest {
         assertNotNull("still playing: not archived", app.store.current.tab(radio.id))
         assertNull(app.store.current.tab(idle.id))
     }
+
+    @Test
+    fun aPrivateTabsNotificationShowsNothingOfThePage() {
+        val container = android.widget.FrameLayout(app)
+        val host = host(android.widget.FrameLayout(app))
+        app.engine.registerHost(host)
+        ShadowLooper.idleMainLooper() // the start-up clean-up of private tabs runs first
+        val tab = app.store.openTab(app.privateSpace().id, "https://secret.example.com/", TabKind.TEMP)
+        app.engine.attach(tab.id, container, host)
+        val s = app.engine.session(tab.id)
+        s.title = "Something private"
+        report(s, has = true, playing = true, title = "Private song")
+        val controller = org.robolectric.Robolectric.buildService(MediaService::class.java).create().startCommand(0, 1)
+        val n = org.robolectric.Shadows.shadowOf(controller.get()).lastForegroundNotification
+        assertEquals("Private tab", n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
+        assertTrue(n.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).isNullOrEmpty())
+        assertNull(n.getLargeIcon())
+        controller.destroy()
+        app.engine.unregisterHost(host)
+    }
 }

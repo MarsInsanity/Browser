@@ -286,6 +286,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
     }
 
+    /** Whether a tab (or Peek page) belongs to a private Space. */
+    fun isPrivate(tabId: String): Boolean = spaceOf(tabId)?.isPrivate == true
+
     /** The notification's Stop: pauses [tabId] and anything else that can be heard. */
     fun pauseAudibleMedia(tabId: String?) {
         val ids = sessions.values.filter { it.webView != null && it.media.playing }.map { it.tabId } + listOfNotNull(tabId)
