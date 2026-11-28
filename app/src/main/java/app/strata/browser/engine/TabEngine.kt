@@ -552,10 +552,11 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val existing = s.scriptlets.remove(origin)
             if (existing?.first == key) { s.scriptlets[origin] = existing; continue }
             existing?.second?.let { runCatching { it.remove() } }
-            val code = app.blocker.scriptlets(level, "$origin/")
+            // Labelled with the generation the bundle really came from (a list update may be installing).
+            val (code, generation) = app.blocker.scriptletBundle(level, "$origin/")
             val handler = if (code.isEmpty()) null else runCatching { WebViewCompat.addDocumentStartJavaScript(wv, code, setOf(origin)) }.getOrNull()
             if (code.isNotEmpty() && handler == null) continue // failed: try again on the next navigation
-            s.scriptlets[origin] = key to handler // an empty bundle is remembered too
+            s.scriptlets[origin] = "$level|$generation" to handler // an empty bundle is remembered too
             if (handler != null && origin == own) added = true
         }
         while (s.scriptlets.size > MAX_SCRIPTLET_ORIGINS) {
