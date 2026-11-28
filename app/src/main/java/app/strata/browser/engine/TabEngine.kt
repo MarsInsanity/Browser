@@ -1429,13 +1429,39 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
     }
 
-    private fun openExternal(s: TabSession, url: String, gesture: Boolean) {
+    /**
+     * Opens an app link (mailto:, tel:, intent:, market:…) the user picked themselves: typed, or
+     * chosen from a link menu. Returns false when no app (and no fallback page) can open it.
+     */
+    fun openExternal(tabId: String?, url: String, host: WindowHost?): Boolean {
+        val intent = externalIntent(url) ?: return false
+        if (startExternal(intent, host)) return true
+        val fallback = intent.getStringExtra("browser_fallback_url")?.takeIf { Urls.isHttp(it) } ?: return false
+        load(tabId ?: return false, fallback, host)
+        return true
+    }
+
+    private fun externalIntent(url: String): Intent? {
         val intent = runCatching {
             if (url.startsWith("intent:")) Intent.parseUri(url, Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        }.getOrNull() ?: return
+        }.getOrNull() ?: return null
         intent.addCategory(Intent.CATEGORY_BROWSABLE)
         intent.component = null
         intent.selector = null
+        return intent
+    }
+
+    /** Starts [intent] from [host]'s window; false when no app takes it. */
+    private fun startExternal(intent: Intent, host: WindowHost?): Boolean = try {
+        val ctx = host?.activityContext ?: app
+        ctx.startActivity(intent.addFlags(if (ctx === app) Intent.FLAG_ACTIVITY_NEW_TASK else 0))
+        true
+    } catch (_: Throwable) {
+        false // ActivityNotFoundException, or an app that refuses (SecurityException)
+    }
+
+    private fun openExternal(s: TabSession, url: String, gesture: Boolean) {
+        val intent = externalIntent(url) ?: return
         val fallback = intent.getStringExtra("browser_fallback_url")?.takeIf { Urls.isHttp(it) }
         if (!gesture) {
             fallback?.let { load(s, it) }
@@ -1446,14 +1472,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val label = runCatching { intent.resolveActivityInfo(pm, 0)?.loadLabel(pm)?.toString() }.getOrNull() ?: "another app"
         s.prompt = PagePrompt.ExternalApp(url, label) { ok ->
             s.prompt = null
-            if (!ok) return@ExternalApp
-            try {
-                val ctx = hostFor(s)?.activityContext ?: app
-                ctx.startActivity(intent.addFlags(if (ctx === app) Intent.FLAG_ACTIVITY_NEW_TASK else 0))
-            } catch (_: android.content.ActivityNotFoundException) {
-                fallback?.let { load(s, it) }
-            } catch (_: Throwable) {
-            }
+            if (ok && !startExternal(intent, hostFor(s))) fallback?.let { load(s, it) }
         }
     }
 

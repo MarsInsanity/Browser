@@ -280,6 +280,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         val url = Urls.fixup(input, searchTemplate(space))
         val current = focusedTabId()
         palette = null
+        if (Urls.isExternalScheme(url)) { openInApp(url); return }
         when (where) {
             OpenIn.CURRENT -> {
                 val tab = store.current.tab(current)
@@ -306,6 +307,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         if (where == OpenIn.CURRENT && sel != null && sel.url == Urls.NEW_TAB && !engine.isLoaded(sel.id)) {
             val url = Urls.fixup(input, searchTemplate())
             palette = null
+            if (Urls.isExternalScheme(url)) { openInApp(url); return }
             store.updateTab(sel.id) { it.copy(url = url) }
             engine.session(sel.id).url = url
             engine.load(sel.id, url, activity)
@@ -328,7 +330,13 @@ class WindowController(val app: StrataApp, val windowId: String) {
         return tab
     }
 
+    /** Hands an app link (mailto:, tel:, intent:, market:…) to its app: a tab can't load it. */
+    fun openInApp(url: String) {
+        if (!engine.openExternal(focusedTabId(), url, activity)) notice = Notice("No app can open this link")
+    }
+
     fun peekUrl(url: String, source: TabSession?) {
+        if (Urls.isExternalScheme(url)) { openInApp(url); return }
         val space = source?.let { store.current.space(store.current.tab(it.tabId)?.spaceId) } ?: currentSpace()
         val host = activity ?: return
         peek?.let { engine.discardPeek(it.session.tabId) }

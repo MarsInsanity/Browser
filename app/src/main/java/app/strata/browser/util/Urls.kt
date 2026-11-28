@@ -74,6 +74,14 @@ object Urls {
 
     fun isSecure(url: String?): Boolean = url?.startsWith("https://") == true
 
+    private val pageSchemes = setOf("http", "https", "about", "data", "blob", "javascript", "file", "content", "view-source", INTERNAL_SCHEME)
+
+    /** A link for another app (mailto:, tel:, intent:, market:, whatsapp:…), which a tab can't load. */
+    fun isExternalScheme(url: String?): Boolean {
+        val scheme = url?.takeIf { schemeRegex.containsMatchIn(it) }?.substringBefore(':')?.lowercase(Locale.ROOT) ?: return false
+        return scheme !in pageSchemes
+    }
+
     /** Registrable-ish domain (last two labels, or three for common second-level suffixes). */
     fun baseDomain(host: String?): String? {
         if (host.isNullOrEmpty()) return null

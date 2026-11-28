@@ -181,7 +181,16 @@ private fun ContextMenuItems(c: WindowController, session: TabSession, info: Con
     }
     HorizontalDivider()
 
-    if (link != null) {
+    if (link != null && Urls.isExternalScheme(link)) {
+        // mailto:, tel:, intent:… links belong to an app; they can't open in a tab.
+        Text(link.take(200), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp).widthIn(max = 280.dp))
+        MenuEntry("Open in App", Icons.Rounded.OpenInNew, onClick = done { c.openInApp(link) })
+        val address = link.substringBefore(':').lowercase().let { scheme ->
+            if (scheme in setOf("mailto", "tel", "sms")) Uri.decode(link.substringAfter(':').substringBefore('?')) else link
+        }
+        MenuEntry("Copy Address", Icons.Rounded.Link, onClick = done { c.copy(address, "Address copied") })
+    } else if (link != null) {
         Text(Urls.displayUrl(link), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp).widthIn(max = 280.dp))
         MenuEntry("Open in New Tab", Icons.Rounded.Tab, onClick = done { c.openNew(link, space, select = true, opener = tabId) })

@@ -14,7 +14,9 @@ import app.strata.browser.engine.TabEngine
 import app.strata.browser.engine.TabSession
 import app.strata.browser.engine.WindowHost
 import app.strata.browser.model.TabKind
+import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
+import app.strata.browser.util.Urls
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -344,5 +346,30 @@ class SiteCompatTest {
         app.engine.close(tab.id)
         app.engine.unregisterHost(later)
         app.engine.unregisterHost(typing)
+    }
+
+    @Test
+    fun appLinksTypedOrPickedFromMenusOpenTheirApp() {
+        assertEquals(true, Urls.isExternalScheme("mailto:me@example.com"))
+        assertEquals(true, Urls.isExternalScheme("whatsapp://send?text=hi"))
+        assertEquals(false, Urls.isExternalScheme("https://example.com/mailto:x"))
+        assertEquals(false, Urls.isExternalScheme("about:blank"))
+        assertEquals(false, Urls.isExternalScheme("example.com"))
+
+        val c = WindowController(app, "mailto-window")
+        val space = c.currentSpace()
+        val tab = app.store.openTab(space.id, "https://example.com/contact", TabKind.TEMP)
+        c.select(tab.id)
+        val tabs = app.store.current.tabs.size
+        c.open("mailto:me@example.com")
+        val started = shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, started?.action)
+        assertEquals("mailto:me@example.com", started?.dataString)
+        assertEquals("the tab keeps its page", "https://example.com/contact", app.store.current.tab(tab.id)?.url)
+        org.junit.Assert.assertFalse(app.engine.isLoaded(tab.id))
+        // From a link menu: no empty tab either.
+        c.open("tel:+15550100", OpenIn.NEW_TAB)
+        assertEquals("tel:+15550100", shadowOf(app).nextStartedActivity?.dataString)
+        assertEquals(tabs, app.store.current.tabs.size)
     }
 }
