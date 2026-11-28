@@ -137,6 +137,8 @@ class TabSession(val tabId: String) {
     internal var upgradedFrom: String? = null
     /** Hosts without working HTTPS (they redirect back to http, or refuse it): never upgraded again. */
     internal val httpOnlyHosts = HashSet<String>()
+    /** The address the main frame is loading (or last loaded): certificate errors from other hosts are subresources. */
+    internal var pendingMainUrl: String? = null
     /** JavaScript dialogs the current page showed, and whether the user stopped it from showing more. */
     internal var jsDialogs = 0
     internal var dialogsSuppressed = false

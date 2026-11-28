@@ -576,6 +576,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      * one is replaced when the blocking level or the blocker changes.
      */
     private fun prepareScriptlets(s: TabSession, url: String?) {
+        // Every main-frame navigation passes here before it starts.
+        if (url != null) s.pendingMainUrl = url
         if (!docStartSupported || url == null || !Urls.isHttp(url)) return
         val wv = s.webView ?: return
         for (origin in scriptletOrigins(url)) {
@@ -793,8 +795,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     fun goToHistoryIndex(tabId: String, index: Int) {
         val wv = sessions[tabId]?.webView ?: return
-        val current = wv.copyBackForwardList().currentIndex
-        wv.goBackOrForward(index - current)
+        val list = wv.copyBackForwardList()
+        runCatching { list.getItemAtIndex(index)?.url }.getOrNull()?.let { sessions[tabId]?.pendingMainUrl = it }
+        wv.goBackOrForward(index - list.currentIndex)
     }
 
     fun evaluate(tabId: String, script: String, callback: ((String?) -> Unit)? = null) {
@@ -1310,6 +1313,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             // An upgraded address whose certificate is bad: the site's http:// page, without a warning
             // (the user never asked for https).
             if (fallBackToHttp(view, error.url ?: "", Int.MIN_VALUE)) {
+                handler.cancel()
+                return
+            }
+            // Only the page itself gets the full-page warning: an image, script or frame from another
+            // host with a bad certificate is blocked quietly, as in Chrome.
+            val failedHost = Urls.host(error.url)
+            val pageHost = Urls.host(s.pendingMainUrl)
+            if (failedHost != null && pageHost != null && failedHost != pageHost && failedHost != Urls.host(s.url)) {
                 handler.cancel()
                 return
             }

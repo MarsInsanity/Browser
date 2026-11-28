@@ -791,4 +791,35 @@ class SiteCompatTest {
         app.engine.close(tab.id)
         controller.pause().stop().destroy()
     }
+
+    private fun sslHandler(): android.webkit.SslErrorHandler = org.robolectric.util.ReflectionHelpers.callConstructor(android.webkit.SslErrorHandler::class.java)
+
+    @Test
+    fun certificateErrorsFromOtherHostsDontInterruptThePage() {
+        val host = TestHost("ssl-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://news.example/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val s = app.engine.session(tab.id)
+        val wv = s.webView!!
+        val client = shadowOf(wv).webViewClient
+        @Suppress("DEPRECATION") val cert = android.net.http.SslCertificate("bad", "bad", "2020-01-01", "2021-01-01")
+        app.engine.load(s, "https://news.example/story")
+
+        // A third-party image or script with an expired certificate: blocked quietly.
+        val ad = sslHandler()
+        @Suppress("DEPRECATION") client.onReceivedSslError(wv, ad, android.net.http.SslError(android.net.http.SslError.SSL_EXPIRED, cert, "https://cdn.expired.example/ad.js"))
+        assertEquals(true, shadowOf(ad).wasCancelCalled())
+        assertNull(s.prompt)
+
+        // The page's own certificate: the warning; Visit Anyway proceeds and drops the lock.
+        val page = sslHandler()
+        @Suppress("DEPRECATION") client.onReceivedSslError(wv, page, android.net.http.SslError(android.net.http.SslError.SSL_EXPIRED, cert, "https://news.example/story"))
+        (s.prompt as PagePrompt.SslError).onResult(true)
+        assertEquals(true, shadowOf(page).wasProceedCalled())
+        assertEquals(false, Urls.isSecure("https://news.example/story"))
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
 }
