@@ -757,7 +757,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     // ---- Navigation API -------------------------------------------------------------------
 
-    fun load(s: TabSession, url: String) {
+    fun load(s: TabSession, url: String, referrer: String? = null) {
         val wv = s.webView
         if (wv == null) {
             s.url = url
@@ -780,7 +780,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         prepareScriptlets(s, target)
         s.levelCache = level
         if (Urls.isHttp(target)) s.pageUrlForBlocking = target
-        wv.loadUrl(target, extraHeaders())
+        wv.loadUrl(target, if (referrer == null) extraHeaders() else extraHeaders() + ("Referer" to referrer))
     }
 
     /** The address without its tracking parameters, when the lists remove some and stripping is on. */
@@ -1207,28 +1207,36 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                         s.error = PageError.Blocked(url)
                         return true
                     }
-                    if (prefs.stripTrackingParams && v != null && v.startsWith("W")) {
-                        view.loadUrl(v.substring(1))
-                        return true
+                    // The address to open: without tracking parameters (unless a redirect puts back the ones
+                    // just stripped, which would loop) and upgraded to HTTPS. Everything below applies to it.
+                    var target = url
+                    strippedUrl(v)?.takeIf { !(request.isRedirect && it == s.lastStrippedUrl) }?.let {
+                        target = it
+                        s.lastStrippedUrl = it
                     }
                     if (prefs.httpsUpgrade && scheme == "http" && Urls.host(url)?.let { !it.endsWith(".local") && it != "localhost" && !it[0].isDigit() } == true) {
-                        view.loadUrl("https://" + url.removePrefix("http://"))
-                        return true
+                        target = "https://" + target.removePrefix("http://")
                     }
                     // Cross-site links from pinned and saved tabs open in Peek.
                     val tab = app.store.current.tab(s.tabId)
                     if (tab != null && tab.kind != TabKind.TEMP && prefs.peekCrossSiteFromPinned && request.hasGesture() &&
-                        !request.isRedirect && !Urls.sameSite(url, s.url) && Urls.isHttp(s.url)
+                        !request.isRedirect && !Urls.sameSite(target, s.url) && Urls.isHttp(s.url)
                     ) {
-                        hostFor(s)?.let { it.peek(url, s); return true }
+                        hostFor(s)?.let { it.peek(target, s); return true }
                     }
                     // Sign-in compatibility: switch identity before the request is made (cancel and reload).
-                    val wantCompat = wantsCompatIdentity(s, url)
+                    val wantCompat = wantsCompatIdentity(s, target)
                     if (wantCompat != s.compatIdentity) {
                         s.compatIdentity = wantCompat
                         UserAgents.apply(view as BrowserWebView, s.desktop, hostFor(s)?.isCompact == true, wantCompat)
-                        prepareScriptlets(s, url)
-                        view.loadUrl(url, extraHeaders())
+                        load(s, target)
+                        return true
+                    }
+                    if (target != url) {
+                        // Cancel and open the clean address, through load() so its scriptlets are registered
+                        // first and DNT/GPC are sent. The page that linked stays the referrer (never to http).
+                        val referrer = s.url.takeIf { Urls.isHttp(it) && !request.isRedirect && !(it.startsWith("https:") && target.startsWith("http:")) }
+                        load(s, target, referrer)
                         return true
                     }
                     // A redirect to a site whose scriptlets weren't registered yet (youtu.be to YouTube, a
