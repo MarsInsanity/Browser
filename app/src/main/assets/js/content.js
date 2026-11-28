@@ -319,23 +319,47 @@
     });
   }
 
+  // ---- Media elements ---------------------------------------------------------------------
+  const isMedia = (t) => !!t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO');
+  // Playing with sound: what keeps a page visible, the notification and Now Playing are for.
+  const audible = (m) => !m.paused && !m.ended && !m.muted && m.volume > 0;
+  // A player removed from the page while it plays (an SPA route change, a closed video modal)
+  // pauses where no document listener hears it. Elements that played get listeners of their own
+  // and are remembered while they play out of the document.
+  const played = new Set();
+  const onPlayedElementEvent = [];
+  document.addEventListener('play', (e) => {
+    const m = e.target;
+    if (!isMedia(m) || played.has(m)) return;
+    played.add(m);
+    for (const ev of ['pause', 'ended', 'emptied', 'volumechange']) {
+      m.addEventListener(ev, () => { if (!m.isConnected) for (const fn of onPlayedElementEvent) fn(m); });
+    }
+  }, true);
+  const mediaElements = () => {
+    const out = Array.from(document.querySelectorAll('video, audio'));
+    for (const m of played) {
+      if (m.isConnected) continue;
+      if (m.paused) played.delete(m); else out.push(m);
+    }
+    return out;
+  };
+
   // ---- Background playback ----------------------------------------------------------------
   // Sites (YouTube's mobile site among them) pause media as soon as the page is hidden: another
   // tab or Space is shown, or the app goes to the background. While something plays, the page
   // keeps seeing itself as visible, as it would in a desktop browser window.
-  // Playing with sound: what keeps a page visible, the notification and Now Playing are for.
-  const audible = (m) => !m.paused && !m.ended && !m.muted && m.volume > 0;
   let bgPlay = false;
   try { bgPlay = !!B.bgPlay(); } catch (e) {}
   if (bgPlay) {
     try {
       // Only media with sound counts: a muted autoplay loop (feeds, hero videos) is let go.
       let playing = false;
-      const isMedia = (t) => t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO');
       const recompute = () => {
         playing = false;
-        for (const m of document.querySelectorAll('video, audio')) if (audible(m)) { playing = true; break; }
+        for (const m of mediaElements()) if (audible(m)) { playing = true; break; }
       };
+      onPlayedElementEvent.push(recompute);
       document.addEventListener('playing', (e) => { if (isMedia(e.target) && audible(e.target)) playing = true; }, true);
       document.addEventListener('play', (e) => { if (isMedia(e.target) && audible(e.target)) playing = true; }, true);
       ['pause', 'ended', 'emptied', 'volumechange'].forEach((ev) => document.addEventListener(ev, (e) => { if (isMedia(e.target)) recompute(); }, true));
@@ -382,7 +406,7 @@
   let mediaTimer = 0;
   const reportMedia = () => {
     mediaTimer = 0;
-    const els = document.querySelectorAll('video, audio');
+    const els = mediaElements();
     let playing = false, muted = true, has = false, isVideo = false, title = '';
     for (const m of els) {
       if (!m.currentSrc && !m.src) continue;
@@ -404,14 +428,14 @@
   }, true);
   window.addEventListener('pageshow', (e) => { if (e.persisted && mediaReported) reportMedia(); }, true);
   const onMedia = (e) => {
-    const t = e.target;
-    if (!t || (t.tagName !== 'VIDEO' && t.tagName !== 'AUDIO')) return;
+    if (!isMedia(e.target)) return;
     if (!mediaTimer) mediaTimer = setTimeout(reportMedia, 150);
   };
   ['play', 'pause', 'ended', 'volumechange', 'emptied'].forEach((ev) => document.addEventListener(ev, onMedia, true));
+  onPlayedElementEvent.push(() => { if (!mediaTimer) mediaTimer = setTimeout(reportMedia, 150); });
 
   window['__BRIDGE__media'] = function (cmd) {
-    const els = Array.from(document.querySelectorAll('video, audio')).filter((m) => m.currentSrc || m.src);
+    const els = mediaElements().filter((m) => m.currentSrc || m.src);
     const active = els.find((m) => !m.paused) || els[0];
     if (!active) return;
     if (cmd === 'toggle') { if (active.paused) active.play(); else active.pause(); }
