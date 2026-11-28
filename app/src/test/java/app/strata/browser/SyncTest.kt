@@ -4,11 +4,13 @@ import android.view.KeyEvent
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.input.Shortcuts
 import app.strata.browser.model.TabKind
 import app.strata.browser.sync.SyncController
+import app.strata.browser.sync.SyncStatus
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.sync.DevicesList
 import app.strata.sync.BookmarkNode
@@ -20,6 +22,7 @@ import app.strata.sync.RemoteTab
 import app.strata.sync.RemoteVisit
 import app.strata.sync.ScopedKey
 import app.strata.sync.SyncClient
+import app.strata.sync.SyncException
 import app.strata.sync.SyncResult
 import app.strata.sync.WebChannelBridge
 import app.strata.sync.ZenSpaces
@@ -118,6 +121,44 @@ class SyncTest {
         compose.setContent { DevicesList(c) }
         compose.onNodeWithText("GitHub").assertExists()
         assertEquals(1, compose.onAllNodesWithText("YouTube").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun theDevicesPanelSaysWhySyncIsntWorking() {
+        val sync = app.sync
+        sync.state<FxaAccount?>("_account").value = signedInAccount()
+        val status = sync.state<SyncStatus>("_status")
+        status.value = SyncStatus(running = true)
+        val c = WindowController(app, "devices-status-window")
+        compose.setContent { DevicesList(c) }
+        compose.onNodeWithText("Syncing…").assertExists()
+
+        // The sign-in was revoked: not "open Zen", but a way to sign in again.
+        status.value = SyncStatus(needsSignIn = true, error = "Sign in again to keep syncing.")
+        compose.onNodeWithText("No other devices yet. Open Zen with Sync turned on.").assertDoesNotExist()
+        compose.onNodeWithText("Sign In Again").performClick()
+        assertTrue(c.syncDialog)
+
+        status.value = SyncStatus(error = "Couldn't reach the sync server.")
+        compose.onNodeWithText("Couldn't reach the sync server.").assertExists()
+        compose.onNodeWithText("Try Again").assertExists()
+    }
+
+    @Test
+    fun syncAndSignInProblemsAreToldInPlainWords() {
+        val sync = app.sync
+        assertEquals(
+            "Couldn't reach Mozilla to finish signing in. Check your connection and try again.",
+            sync.signInFailureText(java.net.UnknownHostException("Unable to resolve host \"api.accounts.firefox.com\"")),
+        )
+        assertTrue(sync.signInFailureText(SyncException.SignInFailed("Sync keys were not released (keys_jwe missing); the account needs a password")).contains("no password"))
+        assertEquals("Sign-in couldn't finish. Try again.", sync.signInFailureText(SyncException.SignInFailed("OAuth state mismatch")))
+
+        // A pass that mostly worked says what it couldn't sync, without the server's wording.
+        assertEquals(null, sync.partialSyncText(emptyList()))
+        assertEquals("Couldn't sync history or bookmarks this time.", sync.partialSyncText(listOf("history: 2 record(s) rejected by the server", "bookmarks: HTTP 500", "history: x")))
+        assertEquals("Zen hasn't synced open tabs yet. Open Zen and sync once.", sync.partialSyncText(listOf("tabs: not enabled in meta/global; open Zen and sync once")))
+        assertTrue(sync.partialSyncText(listOf("device registration failed: /v1/account/device: HTTP 500"))!!.contains("sent tabs"))
     }
 
     @Test

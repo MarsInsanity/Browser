@@ -64,7 +64,14 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-data class SyncStatus(val running: Boolean = false, val lastSyncMs: Long = 0, val error: String? = null, val needsSignIn: Boolean = false)
+data class SyncStatus(
+    val running: Boolean = false,
+    val lastSyncMs: Long = 0,
+    val error: String? = null,
+    val needsSignIn: Boolean = false,
+    /** What the last pass, which otherwise worked, couldn't do. */
+    val warning: String? = null,
+)
 
 @Serializable
 data class SyncPrefs(
@@ -222,7 +229,16 @@ class SyncController(private val app: StrataApp) {
             _status.value = _status.value.copy(needsSignIn = false, error = null)
             needsSignIn(false) // and schedules the background job
             syncNow(manual = true)
-        }
+        }.onFailure { Log.w(TAG, "Sign-in failed", it) }
+    }
+
+    /** What to tell the user when a sign-in couldn't finish (the details are in the log). */
+    fun signInFailureText(t: Throwable): String = when {
+        t is java.io.IOException || t is SyncException.Network -> "Couldn't reach Mozilla to finish signing in. Check your connection and try again."
+        t is SyncException.SignInFailed && t.message?.contains("keys_jwe missing") == true ->
+            "Your Mozilla account has no password, so it can't sync. Set one in your account settings, then try again."
+        t is SyncException.Backoff -> "Mozilla's servers are busy. Try again in a few minutes."
+        else -> "Sign-in couldn't finish. Try again."
     }
 
     /**
@@ -324,7 +340,8 @@ class SyncController(private val app: StrataApp) {
             val now = System.currentTimeMillis()
             prefsFile.edit().putLong("last_sync", now).apply()
             val signInWorksAgain = _status.value.needsSignIn
-            _status.value = SyncStatus(lastSyncMs = now, error = result.errors.firstOrNull())
+            result.errors.forEach { Log.w(TAG, it) }
+            _status.value = SyncStatus(lastSyncMs = now, warning = partialSyncText(result.errors))
             if (signInWorksAgain) needsSignIn(false)
         } catch (e: SyncException) {
             if (e.account?.let { persistIfCurrent(gen, it) } == false) return true
@@ -338,7 +355,8 @@ class SyncController(private val app: StrataApp) {
                     is SyncException.SetupRequired -> "Open Zen and turn on Sync to finish setting up."
                     is SyncException.Backoff -> "The sync server asked to wait a while."
                     is SyncException.Network -> "Couldn't reach the sync server."
-                    else -> e.message ?: "Sync failed"
+                    is SyncException.UpgradeRequired -> e.message ?: "Update Strata to keep syncing."
+                    else -> "Sync failed. Strata will try again later."
                 },
             )
             return e !is SyncException.Network
@@ -346,11 +364,21 @@ class SyncController(private val app: StrataApp) {
             throw e // stopped (Android ended the background job): not a failure to show
         } catch (t: Throwable) {
             Log.e(TAG, "Sync failed", t)
-            _status.value = _status.value.copy(running = false, error = t.message ?: "Sync failed")
+            _status.value = _status.value.copy(running = false, error = "Sync failed. Strata will try again later.")
         } finally {
             _status.value = _status.value.copy(running = false)
         }
         return true
+    }
+
+    /** A short line for the engines a pass that otherwise worked couldn't sync (its errors are for the log). */
+    internal fun partialSyncText(errors: List<String>): String? {
+        val first = errors.firstOrNull() ?: return null
+        if ("not enabled in meta/global" in first) return "Zen hasn't synced open tabs yet. Open Zen and sync once."
+        if (first.startsWith("device registration failed")) return "This tablet couldn't register with your account yet, so sent tabs may not arrive."
+        val labels = mapOf("clients" to "devices", "tabs" to "open tabs", "history" to "history", "bookmarks" to "bookmarks", "spaces" to "Zen spaces", "passwords" to "passwords")
+        val what = errors.mapNotNull { labels[it.substringBefore(':')] }.distinct()
+        return if (what.isEmpty()) "Some items didn't sync. Strata will try again." else "Couldn't sync ${what.joinToString(" or ")} this time."
     }
 
     /** Saves what a pass brought for the history Space's [storageId]; [uploaded] are the rows it was given to upload. */

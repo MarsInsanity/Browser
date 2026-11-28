@@ -69,6 +69,7 @@ import androidx.webkit.WebViewFeature
 import app.strata.browser.BrowserActivity
 import app.strata.browser.StrataApp
 import app.strata.browser.engine.Profiles
+import app.strata.browser.sync.SyncStatus
 import app.strata.browser.ui.Notice
 import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
@@ -179,7 +180,7 @@ private fun SignInSheet(c: WindowController) {
                                                 sync.finishSignIn(flow, outcome) { signIn ->
                                                     signIn.onSuccess { close(); c.notice = Notice("Syncing with Zen Browser") }
                                                         .onFailure {
-                                                            val text = "Sign-in couldn't finish: ${it.message}"
+                                                            val text = sync.signInFailureText(it)
                                                             error = text
                                                             if (!c.syncDialog) c.notice = Notice(text) // the sheet was closed meanwhile
                                                         }
@@ -261,6 +262,9 @@ fun SyncSettings(app: StrataApp) {
             },
             fontSize = 13.sp, color = if (status.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        status.warning?.takeIf { !status.running && status.error == null }?.let {
+            Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { app.sync.syncNow(manual = true) }, enabled = !status.running) { Text("Sync Now") }
@@ -326,6 +330,7 @@ fun SyncSettings(app: StrataApp) {
 fun DevicesList(c: WindowController) {
     val clients by c.app.sync.remoteClients.collectAsState()
     val account by c.app.sync.account.collectAsState()
+    val status by c.app.sync.status.collectAsState()
     val colors = LocalSpaceColors.current
     if (account == null) {
         Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -338,10 +343,16 @@ fun DevicesList(c: WindowController) {
         return
     }
     if (clients.isEmpty()) {
-        Text("No other devices yet. Open Zen with Sync turned on.", Modifier.padding(24.dp), fontSize = 13.sp, color = colors.contentSecondary, textAlign = TextAlign.Center)
+        when {
+            status.needsSignIn || (status.error != null && !status.running) -> SyncProblem(c, status)
+            status.running -> Text("Syncing…", Modifier.fillMaxWidth().padding(24.dp), fontSize = 13.sp, color = colors.contentSecondary, textAlign = TextAlign.Center)
+            else -> Text("No other devices yet. Open Zen with Sync turned on.", Modifier.padding(24.dp), fontSize = 13.sp, color = colors.contentSecondary, textAlign = TextAlign.Center)
+        }
         return
     }
     LazyColumn(Modifier.fillMaxSize()) {
+        // The tabs below are from the last sync that worked.
+        if (status.needsSignIn) item(key = "sign-in") { SyncProblem(c, status) }
         for (cl in clients) {
             item(key = "c:${cl.id}") { DeviceHeader(cl) }
             // One row per page: a device with two tabs on one URL would otherwise reuse a key and crash the list.
@@ -362,6 +373,18 @@ fun DevicesList(c: WindowController) {
                 }
             }
         }
+    }
+}
+
+/** Why the device list may be empty or old: the error, and Sign In Again (sign-in revoked) or Try Again. */
+@Composable
+private fun SyncProblem(c: WindowController, status: SyncStatus) {
+    val colors = LocalSpaceColors.current
+    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(status.error ?: "Sign in again to keep syncing.", fontSize = 13.sp, color = colors.contentSecondary, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(10.dp))
+        if (status.needsSignIn) Button(onClick = { c.syncDialog = true }) { Text("Sign In Again") }
+        else OutlinedButton(onClick = { c.app.sync.syncNow(manual = true) }) { Text("Try Again") }
     }
 }
 
