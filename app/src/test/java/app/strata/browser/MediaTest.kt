@@ -25,10 +25,10 @@ import java.util.concurrent.TimeUnit
 class MediaTest {
     private val app: StrataApp get() = ApplicationProvider.getApplicationContext()
 
-    private fun host(holder: android.view.ViewGroup, id: String = "media-test-window") = object : WindowHost {
+    private fun host(holder: android.view.ViewGroup, id: String = "media-test-window", compact: () -> Boolean = { false }) = object : WindowHost {
         override val windowId = id
         override val activityContext: android.content.Context = app
-        override val isCompact = false
+        override val isCompact get() = compact()
         override val mediaHolder: android.view.ViewGroup = holder
         override fun showContextMenu(session: TabSession, info: ContextInfo) {}
         override fun showFileChooser(callback: android.webkit.ValueCallback<Array<android.net.Uri>>, params: android.webkit.WebChromeClient.FileChooserParams) = false
@@ -226,6 +226,25 @@ class MediaTest {
         app.engine.close(s.tabId)
         assertTrue("nothing left to play: the service stops", shadow.isStoppedBySelf)
         controller.destroy()
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun aPlayingPageIsNotReloadedWhenTheWindowChangesSize() {
+        var compact = false
+        val container = android.widget.FrameLayout(app)
+        val host = host(android.widget.FrameLayout(app), compact = { compact })
+        app.engine.registerHost(host)
+        val s = loadedTab(host, container)
+        assertTrue(s.desktop)
+        report(s, has = true, playing = true)
+        // Picture-in-picture, or a split window dragged below 600dp.
+        compact = true
+        app.engine.refreshDesktopModes(host)
+        assertTrue("the playing page keeps its desktop site", s.desktop)
+        report(s, has = true, playing = false)
+        app.engine.refreshDesktopModes(host)
+        assertFalse("the mobile site once it has stopped", s.desktop)
         app.engine.unregisterHost(host)
     }
 }

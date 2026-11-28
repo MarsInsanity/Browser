@@ -98,6 +98,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
     /** A freeform / floating window (smaller than the screen both ways): HyperOS and other systems
      *  draw their window handle over the top and a resize bar over the bottom of the content. */
     var floatingWindow by mutableStateOf(false)
+    /** Shown as a picture-in-picture video: the window keeps the layout it had (see BrowserScreen). */
+    var inPictureInPicture by mutableStateOf(false)
     var newSpaceDialog by mutableStateOf(false)
     var syncDialog by mutableStateOf(false)
     var syncPairingUrl by mutableStateOf<String?>(null)

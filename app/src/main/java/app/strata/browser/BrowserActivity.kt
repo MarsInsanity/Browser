@@ -619,6 +619,8 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     private fun updateWindowShape() {
         if (!::controller.isInitialized) return
+        // A picture-in-picture window is a few hundred dp wide: it is not a phone-sized window.
+        if (controller.inPictureInPicture) return
         controller.floatingWindow = controller.customTab == null && isFloatingWindow()
         // Known before the first composition, so a restored page loads in the right mode first time.
         controller.compact = app.settings.current.compactLayout || resources.configuration.screenWidthDp < 600
@@ -626,6 +628,13 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        updateWindowShape()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (!::controller.isInitialized) return
+        controller.inPictureInPicture = isInPictureInPictureMode
         updateWindowShape()
     }
 

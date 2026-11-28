@@ -842,6 +842,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      */
     private fun updateDesktopMode(s: TabSession, host: WindowHost) {
         val wv = s.webView ?: return
+        // Never reload a page that plays or shows a fullscreen video (e.g. while it is in picture-in-picture):
+        // the mode is applied the next time the tab is shown or the window resized.
+        if (s.fullscreenView != null || s.media.playing) return
         val desktop = desktopFor(s, host)
         if (desktop == s.desktop) return
         s.desktop = desktop

@@ -99,7 +99,10 @@ fun BrowserScreen(c: WindowController) {
             // A Custom Tab sheet draws its own rounded card over the calling app: no window backdrop.
             val sheet = c.customTab?.partial == true && !c.customTabExpanded
             BoxWithConstraints(Modifier.fillMaxSize().then(if (sheet) Modifier else Modifier.background(colors.backgroundBrush()))) {
-                val compact = settings.compactLayout || maxWidth < 600.dp
+                // In picture-in-picture the window is tiny but still the same window: keep its layout,
+                // or the playing page is re-attached into the compact layout and reloads as a mobile site.
+                val layout = remember { BooleanArray(1) }
+                val compact = if (c.inPictureInPicture) layout[0] else (settings.compactLayout || maxWidth < 600.dp).also { layout[0] = it }
                 SideEffect { c.compact = compact }
                 // Resized between phone and wide sizes (e.g. floating window ↔ full screen): once it
                 // settles, pages switch between mobile and desktop sites.
