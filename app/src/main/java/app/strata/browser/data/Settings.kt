@@ -112,7 +112,21 @@ data class AppSettings(
     // Startup
     val restoreSession: Boolean = true,
     val gettingStartedShown: Boolean = false,
-)
+) {
+    /** Settings → Appearance → Reset: the defaults for that page's rows only, everything else kept. */
+    fun withDefaultAppearance(): AppSettings {
+        val d = AppSettings()
+        return copy(
+            sidebarEdge = d.sidebarEdge, sidebarWidthDp = d.sidebarWidthDp, borderDp = d.borderDp,
+            followSpaceAccent = d.followSpaceAccent, customAccent = d.customAccent, animateSpacePages = d.animateSpacePages,
+            spaceIconStyle = d.spaceIconStyle, defaultZoom = d.defaultZoom, cornerRadius = d.cornerRadius, tabScale = d.tabScale,
+            spacing = d.spacing, pinLayout = d.pinLayout, stretchPins = d.stretchPins, selectedTabStyle = d.selectedTabStyle,
+            selectedTabOpacity = d.selectedTabOpacity, accentOutlineSelected = d.accentOutlineSelected,
+            websiteColorsForPins = d.websiteColorsForPins, dimUnloadedTabs = d.dimUnloadedTabs, addressStyle = d.addressStyle,
+            addressFill = d.addressFill, showFolderCounts = d.showFolderCounts,
+        )
+    }
+}
 
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("strata_settings", Context.MODE_PRIVATE)

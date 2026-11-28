@@ -450,8 +450,17 @@ private fun Appearance(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Un
     Section("Folders") {
         Toggle("Show folder tab counts", s.showFolderCounts) { v -> set { it.copy(showFolderCounts = v) } }
     }
-    TextButton(onClick = { set { AppSettings(searchEngine = it.searchEngine, customFilters = it.customFilters, blocking = it.blocking) } }) {
+    var confirmReset by remember { mutableStateOf(false) }
+    TextButton(onClick = { confirmReset = true }) {
         Text("Reset All Appearance Settings", color = MaterialTheme.colorScheme.error)
+    }
+    if (confirmReset) {
+        ConfirmDialog(
+            "Reset appearance?", "Every setting on this page goes back to its default. Other settings stay as they are.",
+            confirm = "Reset", danger = true,
+            onConfirm = { set { it.withDefaultAppearance() } },
+            onDismiss = { confirmReset = false },
+        )
     }
 }
 

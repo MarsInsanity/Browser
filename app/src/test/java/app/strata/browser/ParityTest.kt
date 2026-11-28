@@ -6,13 +6,17 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.rightClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.data.PinLayout
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
 import app.strata.browser.ui.SidebarItem
 import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.settings.Page
+import app.strata.browser.ui.settings.SettingsRoot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -58,5 +62,34 @@ class ParityTest {
         val tabRow = items.indexOfFirst { it is SidebarItem.TabRow && it.tab.id == tab.id }
         assertTrue("folder row above the divider: $items", folderRow in 0 until divider)
         assertTrue("its tab is listed under it", tabRow in folderRow + 1 until divider)
+    }
+
+    @Test
+    fun resettingAppearanceLeavesPrivacyBlockingAndTabSettingsAlone() {
+        app.settings.update {
+            it.copy(
+                javascript = false, thirdPartyCookies = true, extraLists = listOf("easylist-cookies"), archiveRetentionDays = 7,
+                privateSearchEngine = "brave", gettingStartedShown = true,
+                cornerRadius = 0, pinLayout = PinLayout.LIST, sidebarWidthDp = 300, showFolderCounts = false,
+            )
+        }
+        compose.setContent { SettingsRoot(app, Page.APPEARANCE) {} }
+        compose.onNodeWithText("Reset All Appearance Settings").performScrollTo().performClick()
+        compose.waitForIdle()
+        // Nothing changes until the reset is confirmed.
+        assertEquals(0, app.settings.current.cornerRadius)
+        compose.onNodeWithText("Reset").performClick()
+        compose.waitForIdle()
+        val s = app.settings.current
+        assertEquals(10, s.cornerRadius)
+        assertEquals(PinLayout.GRID, s.pinLayout)
+        assertEquals(240, s.sidebarWidthDp)
+        assertTrue(s.showFolderCounts)
+        assertEquals(false, s.javascript)
+        assertEquals(true, s.thirdPartyCookies)
+        assertEquals(listOf("easylist-cookies"), s.extraLists)
+        assertEquals(7, s.archiveRetentionDays)
+        assertEquals("brave", s.privateSearchEngine)
+        assertTrue(s.gettingStartedShown)
     }
 }
