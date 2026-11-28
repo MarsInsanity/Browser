@@ -13,7 +13,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Sub-Spaces sharing sign-ins/history/permissions [1.4] | ✅ | `Space.storageId` shared; set in Studio → Privacy or when creating a Space. |
 | Private browsing (ephemeral, no history, purple look) [1.5] | ✅ | Glasses button / Ctrl+Shift+N. Profile wiped on leave and at launch. |
 | Locked Spaces (biometrics/screen lock) [1.5] | 🟡 | Setting + `BrowserActivity.authenticate()` exist; the switch-time gate and blurred locked sidebar are not wired yet. |
-| Pins grid, saved tabs with home URL, divider, current tabs [2.3] | ✅ | Balanced rows, "/" away-from-home indicator (double-tap returns), unload (–) / delete. |
+| Pins grid, saved tabs with home URL, divider, current tabs [2.3] | ✅ | Balanced rows, "/" away-from-home indicator (double-tap returns), unload (–) / delete. Pins' menu always offers Reset Pinned Tab (pinned address, fresh history) and, when away, Replace Pinned URL with Current, as in Zen. |
 | Nested folders (saved and current) [1.7] | ✅ | Create, rename, color, nest, move between sections, archive contents. Folder icons (symbols) supported in model; picker UI pending. |
 | Groups (current-section folders) | 🟡 | Current folders act as groups; "Convert to Group" wording/UI not separate. |
 | Split View 2–4 pages, resizable, focus ring [4.7] | ✅ | Wide: columns with drag dividers. Compact: shows focused card (bubbles not yet). |
@@ -29,7 +29,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | --- | --- | --- |
 | iPad layout: sidebar beside page card, border 0–10, corner 13 [2.2] | ✅ | Docked/floating, left or right edge, resizable 164–380dp, hover-edge reveal with a trackpad; on touch an edge handle (tap or inward swipe, excluded from the system back gesture) floats it until a tap outside, Back or picking a tab. |
 | iPhone layout: page + bottom toolbar + tab viewer [2.8] | ✅ | Used under 600dp (windowed mode). Swipe up on capsule → tab viewer; swipe sideways → next/previous tab. |
-| Space switcher capsule, icons/dots, swipe pager [2.3] | ✅ | |
+| Space switcher capsule, icons/dots, swipe pager [2.3] | ✅ | Swiping past the last Space opens New Space (cancel slides back). |
 | Address field: two lines host/path, loading fill [2.3] | ✅ | |
 | Now Playing widget [4.15] | ✅ | Play/pause, mute, jump to tab. |
 | Tab status badges (playing/muted) | ✅ | Mute/Unmute Tab in the tab menu (hold or right-click), also for unloaded tabs. Audio visualizer ⏳. |
@@ -40,7 +40,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| 13 color sets [3.2] | ✅ | Same colors; first set renamed "Harbor" (Crest's name is reserved). |
+| 13 color sets [3.2] | ✅ | Same colors; first set renamed "Harbor" (Crest's name is reserved). Plus "Material You": follows the device's dynamic colors and dark mode (Android 12+; menus and dialogs follow too). |
 | Background/Accent wells, gradients up to 3, color wheel, texture [3.5] | 🟡 | HSV picker + swatches; texture/fade/angle sliders. Grain texture rendering ⏳ (value stored). |
 | Text tone by contrast (APCA) [3.1] | ✅ | |
 | Emoji and symbol icons | ✅ | Heraldic crest builder, templates ("houses"), sidebar patterns ⏳. |

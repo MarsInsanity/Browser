@@ -90,10 +90,13 @@ fun BrowserScreen(c: WindowController) {
     val settings by c.app.settings.state.collectAsState()
     val state by c.store.state.collectAsState()
     val space = c.currentSpace(state)
-    val colors = remember(space.theme, settings.followSpaceAccent, settings.customAccent) {
-        SpaceThemes.resolve(space.theme, if (!settings.followSpaceAccent) settings.customAccent else null)
+    val dark = app.strata.browser.ui.theme.isDark(settings)
+    // A Material You Space follows the device's colors (and the app's dark mode) as they change.
+    val tones = app.strata.browser.ui.theme.SystemPalette.tones
+    val colors = remember(space.theme, settings.followSpaceAccent, settings.customAccent, dark, tones) {
+        SpaceThemes.resolve(space.theme, if (!settings.followSpaceAccent) settings.customAccent else null, dark)
     }
-    StrataTheme(settings) {
+    StrataTheme(settings, dynamic = space.theme.paletteId == app.strata.browser.ui.theme.Palettes.MATERIAL_ID) {
         CompositionLocalProvider(LocalSpaceColors provides colors, LocalMetrics provides Metrics.from(settings)) {
             SystemBars(lightIcons = colors.lightContent)
             // A Custom Tab sheet draws its own rounded card over the calling app: no window backdrop.
@@ -146,7 +149,7 @@ private fun WideLayout(c: WindowController, width: Dp) {
     val docked = window?.sidebarVisible != false && fits
     val left = settings.sidebarEdge == SidebarEdge.LEFT
     val b = metrics.border
-    val (topInset, bottomInset) = app.strata.browser.ui.theme.windowChromeInsets(c.floatingWindow)
+    val (topInset, bottomInset, keyboard) = app.strata.browser.ui.theme.windowChromeInsets(c.floatingWindow)
     Box(Modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
         // Hiding the sidebar slides it away while the page widens; docking slides it back in.
         val dockEnter = androidx.compose.animation.expandHorizontally(tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing), expandFrom = if (left) Alignment.Start else Alignment.End) +
@@ -162,7 +165,8 @@ private fun WideLayout(c: WindowController, width: Dp) {
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .imePadding()
+                    // Only the page makes room for the keyboard; the sidebar stays put.
+                    .padding(bottom = keyboard)
                     .padding(top = b, bottom = b, start = startPad, end = endPad)
                     .then(if (b > 0.dp) Modifier.shadow(7.dp, pageShape, ambientColor = Color.Black.copy(alpha = 0.11f), spotColor = Color.Black.copy(alpha = 0.11f)) else Modifier)
                     .clip(pageShape),

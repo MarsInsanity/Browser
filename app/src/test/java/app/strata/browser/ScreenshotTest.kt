@@ -16,12 +16,15 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.data.ThemeMode
 import app.strata.browser.model.TabKind
+import app.strata.browser.ui.theme.Palettes
 import app.strata.browser.ui.BrowserScreen
 import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.WindowController
@@ -441,6 +444,115 @@ class ScreenshotTest {
         c.tabViewer = true
         compose.setContent { BrowserScreen(c) }
         compose.onRoot().captureRoboImage("screenshots/compact-tabs.png")
+    }
+
+    /** Delivers window insets to the Compose host as the system does when the keyboard opens. */
+    private fun showKeyboard(imeDp: Int, navDp: Int) {
+        compose.runOnUiThread {
+            val host = compose.activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0)
+            val insets = androidx.core.view.WindowInsetsCompat.Builder()
+                .setInsets(androidx.core.view.WindowInsetsCompat.Type.statusBars(), androidx.core.graphics.Insets.of(0, 24, 0, 0))
+                .setInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars(), androidx.core.graphics.Insets.of(0, 0, 0, navDp))
+                .setInsets(androidx.core.view.WindowInsetsCompat.Type.ime(), androidx.core.graphics.Insets.of(0, 0, 0, imeDp))
+                .setVisible(androidx.core.view.WindowInsetsCompat.Type.ime(), imeDp > 0)
+                .build()
+            androidx.core.view.ViewCompat.dispatchApplyWindowInsets(host, insets)
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun keyboardLeavesThePageVisibleInCompactWindows() {
+        // The keyboard used to be counted twice, which squashed the page to nothing and lost focus.
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        showKeyboard(imeDp = 340, navDp = 24)
+        val back = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
+        // The toolbar sits right on top of the keyboard, and the page keeps the rest of the screen.
+        org.junit.Assert.assertTrue("toolbar bottom ${back.bottom}", back.bottom in (891f - 340f - 40f)..(891f - 340f))
+        org.junit.Assert.assertTrue("page height ${back.top - 24f}", back.top - 24f > 400f)
+        compose.onRoot().captureRoboImage("screenshots/compact-keyboard.png")
+    }
+
+    @Test
+    fun keyboardShrinksOnlyThePageInWideWindows() {
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        showKeyboard(imeDp = 0, navDp = 0)
+        val before = compose.onAllNodesWithText("Android — Wikipedia").onFirst().fetchSemanticsNode().boundsInRoot
+        showKeyboard(imeDp = 300, navDp = 0)
+        val after = compose.onAllNodesWithText("Android — Wikipedia").onFirst().fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertEquals(before.top, after.top, 0.5f)
+        compose.onRoot().captureRoboImage("screenshots/wide-keyboard.png")
+    }
+
+    @Test
+    fun pinnedTabMenuResetsToThePinnedAddress() {
+        val c = seeded()
+        val pin = c.store.current.tabs.first { it.title == "GitHub" && it.kind == TabKind.PIN }
+        // Browsed away from the pinned address, then unloaded: the menu still offers the reset.
+        c.store.updateTab(pin.id) { it.copy(url = "https://github.com/notifications") }
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithContentDescription("GitHub").performMouseInput { rightClick() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Replace Pinned URL with Current").assertExists()
+        compose.onNodeWithText("Reset Pinned Tab").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals("https://github.com", c.store.current.tab(pin.id)!!.url)
+        // At the pinned address the reset stays on offer (as in Zen); replacing has nothing to do.
+        compose.onNodeWithContentDescription("GitHub").performMouseInput { rightClick() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Reset Pinned Tab").assertExists()
+        compose.onAllNodesWithText("Replace Pinned URL with Current").assertCountEquals(0)
+    }
+
+    @Test
+    fun swipingPastTheLastSpaceCreatesOne() {
+        val c = seeded()
+        val last = c.store.current.orderedSpaces().last { !it.isPrivate }
+        c.switchSpace(last.id)
+        compose.setContent { BrowserScreen(c) }
+        fun swipePastLast() {
+            compose.onRoot().performTouchInput { swipe(androidx.compose.ui.geometry.Offset(200f, 430f), androidx.compose.ui.geometry.Offset(20f, 430f), 250) }
+            compose.waitForIdle()
+        }
+        swipePastLast()
+        org.junit.Assert.assertTrue(c.newSpaceDialog)
+        compose.onNodeWithText("Another set of tabs and pins, with its own look").assertExists()
+        // Cancelled: back on the Space it was on.
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertFalse(c.newSpaceDialog)
+        org.junit.Assert.assertEquals(last.id, c.currentSpace().id)
+        compose.onAllNodesWithText("Another set of tabs and pins, with its own look").assertCountEquals(0)
+        // Created: the new Space takes that page.
+        val before = c.store.current.spaces.size
+        swipePastLast()
+        compose.onNodeWithText("Create").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(before + 1, c.store.current.spaces.size)
+        org.junit.Assert.assertEquals(c.store.current.orderedSpaces().last { !it.isPrivate }.id, c.currentSpace().id)
+        org.junit.Assert.assertFalse(c.newSpaceDialog)
+        compose.onAllNodesWithText("Another set of tabs and pins, with its own look").assertCountEquals(0)
+    }
+
+    @Test
+    fun materialYouSpaceInDarkMode() {
+        val c = seeded()
+        val strata = ApplicationProvider.getApplicationContext<StrataApp>()
+        strata.settings.update { it.copy(themeMode = ThemeMode.DARK) }
+        val space = c.currentSpace()
+        c.store.updateSpace(space.id) { it.copy(theme = Palettes.themeFor(Palettes.material)) }
+        c.studioSpaceId = space.id
+        try {
+            compose.setContent { BrowserScreen(c) }
+            compose.onNodeWithText("Material You").assertExists()
+            compose.onRoot().captureRoboImage("screenshots/wide-material-you-dark.png")
+        } finally {
+            strata.settings.update { it.copy(themeMode = ThemeMode.SYSTEM) }
+        }
     }
 
     @Test

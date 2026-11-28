@@ -451,6 +451,13 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     fun pin(tabId: String) = store.moveTab(tabId, TabKind.PIN, null)
     fun unpin(tabId: String) = store.moveTab(tabId, TabKind.SAVED, null)
+
+    /** Zen's "Reset Pinned Tab": back to the pinned address, with its history cleared. */
+    fun resetPinnedTab(tabId: String) {
+        val home = store.current.tab(tabId)?.homeUrl ?: return
+        store.updateTab(tabId) { it.copy(url = home) }
+        engine.resetToHome(tabId)
+    }
     fun save(tabId: String, folderId: String? = null) = store.moveTab(tabId, TabKind.SAVED, folderId)
     fun unsave(tabId: String) = store.moveTab(tabId, TabKind.TEMP, null)
 

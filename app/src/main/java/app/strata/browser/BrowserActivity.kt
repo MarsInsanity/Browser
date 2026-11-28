@@ -20,6 +20,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import app.strata.browser.ui.theme.SystemPalette
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
@@ -636,6 +637,8 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun onResume() {
         super.onResume()
+        // The device's Material You colors may have changed (new wallpaper) while away.
+        SystemPalette.refresh(this)
         updateWindowShape()
         if (::controller.isInitialized) app.engine.registerHost(this)
     }

@@ -62,7 +62,9 @@ import app.strata.browser.ui.components.ConfirmDialog
 import app.strata.browser.ui.components.SpaceIcon
 import app.strata.browser.ui.components.Symbols
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.theme.LocalAppSettings
 import app.strata.browser.ui.theme.Palettes
+import app.strata.browser.ui.theme.isDark
 import app.strata.browser.ui.theme.SpaceThemes
 import app.strata.browser.ui.theme.backgroundBrush
 
@@ -95,8 +97,13 @@ private fun StudioContent(c: WindowController, space: Space) {
     var tab by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<String?>(null) } // "bg0".."bg2", "accent"
     var confirmDelete by remember { mutableStateOf(false) }
-    val theme = space.theme
-    val resolved = SpaceThemes.resolve(theme)
+    val dark = isDark(LocalAppSettings.current)
+    val resolved = SpaceThemes.resolve(space.theme, dark = dark)
+    // A Material You theme shows (and edits from) the colors it has right now.
+    val theme = if (space.theme.paletteId != Palettes.MATERIAL_ID) space.theme else space.theme.copy(
+        background = resolved.background.map { it.toArgb().toLong() and 0xFFFFFFFFL },
+        accent = listOf(resolved.accent.toArgb().toLong() and 0xFFFFFFFFL),
+    )
     fun setTheme(t: SpaceTheme) = c.store.updateSpace(space.id) { it.copy(theme = t) }
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -164,7 +171,7 @@ private fun StudioContent(c: WindowController, space: Space) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (p in Palettes.all) {
                             val t = Palettes.themeFor(p)
-                            val r = SpaceThemes.resolve(t)
+                            val r = SpaceThemes.resolve(t, dark = dark)
                             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(72.dp).browserClickable({ setTheme(t.copy(pattern = theme.pattern)) })) {
                                 Box(
                                     Modifier.size(64.dp, 40.dp).clip(RoundedCornerShape(10.dp)).background(r.backgroundBrush())
@@ -382,7 +389,7 @@ fun NewSpaceDialog(c: WindowController) {
                 Spacer(Modifier.height(12.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (p in Palettes.all) {
-                        val r = SpaceThemes.resolve(Palettes.themeFor(p))
+                        val r = SpaceThemes.resolve(Palettes.themeFor(p), dark = isDark(LocalAppSettings.current))
                         Box(
                             Modifier.size(44.dp, 30.dp).clip(RoundedCornerShape(8.dp)).background(r.backgroundBrush())
                                 .then(if (palette == p) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)) else Modifier)

@@ -1,7 +1,10 @@
 package app.strata.browser.ui.theme
 
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -111,10 +114,14 @@ fun isDark(settings: AppSettings): Boolean = when (settings.themeMode) {
     ThemeMode.DARK -> true
 }
 
+/** [dynamic]: menus and dialogs take the device's Material You colors too (Android 12+). */
 @Composable
-fun StrataTheme(settings: AppSettings, content: @Composable () -> Unit) {
+fun StrataTheme(settings: AppSettings, dynamic: Boolean = false, content: @Composable () -> Unit) {
     val dark = isDark(settings)
-    val scheme = if (dark) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scheme = if (dynamic && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+        if (dark) androidx.compose.material3.dynamicDarkColorScheme(context) else androidx.compose.material3.dynamicLightColorScheme(context)
+    } else if (dark) {
         darkColorScheme(
             primary = Ink.blueDark, onPrimary = Color.White, background = Ink.cinder, surface = Ink.charcoal,
             onSurface = Ink.paper, onBackground = Ink.paper, surfaceVariant = Color(0xFF353128), onSurfaceVariant = Color(0xFFD9D2C3),
@@ -150,15 +157,24 @@ fun SystemBars(lightIcons: Boolean) {
 }
 
 /**
- * Top and bottom space the browser chrome keeps clear: the system bars and a desktop window's
- * caption (as reported), and in a floating window at least room for the window handle that some
- * systems (HyperOS) draw over the top of the content without reporting it, and their resize bar.
+ * Space the browser chrome keeps clear. [top] and [bottom]: the system bars, display cutout and a
+ * desktop window's caption (as reported), and in a floating window at least room for the window
+ * handle that some systems (HyperOS) draw over the top of the content without reporting it, and
+ * their resize bar. [keyboard]: how much more the on-screen keyboard covers beyond [bottom], which
+ * whatever must stay above the keyboard adds on top of [bottom].
  */
+@androidx.compose.runtime.Immutable
+data class ChromeInsets(val top: Dp, val bottom: Dp, val keyboard: Dp)
+
 @androidx.compose.runtime.Composable
-fun windowChromeInsets(floating: Boolean): Pair<androidx.compose.ui.unit.Dp, androidx.compose.ui.unit.Dp> {
-    val insets = WindowInsets.safeDrawing
+fun windowChromeInsets(floating: Boolean): ChromeInsets {
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val top = with(density) { insets.getTop(this).toDp() }
-    val bottom = with(density) { insets.getBottom(this).toDp() }
-    return if (floating) maxOf(top, 30.dp) to maxOf(bottom, 14.dp) else top to bottom
+    // Not safeDrawing: that includes the keyboard, which is added separately (counting it in both
+    // collapsed the page to nothing whenever the keyboard opened).
+    val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val top = with(density) { bars.getTop(this).toDp() }
+    val barBottom = with(density) { bars.getBottom(this).toDp() }
+    val bottom = if (floating) maxOf(barBottom, 14.dp) else barBottom
+    val ime = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+    return ChromeInsets(if (floating) maxOf(top, 30.dp) else top, bottom, (ime - bottom).coerceAtLeast(0.dp))
 }

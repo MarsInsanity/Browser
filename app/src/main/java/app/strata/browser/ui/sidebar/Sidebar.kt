@@ -291,7 +291,9 @@ private fun SpacePager(c: WindowController, state: SessionState, modifier: Modif
     val spaces = visibleSpaces(c, state)
     val current = c.currentSpace(state)
     val index = spaces.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
-    val pager = rememberPagerState(initialPage = index) { spaces.size }
+    // Past the last Space is one more page: swiping onto it creates a new Space (not in private windows).
+    val creatable = !current.isPrivate
+    val pager = rememberPagerState(initialPage = index) { spaces.size + if (creatable) 1 else 0 }
     val animate = LocalAppSettings.current.animateSpacePages
     LaunchedEffect(index, spaces.size) {
         if (pager.currentPage != index && index < spaces.size) {
@@ -300,13 +302,56 @@ private fun SpacePager(c: WindowController, state: SessionState, modifier: Modif
     }
     LaunchedEffect(pager, spaces) {
         snapshotFlow { pager.settledPage }.collect { p ->
+            if (creatable && p == spaces.size) {
+                c.newSpaceDialog = true
+                return@collect
+            }
             val target = spaces.getOrNull(p) ?: return@collect
             if (target.id != c.currentSpace().id) c.switchSpace(target.id)
         }
     }
-    HorizontalPager(pager, modifier, key = { spaces.getOrNull(it)?.id ?: it }, beyondViewportPageCount = 0) { page ->
-        val space = spaces.getOrNull(page) ?: return@HorizontalPager
+    // Cancelled: slide back to the Space this window is on.
+    val creating = c.newSpaceDialog
+    LaunchedEffect(creating) {
+        if (!creating && pager.currentPage >= spaces.size && spaces.isNotEmpty()) {
+            if (animate) pager.animateScrollToPage(index) else pager.scrollToPage(index)
+        }
+    }
+    // The extra page's key includes the count: a created Space takes its place instead of the pager
+    // following the extra page (and reopening the dialog) when it moves along by one.
+    HorizontalPager(pager, modifier, key = { spaces.getOrNull(it)?.id ?: "$NEW_SPACE_PAGE-${spaces.size}" }, beyondViewportPageCount = 0) { page ->
+        val space = spaces.getOrNull(page)
+        if (space == null) {
+            if (creatable) NewSpacePage(c)
+            return@HorizontalPager
+        }
         SpaceList(c, state, space)
+    }
+}
+
+private const val NEW_SPACE_PAGE = "+new-space"
+
+/** The page past the last Space: what swiping there does, and a button for when the dialog was dismissed. */
+@Composable
+private fun NewSpacePage(c: WindowController) {
+    val colors = LocalSpaceColors.current
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            Modifier.size(56.dp).clip(CircleShape).background(colors.content.copy(alpha = 0.10f))
+                .browserClickable({ c.newSpaceDialog = true }, label = "Create a Space"),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Rounded.Add, null, Modifier.size(28.dp), tint = colors.content) }
+        Spacer(Modifier.height(12.dp))
+        Text("New Space", color = colors.content, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Another set of tabs and pins, with its own look",
+            color = colors.contentSecondary, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
     }
 }
 
@@ -767,11 +812,16 @@ fun TabMenu(c: WindowController, tab: Tab, expanded: Boolean, onDismiss: () -> U
     var picker by remember { mutableStateOf<String?>(null) }
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, offset = DpOffset(0.dp, 0.dp)) {
         fun act(block: () -> Unit) = { onDismiss(); block() }
-        if (tab.kind != TabKind.TEMP) {
-            if (session.url.isNotEmpty() && session.url != tab.homeUrl) {
-                MenuEntry("Return to Saved URL", Icons.Rounded.Home, onClick = act { tab.homeUrl?.let { c.engine.load(tab.id, it) } })
-                MenuEntry("Replace with Current URL", Icons.Rounded.Update, onClick = act { c.store.setHomeUrl(tab.id, session.url) })
-            }
+        // An unloaded tab keeps the address it was last on in the store, not in its session.
+        val currentUrl = session.url.ifEmpty { tab.url }
+        val away = tab.homeUrl != null && currentUrl.isNotEmpty() && currentUrl != tab.homeUrl
+        if (tab.kind == TabKind.PIN && tab.homeUrl != null) {
+            // As in Zen: always offered on a pin. Goes back to the pinned address with fresh history.
+            MenuEntry("Reset Pinned Tab", Icons.Rounded.RestartAlt, onClick = act { c.resetPinnedTab(tab.id) })
+            if (away) MenuEntry("Replace Pinned URL with Current", Icons.Rounded.Update, onClick = act { c.store.setHomeUrl(tab.id, currentUrl) })
+        } else if (tab.kind == TabKind.SAVED && away) {
+            MenuEntry("Return to Saved URL", Icons.Rounded.Home, onClick = act { tab.homeUrl?.let { c.engine.load(tab.id, it) } })
+            MenuEntry("Replace with Current URL", Icons.Rounded.Update, onClick = act { c.store.setHomeUrl(tab.id, currentUrl) })
         }
         if (session.audioMuted) MenuEntry("Unmute Tab", Icons.Rounded.VolumeUp, onClick = act { c.engine.setMuted(tab.id, false) })
         else MenuEntry("Mute Tab", Icons.Rounded.VolumeOff, onClick = act { c.engine.setMuted(tab.id, true) })

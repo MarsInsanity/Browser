@@ -1,5 +1,10 @@
 package app.strata.browser.ui.theme
 
+import android.content.Context
+import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import app.strata.browser.model.SpaceTheme
@@ -16,9 +21,17 @@ data class Palette(
     val texture: Float = 0f,
 )
 
-/** The thirteen Space color sets plus the private browsing look. */
+/** The Space color sets (the last follows the device's Material You colors) plus the private browsing look. */
 object Palettes {
-    val all = listOf(
+    const val MATERIAL_ID = "material"
+
+    /** Follows the device's Material You colors: the stored colors are only a snapshot (see [SystemPalette]). */
+    val material: Palette get() {
+        val t = SystemPalette.tones
+        return Palette(MATERIAL_ID, "Material You", t.light, listOf(t.lightAccent))
+    }
+
+    private val fixed = listOf(
         Palette("harbor", "Harbor", listOf(0xFF172238, 0xFF2E4B68, 0xFF5A9BC8), listOf(0xFFF2C14E), angle = 75f),
         Palette("blossom", "Blossom", listOf(0xFFFED0DC, 0xFFFFD8C6), listOf(0xFFC76174)),
         Palette("lagoon", "Lagoon", listOf(0xFFC0EDDF, 0xFFBAE7F5), listOf(0xFF0089A0)),
@@ -33,6 +46,8 @@ object Palettes {
         Palette("ember", "Ember", listOf(0xFF52151A, 0xFF6F1B0D), listOf(0xFFF3C898), texture = 0.35f),
         Palette("plum", "Plum", listOf(0xFF411A3E, 0xFF3F2B5F), listOf(0xFFEBCCE8)),
     )
+
+    val all: List<Palette> get() = fixed + material
 
     val private = Palette("private", "Private", listOf(0xFF3B1F52, 0xFF5A2E7A), listOf(0xFF944CC2))
 
@@ -53,6 +68,48 @@ object Palettes {
     fun byId(id: String?) = all.firstOrNull { it.id == id }
 }
 
+/**
+ * The device's Material You colors (Android 12+, from the wallpaper or the chosen system colors),
+ * as the tones Material 3 uses for containers and the primary color. Elsewhere, and until read,
+ * the Material 3 baseline. Snapshot state, so whatever shows them redraws when they change.
+ */
+object SystemPalette {
+    data class Tones(val light: List<Long>, val lightAccent: Long, val dark: List<Long>, val darkAccent: Long)
+
+    val BASELINE = Tones(
+        light = listOf(0xFFEADDFF, 0xFFE8DEF8), lightAccent = 0xFF6750A4,
+        dark = listOf(0xFF381E72, 0xFF332D41), darkAccent = 0xFFD0BCFF,
+    )
+
+    var tones by mutableStateOf(BASELINE)
+        private set
+
+    /** True once the device's own colors were read. */
+    var dynamic by mutableStateOf(false)
+        private set
+
+    fun refresh(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val read = runCatching {
+            fun c(id: Int) = context.getColor(id).toLong() and 0xFFFFFFFFL
+            Tones(
+                // Light: primary and secondary containers (tone 90), primary (tone 40).
+                light = listOf(c(android.R.color.system_accent1_100), c(android.R.color.system_accent2_100)),
+                lightAccent = c(android.R.color.system_accent1_600),
+                // Dark: tone 20 surfaces, primary (tone 80).
+                dark = listOf(c(android.R.color.system_accent1_800), c(android.R.color.system_accent2_800)),
+                darkAccent = c(android.R.color.system_accent1_200),
+            )
+        }.getOrNull() ?: return
+        set(read)
+    }
+
+    internal fun set(t: Tones, isDynamic: Boolean = true) {
+        if (t != tones) tones = t
+        if (dynamic != isDynamic) dynamic = isDynamic
+    }
+}
+
 /** Resolved colors for drawing a Space's chrome. */
 data class SpaceColors(
     val background: List<Color>,
@@ -70,9 +127,21 @@ data class SpaceColors(
 }
 
 object SpaceThemes {
-    fun resolve(theme: SpaceTheme, customAccent: Long? = null): SpaceColors {
-        val bg = theme.background.ifEmpty { listOf(0xFF2B3A5C) }.map { Color(it) }
-        val accent = Color(customAccent ?: theme.accent.firstOrNull() ?: 0xFF2B6CC4)
+    /** [dark]: the app's dark mode, which a Material You theme follows (the others look the same in both). */
+    fun resolve(theme: SpaceTheme, customAccent: Long? = null, dark: Boolean = false): SpaceColors {
+        val tones = if (theme.paletteId == Palettes.MATERIAL_ID) SystemPalette.tones else null
+        val stops = when {
+            tones == null -> theme.background
+            dark -> tones.dark
+            else -> tones.light
+        }
+        val bg = stops.ifEmpty { listOf(0xFF2B3A5C) }.map { Color(it) }
+        val themeAccent = when {
+            tones == null -> theme.accent.firstOrNull()
+            dark -> tones.darkAccent
+            else -> tones.lightAccent
+        }
+        val accent = Color(customAccent ?: themeAccent ?: 0xFF2B6CC4)
         val light = theme.lightText ?: prefersLightText(bg, theme.readabilityFade)
         return SpaceColors(bg, accent, theme.angle, theme.texture, light, theme.readabilityFade)
     }

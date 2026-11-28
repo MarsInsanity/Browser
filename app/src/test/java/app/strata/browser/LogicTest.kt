@@ -427,4 +427,30 @@ class LogicTest {
         store.deleteFolder(folder.id)
         assertNull(store.current.tab(a.id)!!.folderId)
     }
+    @Test
+    fun materialYouThemeFollowsTheDeviceColorsAndDarkMode() {
+        val theme = app.strata.browser.ui.theme.Palettes.themeFor(app.strata.browser.ui.theme.Palettes.material)
+        assertEquals(app.strata.browser.ui.theme.Palettes.MATERIAL_ID, theme.paletteId)
+        val tones = app.strata.browser.ui.theme.SystemPalette.Tones(
+            light = listOf(0xFFD8E2FF, 0xFFDAE2F9), lightAccent = 0xFF3A5BA9,
+            dark = listOf(0xFF0F2D6B, 0xFF253046), darkAccent = 0xFFB1C5FF,
+        )
+        app.strata.browser.ui.theme.SystemPalette.set(tones)
+        try {
+            val light = app.strata.browser.ui.theme.SpaceThemes.resolve(theme)
+            assertEquals(tones.light.map { androidx.compose.ui.graphics.Color(it) }, light.background)
+            assertEquals(androidx.compose.ui.graphics.Color(tones.lightAccent), light.accent)
+            assertTrue("dark text on light containers", !light.lightContent)
+            val dark = app.strata.browser.ui.theme.SpaceThemes.resolve(theme, dark = true)
+            assertEquals(tones.dark.map { androidx.compose.ui.graphics.Color(it) }, dark.background)
+            assertEquals(androidx.compose.ui.graphics.Color(tones.darkAccent), dark.accent)
+            assertTrue("light text on dark surfaces", dark.lightContent)
+            // Other presets look the same either way.
+            val harbor = app.strata.browser.ui.theme.Palettes.themeFor(app.strata.browser.ui.theme.Palettes.all[0])
+            assertEquals(app.strata.browser.ui.theme.SpaceThemes.resolve(harbor), app.strata.browser.ui.theme.SpaceThemes.resolve(harbor, dark = true))
+            assertEquals(app.strata.browser.ui.theme.Palettes.MATERIAL_ID, app.strata.browser.ui.theme.Palettes.all.last().id)
+        } finally {
+            app.strata.browser.ui.theme.SystemPalette.set(app.strata.browser.ui.theme.SystemPalette.BASELINE, isDynamic = false)
+        }
+    }
 }

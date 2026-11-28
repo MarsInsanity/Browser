@@ -87,9 +87,15 @@ Version = `0.1.<run number>`.
   anchor in wide; `rememberLast` keeps content while leaving). The compact tab swipe (`TabSwipe`) slides
   page + address with the neighbour's snapshot (`TabEngine.snapshot`, captured on detach in compact
   windows). Sidebar docking and rows animate (`AnimatedVisibility`, `animateItem`).
-- Window chrome spacing comes from `windowChromeInsets` (safe-drawing insets, incl. desktop captions);
+- Window chrome spacing comes from `windowChromeInsets` (system bars + cutout, incl. desktop captions);
   floating windows (`WindowController.floatingWindow`, smaller than the screen both ways) also keep room
-  for the window handle/resize bar HyperOS draws over the content without reporting insets.
+  for the window handle/resize bar HyperOS draws over the content without reporting insets. The
+  keyboard is its separate `keyboard` part (what it covers beyond `bottom`), added once by whatever
+  must stay above it — never also `imePadding()`/`safeDrawing` on the same layout, which counted it
+  twice and squashed the page to nothing (and lost the focused field) when the keyboard opened.
+- Space themes with `paletteId == Palettes.MATERIAL_ID` follow the device's Material You colors
+  (`SystemPalette`, refreshed on start/resume) and the app's dark mode; pass `dark` to
+  `SpaceThemes.resolve` and key `remember` on `SystemPalette.tones`.
 - Desktop mode Automatic follows the window: `TabEngine.refreshDesktopModes` runs when a window crosses
   600dp and reloads pages in the other mode (from the original address, minus `m.`/`mobile.`).
 - Password managers (Bitwarden) fill pages through the Android autofill framework. Compose's semantic

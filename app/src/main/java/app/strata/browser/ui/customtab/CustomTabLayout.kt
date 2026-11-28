@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -87,7 +88,7 @@ fun CustomTabLayout(c: WindowController) {
         else -> RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
     }
     val density = LocalDensity.current
-    Column(Modifier.fillMaxSize().clip(shape).background(MaterialTheme.colorScheme.surface)) {
+    Column(Modifier.fillMaxSize().clip(shape).background(MaterialTheme.colorScheme.surface).imePadding()) {
         Column(
             Modifier
                 .background(barColor)

@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -83,8 +82,8 @@ fun CompactLayout(c: WindowController) {
 @Composable
 private fun TabViewer(c: WindowController) {
     val colors = LocalSpaceColors.current
-    val (top, bottom) = app.strata.browser.ui.theme.windowChromeInsets(c.floatingWindow)
-    Box(Modifier.fillMaxSize().background(colors.backgroundBrush()).padding(top = top + 10.dp, bottom = bottom + 6.dp, start = 6.dp, end = 6.dp)) {
+    val (top, bottom, keyboard) = app.strata.browser.ui.theme.windowChromeInsets(c.floatingWindow)
+    Box(Modifier.fillMaxSize().background(colors.backgroundBrush()).padding(top = top + 10.dp, bottom = bottom + keyboard + 6.dp, start = 6.dp, end = 6.dp)) {
         Sidebar(c, Modifier.fillMaxSize(), showNav = false)
     }
 }
@@ -92,10 +91,10 @@ private fun TabViewer(c: WindowController) {
 @Composable
 private fun PageView(c: WindowController) {
     val colors = LocalSpaceColors.current
-    val (top, bottom) = app.strata.browser.ui.theme.windowChromeInsets(c.floatingWindow)
+    val (top, bottom, keyboard) = app.strata.browser.ui.theme.windowChromeInsets(c.floatingWindow)
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val swipe = remember { TabSwipe(scope) }
-    Column(Modifier.fillMaxSize().background(colors.backgroundBrush()).imePadding()) {
+    Column(Modifier.fillMaxSize().background(colors.backgroundBrush())) {
         // The status bar, a window caption, or a floating window's handle sit in this strip, not on the page.
         Spacer(Modifier.fillMaxWidth().height(top))
         Box(
@@ -114,7 +113,8 @@ private fun PageView(c: WindowController) {
             }
             swipe.handoff?.let { SnapshotImage(it, Modifier.fillMaxSize().graphicsLayer { alpha = swipe.handoffAlpha.value }) }
         }
-        Column(Modifier.padding(bottom = bottom)) {
+        // The toolbar rides on top of the keyboard while it is open.
+        Column(Modifier.padding(bottom = bottom + keyboard)) {
             SplitCards(c)
             CompactToolbar(c, swipe)
         }

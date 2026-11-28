@@ -845,11 +845,17 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         peekSpaces.remove(tabId)
     }
 
-    /** Resets a pinned/saved tab to its home URL and unloads it. */
+    /**
+     * Resets a pinned/saved tab to its home URL and unloads it, dropping its back/forward history
+     * (also the copy kept on disk for a tab not loaded since the last start). A window showing it
+     * loads it again, fresh.
+     */
     fun resetToHome(tabId: String) {
-        val s = sessions[tabId] ?: return
         savedStates.remove(tabId)
         File(stateDir, "$tabId.bin").delete()
+        snapshots.remove(tabId)
+        val s = sessions[tabId] ?: return
+        s.error = null
         destroyWebView(s)
         app.store.current.tab(tabId)?.let { t ->
             s.url = t.homeUrl ?: t.url

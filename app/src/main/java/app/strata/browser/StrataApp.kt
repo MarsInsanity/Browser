@@ -57,6 +57,7 @@ class StrataApp : Application() {
         @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
         androidx.compose.ui.ComposeUiFlags.isSemanticAutofillEnabled = false
         instance = this
+        app.strata.browser.ui.theme.SystemPalette.refresh(this)
         settings = Settings(this)
         history = HistoryDb(this)
         store = BrowserStore(this, history)
