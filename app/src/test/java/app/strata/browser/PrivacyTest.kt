@@ -261,6 +261,34 @@ class PrivacyTest {
     }
 
     @Test
+    fun splittingWithAnotherSpacesTabNeverKeepsItsProfile() {
+        val c = WindowController(app, "split-spaces")
+        val home = c.currentSpace()
+        val work = app.store.createSpace("Work", "briefcase", home.theme)
+        val here = app.store.openTab(home.id, "https://here.example/", TabKind.TEMP)
+        val there = app.store.openTab(work.id, "https://mail.work.example/", TabKind.TEMP)
+        app.engine.load(there.id, there.url)
+        c.select(here.id)
+        // From another Space: it joins this one and reloads in this Space's profile.
+        c.splitWith(here.id, there.id)
+        assertEquals(home.id, app.store.current.tab(there.id)?.spaceId)
+        org.junit.Assert.assertFalse("the Work page doesn't keep Work's cookies", app.engine.isLoaded(there.id))
+        assertEquals(app.store.current.tab(here.id)?.splitGroupId, app.store.current.tab(there.id)?.splitGroupId)
+        // In a private window, a normal tab stays where it is: a private copy of its page joins the split.
+        c.togglePrivate(openStartPage = false)
+        val secret = app.store.openTab(c.currentSpace().id, "https://secret.example/", TabKind.TEMP)
+        c.select(secret.id)
+        c.splitWith(secret.id, there.id)
+        assertEquals(home.id, app.store.current.tab(there.id)?.spaceId)
+        val partner = app.store.current.split(app.store.current.tab(secret.id)?.splitGroupId)!!.tabIds.single { it != secret.id }
+        assertEquals("https://mail.work.example/", app.store.current.tab(partner)?.url)
+        assertTrue(app.engine.isPrivate(partner))
+        c.togglePrivate()
+        app.store.removeTabs(setOf(here.id, there.id, secret.id, partner))
+        app.store.deleteSpace(work.id)
+    }
+
+    @Test
     fun privateDownloadsAreListedOnlyInPrivateWindowsAndNeverWritten() {
         val sp = app.privateSpace()
         val normal = app.store.current.orderedSpaces().first { !it.isPrivate }

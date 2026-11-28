@@ -671,7 +671,18 @@ class WindowController(val app: StrataApp, val windowId: String) {
         store.update { s -> s.copy(folders = s.folders.map { if (it.spaceId == spaceId) it.copy(expanded = false) else it }) }
     }
 
-    fun splitWith(a: String, b: String) {
+    fun splitWith(a: String, other: String) {
+        val space = store.current.space(store.current.tab(a)?.spaceId)
+        val tabB = store.current.tab(other) ?: return
+        // A tab from another Space joins this one (reloading in its profile when they differ, as Move
+        // to Space does). Into or out of Private a copy of its page opens instead: a normal tab is
+        // never made private (and lost at the next start), and its page never keeps other cookies.
+        val b = when {
+            space == null || tabB.spaceId == space.id -> other
+            space.isPrivate || store.current.space(tabB.spaceId)?.isPrivate == true ->
+                store.openTab(space.id, tabB.url, TabKind.TEMP, title = tabB.title, openerId = a).id
+            else -> other.also { moveToSpace(it, space.id) }
+        }
         val s = store.current
         val existing = s.split(s.tab(a)?.splitGroupId)
         val group = if (existing != null && existing.tabIds.size < 4) {
