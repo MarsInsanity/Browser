@@ -10,6 +10,8 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -24,7 +26,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -76,6 +81,7 @@ import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.theme.LocalSpaceColors
+import app.strata.browser.ui.theme.windowChromeInsets
 import app.strata.browser.util.Urls
 import app.strata.sync.RemoteClient
 import app.strata.sync.WebChannelBridge
@@ -117,8 +123,15 @@ private fun SignInSheet(c: WindowController) {
     var page by remember { mutableStateOf<WebView?>(null) }
     var pageCanGoBack by remember { mutableStateOf(false) }
     BackHandler(enabled = pageCanGoBack) { page?.goBack() }
+    // Edge to edge, nothing resizes the window: keep the sheet off the system bars, cutout and window handle, and above
+    // the keyboard (counted here only), so the sign-in page shrinks and keeps the focused field in view.
+    val (top, bottom, keyboard) = windowChromeInsets(c.floatingWindow)
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).browserClickable({ close() }), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).browserClickable({ close() })
+            .padding(top = top, bottom = bottom + keyboard).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+        contentAlignment = Alignment.Center,
+    ) {
         Surface(
             Modifier.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 760.dp).browserClickable({}),
             shape = RoundedCornerShape(if (c.compact) 0.dp else 24.dp), shadowElevation = 18.dp,

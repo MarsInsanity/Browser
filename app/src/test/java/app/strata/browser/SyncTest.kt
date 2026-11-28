@@ -15,6 +15,7 @@ import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.customtab.CustomTabConfig
 import app.strata.browser.ui.sync.DevicesList
+import app.strata.browser.ui.sync.SyncDialog
 import app.strata.sync.BookmarkNode
 import app.strata.sync.BookmarkType
 import app.strata.sync.FxaAccount
@@ -335,6 +336,14 @@ class SyncTest {
         assertTrue(c.syncDialog)
         assertEquals(link, c.syncPairingUrl)
         assertEquals(tabs, app.store.current.tabs.size)
+    }
+
+    @Test
+    fun theSignInSheetOpensInAnEdgeToEdgeWindow() {
+        val c = WindowController(app, "sheet-window")
+        c.syncDialog = true
+        compose.setContent { SyncDialog(c) }
+        compose.onNodeWithText("Sync with Zen Browser").assertExists()
     }
 
     @Test
