@@ -367,8 +367,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     // ---- Creating -------------------------------------------------------------------------
 
+    /** [navigateTo]: an explicit navigation that goes on from the restored history instead of showing the old page. */
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
-    private fun create(s: TabSession, host: WindowHost?, loadInitial: Boolean = true): BrowserWebView {
+    private fun create(s: TabSession, host: WindowHost?, loadInitial: Boolean = true, navigateTo: String? = null): BrowserWebView {
         val space = spaceOf(s.tabId)
         val ctx = MutableContextWrapper(host?.activityContext ?: app)
         val wv = BrowserWebView(ctx, s.tabId)
@@ -398,6 +399,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     // Nothing is in the back/forward cache after a restore: the neighbouring entries
                     // (also reached by page-initiated history.back()) load as fresh documents.
                     prepareHistory(s, restored, (0 until restored.size).sortedBy { kotlin.math.abs(it - restored.currentIndex) }.take(RESTORED_ENTRIES))
+                    if (navigateTo != null && navigateTo != Urls.NEW_TAB) load(s, navigateTo, host)
                 }
             }
         }
@@ -1001,7 +1003,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.error = null
             s.url = url
             app.store.updateTab(tabId) { it.copy(url = url) }
-            create(s, host ?: s.hostWindowId?.let { hosts[it] } ?: hosts.values.lastOrNull())
+            create(s, host ?: s.hostWindowId?.let { hosts[it] } ?: hosts.values.lastOrNull(), navigateTo = url)
         } else {
             load(s, url)
         }
