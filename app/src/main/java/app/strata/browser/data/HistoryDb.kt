@@ -272,7 +272,8 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
     }
 
     fun setSiteSetting(storageId: String, host: String, key: String, value: String?) {
-        siteCache.remove("$storageId|$host")
+        // Readers see the change at once (a reload right after must use it); the write follows.
+        siteCache["$storageId|$host"] = siteSettings(storageId, host).toMutableMap().apply { if (value == null) remove(key) else put(key, value) }
         writer.execute {
             if (value == null) {
                 writableDatabase.delete("site_settings", "storage_id=? AND host=? AND key=?", arrayOf(storageId, host, key))
@@ -281,7 +282,6 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
                     put("storage_id", storageId); put("host", host); put("key", key); put("value", value)
                 }, SQLiteDatabase.CONFLICT_REPLACE)
             }
-            siteCache.remove("$storageId|$host")
         }
     }
 
@@ -291,7 +291,7 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         ).use { c -> buildList { while (c.moveToNext()) add(SitePermission(c.getString(0), c.getString(1), c.getString(2))) } }
 
     fun clearSiteSettings(storageId: String, host: String) {
-        siteCache.remove("$storageId|$host")
+        siteCache["$storageId|$host"] = emptyMap()
         writer.execute { writableDatabase.delete("site_settings", "storage_id=? AND host=?", arrayOf(storageId, host)) }
     }
 

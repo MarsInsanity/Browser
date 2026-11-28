@@ -307,4 +307,20 @@ class SiteCompatTest {
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
     }
+
+    @Test
+    fun siteSettingsApplyAtOnce() {
+        // A reload right after a Site Controls switch must see it, though the write is in the background.
+        val h = app.history
+        repeat(20) { i ->
+            h.setSiteSetting("s", "site$i.example", "blocking", "off")
+            assertEquals("off", h.siteSettings("s", "site$i.example")["blocking"])
+            h.setSiteSetting("s", "site$i.example", "desktop", "on")
+            assertEquals(mapOf("blocking" to "off", "desktop" to "on"), h.siteSettings("s", "site$i.example"))
+            h.setSiteSetting("s", "site$i.example", "blocking", null)
+            assertEquals(mapOf("desktop" to "on"), h.siteSettings("s", "site$i.example"))
+            h.clearSiteSettings("s", "site$i.example")
+            assertEquals(emptyMap<String, String>(), h.siteSettings("s", "site$i.example"))
+        }
+    }
 }
