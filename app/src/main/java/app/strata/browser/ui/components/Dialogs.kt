@@ -180,8 +180,13 @@ fun PagePromptDialog(prompt: PagePrompt) {
         )
         is PagePrompt.JsDialog -> {
             var text by remember(prompt) { mutableStateOf(prompt.default ?: "") }
+            var stop by remember(prompt) { mutableStateOf(false) }
+            val answer = { ok: Boolean, value: String? ->
+                if (stop) prompt.suppress?.invoke()
+                prompt.onResult(ok, value)
+            }
             AlertDialog(
-                onDismissRequest = { prompt.onResult(false, null) },
+                onDismissRequest = { answer(false, null) },
                 title = { Text(if (prompt.kind == PagePrompt.JsDialog.Kind.BEFORE_UNLOAD) "Leave this page?" else prompt.origin) },
                 text = {
                     Column {
@@ -190,13 +195,20 @@ fun PagePromptDialog(prompt: PagePrompt) {
                             Spacer(Modifier.size(8.dp))
                             OutlinedTextField(text, { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
+                        if (prompt.suppress != null) {
+                            Spacer(Modifier.size(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(stop, { stop = it })
+                                Text("Don't allow more dialogs from this page")
+                            }
+                        }
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { prompt.onResult(true, text) }) { Text(if (prompt.kind == PagePrompt.JsDialog.Kind.BEFORE_UNLOAD) "Leave" else "OK") }
+                    TextButton(onClick = { answer(true, text) }) { Text(if (prompt.kind == PagePrompt.JsDialog.Kind.BEFORE_UNLOAD) "Leave" else "OK") }
                 },
                 dismissButton = if (prompt.kind == PagePrompt.JsDialog.Kind.ALERT) null else {
-                    { TextButton(onClick = { prompt.onResult(false, null) }) { Text(if (prompt.kind == PagePrompt.JsDialog.Kind.BEFORE_UNLOAD) "Stay" else "Cancel") } }
+                    { TextButton(onClick = { answer(false, null) }) { Text(if (prompt.kind == PagePrompt.JsDialog.Kind.BEFORE_UNLOAD) "Stay" else "Cancel") } }
                 },
             )
         }

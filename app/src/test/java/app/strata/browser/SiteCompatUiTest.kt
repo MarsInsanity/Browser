@@ -3,12 +3,15 @@ package app.strata.browser
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.engine.ContextInfo
+import app.strata.browser.engine.PagePrompt
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
 import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.components.PagePromptDialog
 import app.strata.browser.util.Urls
 import org.junit.Rule
 import org.junit.Test
@@ -48,5 +51,19 @@ class SiteCompatUiTest {
         compose.onNodeWithText("Open in App").assertExists()
         compose.onNodeWithText("Copy Address").assertExists()
         compose.onNodeWithText("Open in New Tab").assertDoesNotExist()
+    }
+
+    @Test
+    fun aPageThatKeepsShowingDialogsCanBeStopped() {
+        var stopped = false
+        var answered: Boolean? = null
+        val prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.ALERT, "scam.example", "Your computer is infected", null, { stopped = true }) { ok, _ -> answered = ok }
+        compose.setContent { PagePromptDialog(prompt) }
+        compose.onNodeWithText("Don't allow more dialogs from this page").assertExists()
+        compose.onNode(androidx.compose.ui.test.isToggleable()).performClick()
+        compose.onNodeWithText("OK").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertTrue(stopped)
+        org.junit.Assert.assertEquals(true, answered)
     }
 }

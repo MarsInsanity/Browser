@@ -24,12 +24,26 @@ sealed interface PageError {
 
 /** A pending decision the page asked for (permissions, certificate errors, HTTP auth, ...). */
 sealed interface PagePrompt {
-    data class Permission(val origin: String, val resources: List<String>, val onResult: (Boolean, Boolean) -> Unit) : PagePrompt
+    /** [request]: the page's PermissionRequest, if any (so its cancellation clears only this prompt). */
+    data class Permission(val origin: String, val resources: List<String>, val request: Any? = null, val onResult: (Boolean, Boolean) -> Unit) : PagePrompt
     data class SslError(val url: String, val primaryError: Int, val certificate: SslCertificate?, val onResult: (Boolean) -> Unit) : PagePrompt
     data class HttpAuth(val host: String, val realm: String, val onResult: (String?, String?) -> Unit) : PagePrompt
     data class ExternalApp(val url: String, val label: String, val onResult: (Boolean) -> Unit) : PagePrompt
-    data class JsDialog(val kind: Kind, val origin: String, val message: String, val default: String?, val onResult: (Boolean, String?) -> Unit) : PagePrompt {
+    /** [suppress]: offered from a page's second dialog on, stops it from showing more (alert loops). */
+    data class JsDialog(
+        val kind: Kind, val origin: String, val message: String, val default: String?, val suppress: (() -> Unit)? = null,
+        val onResult: (Boolean, String?) -> Unit,
+    ) : PagePrompt {
         enum class Kind { ALERT, CONFIRM, PROMPT, BEFORE_UNLOAD }
+    }
+
+    /** Answers no (deny, cancel, stay): the page gets an answer even when the prompt is never shown. */
+    fun decline() = when (this) {
+        is Permission -> onResult(false, false)
+        is SslError -> onResult(false)
+        is HttpAuth -> onResult(null, null)
+        is ExternalApp -> onResult(false)
+        is JsDialog -> onResult(false, null)
     }
 }
 
@@ -56,7 +70,19 @@ class TabSession(val tabId: String) {
     var find by mutableStateOf<FindState?>(null)
     var hoverUrl by mutableStateOf<String?>(null)
     var error by mutableStateOf<PageError?>(null)
-    var prompt by mutableStateOf<PagePrompt?>(null)
+    private var pendingPrompt by mutableStateOf<PagePrompt?>(null)
+    /**
+     * What the page waits on. One is shown at a time: a new prompt declines the pending one, whose
+     * callback (a permission request, a certificate or sign-in handler) would otherwise never be
+     * answered and leave the page waiting.
+     */
+    var prompt: PagePrompt?
+        get() = pendingPrompt
+        set(value) {
+            val old = pendingPrompt
+            if (old != null && value != null && old !== value) old.decline() // its callback clears the slot
+            pendingPrompt = value
+        }
     var desktop by mutableStateOf(true)
     var zoom by mutableIntStateOf(100)
     var audioMuted by mutableStateOf(false)
@@ -96,6 +122,9 @@ class TabSession(val tabId: String) {
     internal var externalAllowedChain = false
     /** The current navigation already switched between the desktop and mobile site (redirects switch once). */
     internal var modeSwitchedInChain = false
+    /** JavaScript dialogs the current page showed, and whether the user stopped it from showing more. */
+    internal var jsDialogs = 0
+    internal var dialogsSuppressed = false
 
     fun resetForNavigation(newUrl: String) {
         url = newUrl
@@ -106,5 +135,7 @@ class TabSession(val tabId: String) {
         themeColor = null
         media = MediaState()
         hoverUrl = null
+        jsDialogs = 0
+        dialogsSuppressed = false
     }
 }

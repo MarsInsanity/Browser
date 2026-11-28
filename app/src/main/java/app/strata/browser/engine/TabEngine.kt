@@ -1349,7 +1349,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val saved = app.history.siteSettings(space.storageId, host)
             if (keys.isNotEmpty() && keys.all { saved[it] == "allow" }) return grantWithAndroid(s, request, wanted)
             if (keys.any { saved[it] == "deny" }) return request.deny()
-            s.prompt = PagePrompt.Permission(origin, keys) { allow, remember ->
+            s.prompt = PagePrompt.Permission(origin, keys, request) { allow, remember ->
                 s.prompt = null
                 if (remember) keys.forEach { app.history.setSiteSetting(space.storageId, host, it, if (allow) "allow" else "deny") }
                 if (allow) grantWithAndroid(s, request, wanted) else request.deny()
@@ -1357,7 +1357,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onPermissionRequestCanceled(request: PermissionRequest) {
-            if (s.prompt is PagePrompt.Permission) s.prompt = null
+            if ((s.prompt as? PagePrompt.Permission)?.request === request) s.prompt = null
         }
 
         override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
@@ -1381,29 +1381,43 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             }
         }
 
+        /** A page the user stopped from showing dialogs gets them answered at once ([leave]: beforeunload). */
+        private fun dialogsStopped(result: JsResult, leave: Boolean = false): Boolean {
+            if (!s.dialogsSuppressed) { s.jsDialogs++; return false }
+            if (leave) result.confirm() else result.cancel()
+            return true
+        }
+
+        /** From a page's second dialog on, the dialog offers to stop more (pages that loop alert()). */
+        private fun stopOffer(): (() -> Unit)? = if (s.jsDialogs > 1) ({ s.dialogsSuppressed = true }) else null
+
         override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
-            s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.ALERT, Urls.displayHost(url), message, null) { _, _ ->
+            if (dialogsStopped(result)) return true
+            s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.ALERT, Urls.displayHost(url), message, null, stopOffer()) { _, _ ->
                 s.prompt = null; result.confirm()
             }
             return true
         }
 
         override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
-            s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.CONFIRM, Urls.displayHost(url), message, null) { ok, _ ->
+            if (dialogsStopped(result)) return true
+            s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.CONFIRM, Urls.displayHost(url), message, null, stopOffer()) { ok, _ ->
                 s.prompt = null; if (ok) result.confirm() else result.cancel()
             }
             return true
         }
 
         override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String?, result: JsPromptResult): Boolean {
-            s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.PROMPT, Urls.displayHost(url), message, defaultValue) { ok, text ->
+            if (dialogsStopped(result)) return true
+            s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.PROMPT, Urls.displayHost(url), message, defaultValue, stopOffer()) { ok, text ->
                 s.prompt = null; if (ok) result.confirm(text ?: "") else result.cancel()
             }
             return true
         }
 
         override fun onJsBeforeUnload(view: WebView, url: String, message: String, result: JsResult): Boolean {
-            s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.BEFORE_UNLOAD, Urls.displayHost(url), message, null) { ok, _ ->
+            if (dialogsStopped(result, leave = true)) return true
+            s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.BEFORE_UNLOAD, Urls.displayHost(url), message, null, stopOffer()) { ok, _ ->
                 s.prompt = null; if (ok) result.confirm() else result.cancel()
             }
             return true

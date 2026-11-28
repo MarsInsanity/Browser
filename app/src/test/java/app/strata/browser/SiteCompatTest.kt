@@ -401,4 +401,73 @@ class SiteCompatTest {
         assertEquals("other sites keep their lock", true, Urls.isSecure("https://example.com/"))
         assertEquals(false, Urls.isSecure("http://example.com/"))
     }
+
+    /** A JsResult that reports how it was answered (its constructor and receiver are hidden APIs). */
+    private fun jsResult(answers: MutableList<Boolean>): android.webkit.JsResult {
+        val receiverClass = Class.forName("android.webkit.JsResult\$ResultReceiver")
+        val receiver = java.lang.reflect.Proxy.newProxyInstance(receiverClass.classLoader, arrayOf(receiverClass)) { _, m, args ->
+            if (m.name == "onJsResultComplete") answers += android.webkit.JsResult::class.java.getMethod("getResult").invoke(args[0]) as Boolean
+            null
+        }
+        return org.robolectric.util.ReflectionHelpers.callConstructor(
+            android.webkit.JsResult::class.java, org.robolectric.util.ReflectionHelpers.ClassParameter.from(receiverClass, receiver),
+        )
+    }
+
+    @Test
+    fun pagesCanBeStoppedFromLoopingDialogsAndPromptsAreAlwaysAnswered() {
+        val host = TestHost("dialog-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://scam.example/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val s = app.engine.session(tab.id)
+        val wv = s.webView!!
+        val chrome = shadowOf(wv).webChromeClient
+        val answers = mutableListOf<Boolean>()
+
+        assertEquals(true, chrome.onJsAlert(wv, "https://scam.example/", "Your computer is infected", jsResult(answers)))
+        val first = s.prompt as PagePrompt.JsDialog
+        assertNull("the first dialog doesn't offer to stop", first.suppress)
+        first.onResult(true, null)
+        chrome.onJsAlert(wv, "https://scam.example/", "Call this number", jsResult(answers))
+        val second = s.prompt as PagePrompt.JsDialog
+        org.junit.Assert.assertNotNull(second.suppress)
+        second.suppress!!()
+        second.onResult(true, null)
+        // Stopped: further dialogs are answered at once and never shown; leaving the page still works.
+        val again = jsResult(answers)
+        val againConfirm = jsResult(answers)
+        assertEquals(true, chrome.onJsAlert(wv, "https://scam.example/", "again", again))
+        assertEquals(true, chrome.onJsConfirm(wv, "https://scam.example/", "again?", againConfirm))
+        assertEquals(true, chrome.onJsBeforeUnload(wv, "https://scam.example/", "", jsResult(answers)))
+        assertNull(s.prompt)
+        assertEquals(true, shadowOf(again).wasCancelled())
+        assertEquals(true, shadowOf(againConfirm).wasCancelled())
+        assertEquals("the two shown alerts, then leaving the page", listOf(true, true, true), answers)
+        // A new page may show dialogs again.
+        s.resetForNavigation("https://example.com/")
+        val delete = jsResult(answers)
+        chrome.onJsConfirm(wv, "https://example.com/", "Delete?", delete)
+        val confirm = s.prompt as PagePrompt.JsDialog
+
+        // A second prompt never leaves the first one unanswered.
+        var location: Pair<Boolean, Boolean>? = null
+        s.prompt = PagePrompt.Permission("https://example.com", listOf("location")) { allow, remember -> s.prompt = null; location = allow to remember }
+        assertEquals("the confirm was answered no", true, shadowOf(delete).wasCancelled())
+        org.junit.Assert.assertNotSame(confirm, s.prompt)
+        // A cancelled camera request doesn't clear the unrelated location prompt.
+        val camera = object : android.webkit.PermissionRequest() {
+            override fun getOrigin(): Uri = Uri.parse("https://example.com")
+            override fun getResources() = arrayOf(RESOURCE_VIDEO_CAPTURE)
+            override fun grant(resources: Array<out String>?) {}
+            override fun deny() {}
+        }
+        chrome.onPermissionRequestCanceled(camera)
+        assertEquals(listOf("location"), (s.prompt as PagePrompt.Permission).resources)
+        s.prompt = PagePrompt.HttpAuth("example.com", "Router") { _, _ -> s.prompt = null }
+        assertEquals("location was declined, not remembered", false to false, location)
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
 }
