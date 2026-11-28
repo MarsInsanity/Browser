@@ -68,7 +68,7 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
     var query by remember(utility) { mutableStateOf("") }
     Column(modifier) {
         Text(
-            when (utility) { Utility.ARCHIVE -> "Archive"; Utility.HISTORY -> "History"; Utility.DOWNLOADS -> "Downloads"; Utility.DEVICES -> "Other Devices" },
+            utility.title,
             fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp),
         )
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -80,7 +80,7 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
                     Box(
                         Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(17.dp))
                             .background(if (selected) colors.content.copy(alpha = 0.16f) else Color.Transparent)
-                            .browserClickable({ c.utility = u }),
+                            .browserClickable({ c.utility = u }, label = u.title, selected = selected),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -90,7 +90,7 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
                                 Utility.DOWNLOADS -> Icons.Rounded.Download
                                 Utility.DEVICES -> Icons.Rounded.Devices
                             },
-                            u.name.lowercase(), Modifier.size(18.dp), tint = if (selected) colors.content else colors.contentSecondary,
+                            null, Modifier.size(18.dp), tint = if (selected) colors.content else colors.contentSecondary,
                         )
                     }
                 }
@@ -120,6 +120,10 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
             Utility.DEVICES -> app.strata.browser.ui.sync.DevicesList(c)
         }
     }
+}
+
+private val Utility.title: String get() = when (this) {
+    Utility.ARCHIVE -> "Archive"; Utility.HISTORY -> "History"; Utility.DOWNLOADS -> "Downloads"; Utility.DEVICES -> "Other Devices"
 }
 
 @Composable

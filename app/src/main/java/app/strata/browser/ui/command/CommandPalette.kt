@@ -522,7 +522,7 @@ private fun PaletteRow(c: WindowController, item: PaletteItem, selected: Boolean
             .drawBehind {
                 if (selected) drawRoundRect(mark, Offset(3.dp.toPx(), 12.dp.toPx()), Size(3.dp.toPx(), size.height - 24.dp.toPx()), CornerRadius(1.5.dp.toPx()))
             }
-            .browserClickable(onClick)
+            .browserClickable(onClick, selected = selected)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

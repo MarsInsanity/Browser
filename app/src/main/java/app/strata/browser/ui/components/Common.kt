@@ -49,7 +49,11 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
@@ -102,6 +106,8 @@ fun Modifier.browserClickable(
     keyboard: Boolean = false,
     /** Read after [label]: the current value of a control whose text is only its value or a glyph. */
     state: String? = null,
+    /** The current one of a set (tab, Space, page, choice), otherwise shown only by its fill. */
+    selected: Boolean? = null,
 ): Modifier = this
     .pointerHoverIcon(PointerIcon.Hand)
     // One node per control: its label, texts and icons are read together (a nested
@@ -110,6 +116,7 @@ fun Modifier.browserClickable(
         role = Role.Button
         if (label != null) contentDescription = label
         if (state != null) stateDescription = state
+        if (selected != null) this.selected = selected
         // TalkBack, Switch Access and Voice Access only offer a node's actions: without these the
         // row reads as not clickable, and menus that open on a long press can't be reached at all.
         onClick { onClick(); true }
@@ -117,6 +124,12 @@ fun Modifier.browserClickable(
     }
     .then(if (keyboard) Modifier.keyboardClick(onClick, onContextMenu) else Modifier)
     .then(Modifier.tapGesture(onClick, onContextMenu, onMiddleClick, onDoubleClick, onDrag, onModifiedClick, onMenuDismiss))
+
+/** A row that opens and closes (folders, a Space's tabs): says which, and offers Expand or Collapse. */
+fun Modifier.disclosure(expanded: Boolean, toggle: () -> Unit): Modifier = semantics {
+    stateDescription = if (expanded) "Expanded" else "Collapsed"
+    if (expanded) collapse { toggle(); true } else expand { toggle(); true }
+}
 
 /** See browserClickable's `keyboard`. A pointer press doesn't take focus. */
 private fun Modifier.keyboardClick(onClick: () -> Unit, onContextMenu: ((Offset) -> Unit)?): Modifier = composed {
@@ -373,11 +386,15 @@ fun ChromeButton(
             .clip(RoundedCornerShape(size / 3))
             .background(if (hovered && enabled) tint.copy(alpha = 0.10f) else Color.Transparent)
             .hoverable(interaction)
-            .then(if (enabled) Modifier.browserClickable(onClick, onLongPress, label = label) else Modifier),
+            .then(
+                if (enabled) Modifier.browserClickable(onClick, onLongPress, label = label)
+                // Still a button, read as unavailable (Back with no history), not as a picture.
+                else Modifier.semantics(mergeDescendants = true) { role = Role.Button; contentDescription = label; disabled() },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         // The button carries the label; the icon would be read again as an image.
-        Icon(icon, contentDescription = if (enabled) null else label, tint = tint.copy(alpha = if (enabled) 1f else 0.35f), modifier = Modifier.size(iconSize))
+        Icon(icon, contentDescription = null, tint = tint.copy(alpha = if (enabled) 1f else 0.35f), modifier = Modifier.size(iconSize))
     }
 }
 

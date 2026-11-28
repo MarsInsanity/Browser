@@ -196,7 +196,7 @@ private fun Destinations(selected: Page?, onSelect: (Page) -> Unit) {
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(14.dp))
                     .background(if (p == selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
-                    .browserClickable({ onSelect(p) }, keyboard = true).padding(horizontal = 12.dp, vertical = 10.dp),
+                    .browserClickable({ onSelect(p) }, keyboard = true, selected = p == selected).padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(p.tint), contentAlignment = Alignment.Center) {

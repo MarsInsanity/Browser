@@ -41,7 +41,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -163,7 +166,7 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Toggle(Icons.Rounded.ChromeReaderMode, "Reader", c.reader != null, Modifier.weight(1f)) { c.siteControls = false; c.toggleReader() }
         Toggle(Icons.Rounded.DesktopWindows, "Desktop Site", session.desktop, Modifier.weight(1f)) { c.toggleDesktop(); c.siteControls = false }
-        Toggle(Icons.Rounded.HideSource, "Block Element", false, Modifier.weight(1f)) { c.blockElement() }
+        Toggle(Icons.Rounded.HideSource, "Block Element", null, Modifier.weight(1f)) { c.blockElement() }
     }
     Spacer(Modifier.height(10.dp))
     Row(
@@ -295,20 +298,25 @@ private fun Tile(icon: ImageVector, label: String, modifier: Modifier, onClick: 
     }
 }
 
+/** [on] null: an action (Block Element), not a setting with a state. */
 @Composable
-private fun Toggle(icon: ImageVector, label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun Toggle(icon: ImageVector, label: String, on: Boolean?, modifier: Modifier, onClick: () -> Unit) {
     val colors = LocalSpaceColors.current
     Column(
         modifier.heightIn(min = 100.dp).clip(RoundedCornerShape(16.dp))
-            .background(if (on) colors.accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh)
-            .browserClickable(onClick, label = label).padding(vertical = 16.dp, horizontal = 6.dp),
+            .background(if (on == true) colors.accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+            // A switch with its state for accessibility services, not a button followed by an "On" text.
+            .then(if (on != null) Modifier.toggleable(on, role = Role.Switch) { onClick() }.pointerHoverIcon(PointerIcon.Hand) else Modifier.browserClickable(onClick, label = label))
+            .padding(vertical = 16.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Icon(icon, null, Modifier.size(24.dp))
         Spacer(Modifier.height(10.dp))
         Text(label, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(4.dp))
-        Text(if (on) "On" else "Off", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (on != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(if (on) "On" else "Off", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics {})
+        }
     }
 }
 

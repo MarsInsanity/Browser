@@ -9,6 +9,8 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
@@ -383,6 +385,47 @@ class AccessibilityTest {
         // It used to be read as a bare number: the count was the only text in it.
         compose.onNode(androidx.compose.ui.test.hasContentDescription("Tabs") and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "$open open"))
             .assertHasClickAction()
+    }
+
+    @Test
+    fun currentExpandedAndUnavailableStatesAreExposed() {
+        val c = WindowController(app, "a11y-states")
+        val space = c.currentSpace()
+        val folder = app.store.createFolder(space.id, "Reading list")
+        app.store.openTab(space.id, "https://example.com/a", TabKind.SAVED, title = "Article", folderId = folder.id)
+        app.store.openTab(space.id, "https://example.net/", TabKind.TEMP, title = "Other page")
+        val tab = app.store.openTab(space.id, "https://example.org/", TabKind.TEMP, title = "Example page")
+        compose.runOnUiThread { c.select(tab.id) }
+        compose.setContent { BrowserScreen(c) }
+        // The current tab and Space, otherwise shown only by their fill.
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Example page") and androidx.compose.ui.test.isSelected()).assertExists()
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Other page") and androidx.compose.ui.test.isNotSelected()).assertExists()
+        compose.onNode(androidx.compose.ui.test.hasContentDescription(space.name) and androidx.compose.ui.test.isSelected()).assertHasClickAction()
+        // Folders say whether they are open, and open and close from their actions.
+        val expanded = app.store.current.folder(folder.id)!!.expanded
+        val row = compose.onNodeWithContentDescription("Reading list")
+        row.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, if (expanded) "Expanded" else "Collapsed"))
+        row.performSemanticsAction(if (expanded) SemanticsActions.Collapse else SemanticsActions.Expand)
+        compose.waitForIdle()
+        assertEquals(!expanded, app.store.current.folder(folder.id)!!.expanded)
+        // Back with no history is an unavailable button, not a picture.
+        compose.onNodeWithContentDescription("Back").assertIsNotEnabled()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button))
+    }
+
+    @Test
+    fun siteControlsTogglesAreSwitches() {
+        val c = WindowController(app, "a11y-site-toggles")
+        val tab = app.store.openTab(c.currentSpace().id, "https://example.org/", TabKind.TEMP, title = "Example page")
+        compose.runOnUiThread { c.select(tab.id) }
+        c.engine.session(tab.id).url = tab.url
+        c.siteControls = true
+        compose.setContent { BrowserScreen(c) }
+        val desktop = androidx.compose.ui.state.ToggleableState(c.engine.session(tab.id).desktop)
+        compose.onNode(isToggleable() and hasText("Desktop Site")).assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, desktop))
+        compose.onNode(isToggleable() and hasText("Reader")).assertIsOff()
+        // An action, with no "Off" under it.
+        compose.onNodeWithContentDescription("Block Element").assertHasClickAction().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
     }
 
     @Test

@@ -186,7 +186,7 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                         for (p in Palettes.all) {
                             val t = Palettes.themeFor(p)
                             val r = SpaceThemes.resolve(t, dark = dark)
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(72.dp).browserClickable({ setTheme(t.copy(pattern = theme.pattern)) })) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(72.dp).browserClickable({ setTheme(t.copy(pattern = theme.pattern)) }, selected = theme.paletteId == p.id)) {
                                 Box(
                                     Modifier.size(64.dp, 40.dp).clip(RoundedCornerShape(10.dp)).background(r.backgroundBrush())
                                         .then(if (theme.paletteId == p.id) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp)) else Modifier),
@@ -337,7 +337,7 @@ private fun Well(label: String, color: Color, active: Boolean, onClick: () -> Un
         Box(
             Modifier.size(40.dp).clip(CircleShape).background(color)
                 .border(if (active) 3.dp else 1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape)
-                .browserClickable(onClick, label = label),
+                .browserClickable(onClick, label = label, selected = active),
         )
         Text(label, fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
     }
@@ -348,7 +348,7 @@ private fun IconCell(selected: Boolean, onClick: () -> Unit, content: @Composabl
     Box(
         Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
             .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerHigh)
-            .browserClickable(onClick),
+            .browserClickable(onClick, selected = selected),
         contentAlignment = Alignment.Center,
     ) { content() }
 }
@@ -411,7 +411,7 @@ fun NewSpaceDialog(c: WindowController) {
                         Box(
                             Modifier.size(44.dp, 30.dp).clip(RoundedCornerShape(8.dp)).background(r.backgroundBrush())
                                 .then(if (palette == p) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)) else Modifier)
-                                .browserClickable({ palette = p }, label = p.name),
+                                .browserClickable({ palette = p }, label = p.name, selected = palette == p),
                         ) { Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).size(8.dp).clip(CircleShape).background(r.accent)) }
                     }
                 }

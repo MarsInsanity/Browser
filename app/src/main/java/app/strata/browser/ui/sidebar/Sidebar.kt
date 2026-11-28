@@ -88,6 +88,7 @@ import app.strata.browser.ui.components.PickerDialog
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.SpaceIcon
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.disclosure
 import app.strata.browser.ui.components.rememberHover
 import app.strata.browser.ui.panels.UtilityPanel
 import app.strata.browser.ui.theme.Ink
@@ -342,7 +343,7 @@ fun SpaceSwitcher(c: WindowController, state: SessionState, modifier: Modifier =
                     .width(segWidth)
                     .clip(segmentShape)
                     .background(if (dragged) colors.content.copy(alpha = 0.22f) else bg)
-                    .browserClickable({ c.switchSpace(space.id) }, onContextMenu = { menu = true }, label = space.name, onDrag = handler, onMenuDismiss = { menu = false }),
+                    .browserClickable({ c.switchSpace(space.id) }, onContextMenu = { menu = true }, label = space.name, onDrag = handler, onMenuDismiss = { menu = false }, selected = selected),
                 contentAlignment = Alignment.Center,
             ) {
                 if (settings.spaceIconStyle == SpaceIconStyle.DOTS) {
@@ -544,6 +545,7 @@ private fun PinTile(c: WindowController, tab: Tab, selected: Boolean, modifier: 
                 onMiddleClick = { c.close(tab.id) },
                 label = tab.displayTitle,
                 onModifiedClick = { mods -> c.modifiedClick(tab.id, mods) },
+                selected = selected,
             )
             .alpha(if (!selected && settings.dimUnloadedTabs && !session.loaded) 0.6f else 1f),
         contentAlignment = Alignment.Center,
@@ -571,6 +573,7 @@ private fun SpaceHeader(c: WindowController, space: Space, collapsed: Boolean) {
             .background(if (hovered) colors.content.copy(alpha = 0.06f) else Color.Transparent)
             .hoverable(hover)
             .browserClickable({ c.savedCollapsed[space.id] = !collapsed }, onContextMenu = { menu = true }, label = space.name)
+            .disclosure(!collapsed) { c.savedCollapsed[space.id] = !collapsed }
             .padding(start = 8.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -636,6 +639,7 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
                     label = tab.displayTitle,
                     onDrag = drag,
                     onMenuDismiss = { menu = false },
+                    selected = selected,
                 )
                 .padding(start = 12.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -744,6 +748,7 @@ private fun FolderRowItem(c: WindowController, folder: Folder, depth: Int, count
                 .background(if (hovered) colors.content.copy(alpha = 0.08f) else Color.Transparent)
                 .hoverable(hover)
                 .browserClickable({ c.store.toggleFolder(folder.id) }, onContextMenu = { menu = true }, label = folder.name, onDrag = drag, onMenuDismiss = { menu = false })
+                .disclosure(folder.expanded) { c.store.toggleFolder(folder.id) }
                 .padding(start = 12.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

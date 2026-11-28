@@ -93,6 +93,7 @@ import app.strata.browser.ui.components.ChromeButton
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.PagePromptDialog
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.disclosure
 import app.strata.browser.ui.components.rememberHover
 import app.strata.browser.ui.theme.Ink
 import app.strata.browser.ui.theme.LocalSpaceColors
@@ -540,7 +541,7 @@ private fun TipsCard(onDismiss: () -> Unit) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Getting started", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f).browserClickable({ expanded = !expanded }))
+                    modifier = Modifier.weight(1f).browserClickable({ expanded = !expanded }).disclosure(expanded) { expanded = !expanded })
                 TextButton(onClick = onDismiss) { Text("Got it") }
             }
             if (expanded) for ((icon, text) in tips) {
