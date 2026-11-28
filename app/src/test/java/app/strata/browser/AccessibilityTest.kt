@@ -26,12 +26,14 @@ import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
 import app.strata.browser.ui.Notice
 import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.PagePromptDialog
 import app.strata.browser.ui.settings.Page
 import app.strata.browser.ui.settings.SettingsRoot
 import app.strata.browser.ui.theme.Palettes
 import app.strata.browser.ui.theme.SpaceThemes
 import app.strata.browser.ui.theme.StrataTheme
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -123,5 +125,21 @@ class AccessibilityTest {
         for (id in listOf("sunset", "ocean", "orchid", "harbor")) assertEquals(id, primary, colors(id).accentOn(white, primary))
         // Dark accents stay.
         for (id in listOf("lagoon", "citrus", "lilac")) assertEquals(id, colors(id).accent, colors(id).accentOn(white, primary))
+    }
+
+    @Test
+    fun letterTilesKeepTheirLetterInsideAtLargeFontSizes() {
+        var tilePx = 0f
+        compose.setContent {
+            val d = androidx.compose.ui.platform.LocalDensity.current
+            tilePx = with(d) { 18.dp.toPx() }
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, fontScale = 2f)) {
+                Favicon("https://example.com/", null, 18.dp, androidx.compose.ui.graphics.Color.Blue)
+            }
+        }
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText("E").fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+        // The line used to inherit a 24sp line height: 48dp at 200%, so the letter landed below the 18dp tile.
+        org.junit.Assert.assertTrue("line ${layouts.single().getLineBottom(0)} px in a $tilePx px tile", layouts.single().getLineBottom(0) <= tilePx)
     }
 }

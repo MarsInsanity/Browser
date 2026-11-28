@@ -13,6 +13,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
@@ -44,10 +45,12 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.strata.browser.StrataApp
 import app.strata.browser.util.Urls
 import kotlinx.coroutines.withTimeoutOrNull
@@ -263,7 +266,7 @@ fun Favicon(url: String?, bitmap: Bitmap?, size: Dp, tint: Color, modifier: Modi
             modifier.size(size).clip(RoundedCornerShape(corner)).background(tint.copy(alpha = 0.85f)),
             contentAlignment = Alignment.Center,
         ) {
-            Text(letter, color = Color.White, fontSize = (size.value * 0.55f).sp, fontWeight = FontWeight.Bold)
+            Text(letter, maxLines = 1, softWrap = false, style = tileGlyphStyle(size * 0.55f, Color.White))
         }
     }
 }
@@ -275,8 +278,22 @@ fun SpaceIcon(icon: String, name: String, size: Dp, color: Color, modifier: Modi
         val glyph = icon.ifBlank { name.take(1).uppercase() }
         val sym = Symbols.vector(glyph)
         if (sym != null) Icon(sym, null, tint = color, modifier = Modifier.size(size * 0.8f))
-        else Text(glyph, fontSize = (size.value * if (icon.isBlank()) 0.6f else 0.78f).sp, color = color, fontWeight = FontWeight.Bold)
+        // Overflows evenly (an emoji wider than the box) instead of being cut on one side.
+        else Text(glyph, Modifier.wrapContentSize(unbounded = true), maxLines = 1, softWrap = false, style = tileGlyphStyle(size * if (icon.isBlank()) 0.6f else 0.78f, color))
     }
+}
+
+/**
+ * A glyph sized to its tile, not to the font size setting, on a line no taller than itself: with
+ * the inherited 24sp line height a large font scale pushed it down and out of the tile.
+ */
+@Composable
+private fun tileGlyphStyle(size: Dp, color: Color): TextStyle {
+    val fs = with(LocalDensity.current) { size.toSp() }
+    return TextStyle(
+        color = color, fontSize = fs, lineHeight = fs, fontWeight = FontWeight.Bold,
+        lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
+    )
 }
 
 /** A 44dp chrome button with hover feedback, as used in the sidebar strips. */
