@@ -152,7 +152,9 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
             when (tab) {
                 0 -> {
                     Label("Colors")
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Wraps rather than squeezing the last wells: in a narrow window at a large font
+                    // size the Accent well shrank and then disappeared.
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                         theme.background.forEachIndexed { i, color ->
                             Well("Background ${if (theme.background.size > 1) i + 1 else ""}".trim(), Color(color), editing == "bg$i") { editing = if (editing == "bg$i") null else "bg$i" }
                         }

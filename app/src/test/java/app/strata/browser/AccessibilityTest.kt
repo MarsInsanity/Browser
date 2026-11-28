@@ -535,6 +535,26 @@ class AccessibilityTest {
     }
 
     @Test
+    fun studioKeepsTheAccentWellInANarrowWindowAtLargeFontSizes() {
+        org.robolectric.RuntimeEnvironment.setQualifiers("w400dp-h891dp-port")
+        val c = WindowController(app, "a11y-studio-narrow")
+        val space = c.currentSpace()
+        app.store.updateSpace(space.id) { it.copy(theme = Palettes.themeFor(Palettes.byId("harbor")!!)) }
+        c.studioSpaceId = space.id
+        var well = 0f
+        compose.setContent {
+            val d = androidx.compose.ui.platform.LocalDensity.current
+            well = with(d) { 40.dp.toPx() }
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, fontScale = 1.5f)) {
+                BrowserScreen(c)
+            }
+        }
+        // Three gradient stops, Remove and Accent no longer fit on one line: the row wraps.
+        val accent = compose.onNodeWithContentDescription("Accent").fetchSemanticsNode().boundsInRoot
+        assertEquals(well, accent.width, 1f)
+    }
+
+    @Test
     fun slidersSayWhatTheySetAndTheirValue() {
         compose.setContent { SettingsRoot(app, Page.APPEARANCE) {} }
         val width = app.settings.state.value.sidebarWidthDp
