@@ -808,7 +808,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val original = runCatching { wv.copyBackForwardList().currentItem?.originalUrl }.getOrNull()
         var target = original?.takeIf { Urls.isHttp(it) && Urls.sameSite(it, current) } ?: current
         if (desktop) target = desktopAddress(target)
-        if (target != current) load(s, target) else wv.reload()
+        if (target != current) load(s, target) else {
+            s.automaticReload = true
+            wv.reload()
+        }
     }
 
     /** The window changed between phone and wide sizes: update the tabs it shows. */
@@ -1121,6 +1124,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 UserAgents.apply(view, s.desktop, hostFor(s)?.isCompact == true, false)
             }
             s.resetForNavigation(url)
+            s.automaticReload = false
             s.levelCache = levelFor(s.tabId, url)
             s.loading = true
             s.find = null
@@ -1184,7 +1188,20 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onFormResubmission(view: WebView, dontResend: Message, resend: Message) {
-            resend.sendToTarget()
+            // Reloading a page that came from a form (an order, a payment, a post) sends the form
+            // again: ask, as Chrome does. Reloads the browser starts itself never resend.
+            if (s.automaticReload) {
+                s.automaticReload = false
+                dontResend.sendToTarget()
+                return
+            }
+            s.prompt = PagePrompt.JsDialog(
+                PagePrompt.JsDialog.Kind.CONFIRM, "Resubmit form?",
+                "The page will send the information you entered again. This can repeat an action, such as a purchase.", null,
+            ) { ok, _ ->
+                s.prompt = null
+                (if (ok) resend else dontResend).sendToTarget()
+            }
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {

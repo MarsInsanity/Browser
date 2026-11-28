@@ -87,6 +87,8 @@ class TabSession(val tabId: String) {
     /** Using the sign-in compatibility identity (see TabEngine.handleSignInRejection). */
     @Volatile var compatIdentity: Boolean = false
     var lastHiddenAt: Long = System.currentTimeMillis()
+    /** A reload the browser started on its own (not the user): it never sends a form again. Main thread. */
+    internal var automaticReload = false
 
     fun resetForNavigation(newUrl: String) {
         url = newUrl

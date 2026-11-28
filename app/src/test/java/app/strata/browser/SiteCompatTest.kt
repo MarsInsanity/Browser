@@ -7,9 +7,12 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.data.DesktopMode
 import app.strata.browser.engine.ContextInfo
+import app.strata.browser.engine.PagePrompt
 import app.strata.browser.engine.TabSession
 import app.strata.browser.engine.WindowHost
+import app.strata.browser.model.TabKind
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -79,5 +82,50 @@ class SiteCompatTest {
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
         assertArrayEquals(arrayOf(a, b), received)
         controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun reloadingAFormResultAsksBeforeSendingItAgain() {
+        app.settings.update { it.copy(desktopMode = DesktopMode.AUTO) }
+        var compact = false
+        val host = object : TestHost("resubmit-window") { override val isCompact get() = compact }
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://shop.example/order", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val s = app.engine.session(tab.id)
+        val wv = s.webView!!
+        val client = shadowOf(wv).webViewClient
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        var resent = 0
+        var dropped = 0
+        fun ask() = client.onFormResubmission(wv, android.os.Message.obtain(main) { dropped++ }, android.os.Message.obtain(main) { resent++ })
+
+        // The user reloads: they're asked, and only OK sends the form again.
+        ask()
+        val prompt = s.prompt as PagePrompt.JsDialog
+        assertEquals(PagePrompt.JsDialog.Kind.CONFIRM, prompt.kind)
+        prompt.onResult(false, null)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(0 to 1, resent to dropped)
+        assertNull(s.prompt)
+        ask()
+        (s.prompt as PagePrompt.JsDialog).onResult(true, null)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(1 to 1, resent to dropped)
+
+        // The window crosses 600dp and the page reloads in the other mode: never resent, never asked.
+        wv.loadUrl("https://shop.example/order")
+        s.url = "https://shop.example/order"
+        s.loading = false
+        compact = true
+        app.engine.refreshDesktopModes(host)
+        org.junit.Assert.assertFalse(s.desktop)
+        ask()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertNull(s.prompt)
+        assertEquals(1 to 2, resent to dropped)
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
     }
 }
