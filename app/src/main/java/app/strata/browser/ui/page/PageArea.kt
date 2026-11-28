@@ -134,14 +134,18 @@ fun PageSlot(c: WindowController, tabId: String, focused: Boolean, modifier: Mod
     val host = c.activity ?: return
     val elsewhere = session.hostWindowId != null && session.hostWindowId != c.windowId
     var steal by remember(tabId) { mutableStateOf(false) }
-    Box(modifier.background(Color.White)) {
+    // Also what shows beside a page held at its earlier size while the area grows (PageContainer).
+    val settings = app.strata.browser.ui.theme.LocalAppSettings.current
+    val backdrop = if (settings.forceDarkPages && app.strata.browser.ui.theme.isDark(settings)) Color(0xFF202124) else Color.White
+    Box(modifier.background(backdrop)) {
         val isStart = tab != null && tab.url == Urls.NEW_TAB && !session.loaded
         when {
             isStart -> StartPage(c, Modifier.fillMaxSize())
             elsewhere && !steal -> ElsewherePlaceholder { steal = true }
             else -> key(tabId) {
                 AndroidView(
-                    factory = { ctx -> FrameLayout(ctx) },
+                    // Holds the page's size while a drag or animation keeps resizing it (see PageContainer).
+                    factory = { ctx -> PageContainer(ctx) },
                     update = { frame ->
                         // Re-runs when the host window or the crash state changes (both are read here).
                         val owner = session.hostWindowId

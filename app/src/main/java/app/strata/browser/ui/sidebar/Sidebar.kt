@@ -450,18 +450,21 @@ private fun PinTile(c: WindowController, tab: Tab, selected: Boolean, modifier: 
     val siteColor = if (settings.websiteColorsForPins) c.app.favicons.accentAsync(tab.url)?.let { Color(it) } else null
     val tint = siteColor ?: colors.accent
     val shape = RoundedCornerShape(m.rowCorner)
+    // Selected, a pin looks like a selected tab row (same fill, opacity and optional outline); the
+    // website's color only tints its icon.
+    val paper = selected && settings.selectedTabStyle == SelectedTabStyle.WHITE
     Box(
         modifier
             .height(m.pinHeight)
             .clip(shape)
             .background(
                 when {
-                    selected -> Ink.paper
+                    selected -> rowBackground(selected = true, hovered = false)
                     hovered -> colors.content.copy(alpha = 0.16f)
                     else -> colors.content.copy(alpha = if (colors.lightContent) 0.10f else 0.07f)
                 },
             )
-            .then(if (selected) Modifier.background(tint.copy(alpha = 0.18f)).border(2.dp, colors.accent, shape) else Modifier)
+            .then(if (selected && settings.accentOutlineSelected) Modifier.border(1.dp, colors.accent, shape) else Modifier)
             .hoverable(hover)
             .browserClickable({ c.select(tab.id) }, onContextMenu = { menu = true }, onMiddleClick = { c.close(tab.id) }, label = tab.displayTitle)
             .alpha(if (!selected && settings.dimUnloadedTabs && !session.loaded) 0.6f else 1f),
@@ -469,7 +472,7 @@ private fun PinTile(c: WindowController, tab: Tab, selected: Boolean, modifier: 
     ) {
         Favicon(tab.url, session.favicon, 22.dp, tint, fetch = !c.currentSpace().isPrivate)
         if (session.media.playing) {
-            Icon(Icons.Rounded.VolumeUp, null, Modifier.align(Alignment.TopEnd).padding(4.dp).size(12.dp), tint = if (selected) Ink.ink else colors.content)
+            Icon(Icons.Rounded.VolumeUp, null, Modifier.align(Alignment.TopEnd).padding(4.dp).size(12.dp), tint = if (paper) Ink.ink else colors.content)
         }
         TabMenu(c, tab, menu) { menu = false }
     }

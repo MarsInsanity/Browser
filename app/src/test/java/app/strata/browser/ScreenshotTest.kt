@@ -591,6 +591,34 @@ class ScreenshotTest {
     }
 
     @Test
+    fun selectedPinUsesTheSelectedTabHighlight() {
+        // Selected before the window is shown (state changed afterwards doesn't redraw under Robolectric).
+        val c = seeded()
+        val space = c.currentSpace()
+        val pin = c.store.current.tabsIn(space.id).first { it.title == "GitHub" }
+        compose.runOnUiThread { c.select(pin.id) }
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val b = compose.onNodeWithContentDescription("GitHub").fetchSemanticsNode().boundsInRoot
+        var inside = 0
+        var outside = 0
+        compose.runOnUiThread {
+            val root = compose.activity.window.decorView
+            val img = android.graphics.Bitmap.createBitmap(root.width, root.height, android.graphics.Bitmap.Config.ARGB_8888)
+            root.draw(android.graphics.Canvas(img))
+            inside = img.getPixel((b.left + 6).toInt(), b.center.y.toInt())
+            outside = img.getPixel((b.left - 4).toInt(), b.center.y.toInt())
+        }
+        // A selected tab row: paper at the selected-tab opacity (0.8) over the sidebar, nothing else.
+        val paper = 0xFFFFFDF7.toInt()
+        fun ch(c: Int, sh: Int) = (c shr sh) and 255
+        val expected = listOf(16, 8, 0).map { sh -> (ch(paper, sh) * 0.8f + ch(outside, sh) * 0.2f).toInt() }
+        val actual = listOf(16, 8, 0).map { sh -> ch(inside, sh) }
+        org.junit.Assert.assertTrue("pin $actual vs selected tab $expected", expected.zip(actual).all { (e, a) -> kotlin.math.abs(e - a) <= 10 })
+        compose.onRoot().captureRoboImage("screenshots/wide-selected-pin.png")
+    }
+
+    @Test
     fun compactPage() {
         RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
         val c = seeded()

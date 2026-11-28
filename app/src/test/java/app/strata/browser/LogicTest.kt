@@ -464,4 +464,36 @@ class LogicTest {
         assertNull(u.address("javascript:alert(1)"))
         assertNull(u.address("mailto:someone@example.com"))
     }
+    @Test
+    fun pageKeepsItsSizeWhileTheAreaKeepsResizing() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val box = app.strata.browser.ui.page.PageContainer(ctx)
+        val page = android.view.View(ctx)
+        box.addView(page)
+        fun lay(left: Int, right: Int) {
+            val spec = { v: Int -> android.view.View.MeasureSpec.makeMeasureSpec(v, android.view.View.MeasureSpec.EXACTLY) }
+            box.measure(spec(right - left), spec(800))
+            box.layout(left, 0, right, 800)
+        }
+        lay(0, 1000)
+        assertEquals(1000, page.width)
+        // A sidebar on the left being dragged wider: the area's left edge moves frame after frame.
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(16))
+        lay(10, 1000)
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(16))
+        lay(20, 1000)
+        assertTrue(box.holdingSize)
+        assertEquals("page keeps its size", 1000, page.width)
+        assertEquals("pinned to the edge that isn't moving", -20, page.left)
+        // The drag stops: the page takes the new size.
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200))
+        lay(20, 1000)
+        assertTrue(!box.holdingSize)
+        assertEquals(980, page.width)
+        assertEquals(0, page.left)
+        // A lone change (rotation, a window snapped to a new size) applies at once.
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(500))
+        lay(0, 700)
+        assertEquals(700, page.width)
+    }
 }

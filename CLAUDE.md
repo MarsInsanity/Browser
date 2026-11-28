@@ -73,6 +73,10 @@ Version = `0.1.<run number>`.
 - Gate every `WebViewCompat`/`WebSettingsCompat` call with `WebViewFeature.isFeatureSupported`.
 - Anything callable from page JavaScript must be harmless; side effects need a nonce (see `JsBridge`).
 - Keep the main thread free of disk/network work (favicons, history queries, list builds are async).
+- Page WebViews live in a `PageContainer` (`ui/page`): while the page area keeps resizing (sidebar or
+  Split View drag, sidebar slide, keyboard animation, window resize) it holds the WebView's size,
+  clipped and pinned to the edge that isn't moving, and applies the new size once changes stop for
+  140 ms. Resizing WebView every frame stalled heavy pages so a drag showed only its start and end.
 - `AndroidView(update = …)` re-runs whenever snapshot state read inside it changes. `PageSlot` reads only
   `hostWindowId` and `error` on purpose; `TabEngine.attach` runs under `Snapshot.withoutReadObservation`.
   A crashed page is never recreated automatically more than once a minute (`onRenderProcessGone`).
