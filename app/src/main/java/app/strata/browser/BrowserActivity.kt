@@ -408,7 +408,9 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
                 if (shownIn != null) switchToWindow(shownIn)
                 else app.store.current.tab(id)?.let { t -> controller.switchSpace(t.spaceId); controller.select(id) }
             }
-            Intent.ACTION_VIEW -> intent.dataString?.takeIf { it.startsWith("http") || it.startsWith("file") || it.startsWith("content") }?.let { openExternalLink(it) }
+            // Web addresses only, as the intent filters say: an app's own content:// page or a file:// one
+            // has no business in a tab (with the page bridge and a Space's cookies).
+            Intent.ACTION_VIEW -> intent.dataString?.takeIf { Urls.isHttp(it) }?.let { openExternalLink(it) }
             Intent.ACTION_WEB_SEARCH -> intent.getStringExtra("query")?.let { controller.open(it, OpenIn.NEW_TAB) }
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
                 val url = Regex("https?://\\S+").find(text)?.value

@@ -230,6 +230,19 @@ class PrivacyTest {
     }
 
     @Test
+    fun linksFromOtherAppsOpenOnlyWebAddresses() {
+        fun view(url: String) {
+            org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))).create()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        }
+        view("content://com.other.app.provider/page.html")
+        view("file:///sdcard/Download/page.html")
+        assertTrue(app.store.current.tabs.none { it.url.startsWith("content:") || it.url.startsWith("file:") })
+        view("https://web.example/article")
+        assertTrue(app.store.current.tabs.any { it.url == "https://web.example/article" })
+    }
+
+    @Test
     fun privateDownloadsAreListedOnlyInPrivateWindowsAndNeverWritten() {
         val sp = app.privateSpace()
         val normal = app.store.current.orderedSpaces().first { !it.isPrivate }
