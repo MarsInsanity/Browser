@@ -311,7 +311,8 @@ fun DevicesList(c: WindowController) {
     LazyColumn(Modifier.fillMaxSize()) {
         for (cl in clients) {
             item(key = "c:${cl.id}") { DeviceHeader(cl) }
-            for (tab in cl.tabs.sortedByDescending { it.lastUsed }.take(50)) {
+            // One row per page: a device with two tabs on one URL would otherwise reuse a key and crash the list.
+            for (tab in cl.tabs.sortedByDescending { it.lastUsed }.distinctBy { it.url }.take(50)) {
                 item(key = "t:${cl.id}:${tab.url}") {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(46.dp).clip(RoundedCornerShape(12.dp))
