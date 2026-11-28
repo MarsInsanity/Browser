@@ -91,4 +91,24 @@ class MediaTest {
         assertFalse(keepsVisible(s))
         app.engine.unregisterHost(host)
     }
+
+    @Test
+    fun navigatingAParkedPlayingPageReleasesIt() {
+        val container = android.widget.FrameLayout(app)
+        val holder = android.widget.FrameLayout(app)
+        val host = host(holder)
+        app.engine.registerHost(host)
+        val s = loadedTab(host, container)
+        report(s, has = true, playing = true)
+        app.engine.detach(s.tabId, container)
+        val wv = s.webView!!
+        assertTrue(wv.parent === holder)
+        // The radio page moves on to another document; the new one has no media and never reports.
+        wv.webViewClient.onPageStarted(wv, "https://music.example.com/next", null)
+        assertFalse(s.media.has)
+        ShadowLooper.idleMainLooper(31, TimeUnit.SECONDS)
+        assertNull("the page leaves the media holder", wv.parent)
+        assertFalse(keepsVisible(s))
+        app.engine.unregisterHost(host)
+    }
 }

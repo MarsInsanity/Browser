@@ -882,10 +882,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         s.hostWindowId = null
         s.loading = false
         s.progress = 0
-        if (s.media.has) {
-            s.media = MediaState()
-            MediaService.update(app, s, appInForeground = false)
-        }
+        // Always: the notification may still be for this tab after a navigation cleared its media.
+        s.media = MediaState()
+        MediaService.update(app, s, appInForeground = false)
         s.scriptlets.clear()
         s.fullscreenView = null
         loadedOrder.remove(s.tabId)
@@ -1137,7 +1136,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 s.compatIdentity = false
                 UserAgents.apply(view, s.desktop, hostFor(s)?.isCompact == true, false)
             }
+            val media = s.media
             s.resetForNavigation(url)
+            // The old document's media is gone with it: release the page and update the notification.
+            if (media.has) bridgeEvents.onMediaChanged(s, media)
             s.levelCache = levelFor(s.tabId, url)
             s.loading = true
             s.find = null
