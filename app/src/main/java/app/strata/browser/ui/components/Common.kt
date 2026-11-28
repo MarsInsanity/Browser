@@ -160,11 +160,11 @@ private const val PHASE_CANCEL = 3
 
 /** Favicon with a letter-tile fallback tinted with [tint]. */
 @Composable
-fun Favicon(url: String?, bitmap: Bitmap?, size: Dp, tint: Color, modifier: Modifier = Modifier, corner: Dp = size * 0.2f) {
+fun Favicon(url: String?, bitmap: Bitmap?, size: Dp, tint: Color, modifier: Modifier = Modifier, corner: Dp = size * 0.2f, fetch: Boolean = false) {
     val app = StrataApp.instance
     val version = app.favicons.version.intValue
     val icon = bitmap ?: remember(url, version) { app.favicons.memory(url) }
-    if (icon == null) androidx.compose.runtime.LaunchedEffect(url) { app.favicons.ensureLoaded(url) }
+    if (icon == null) androidx.compose.runtime.LaunchedEffect(url) { app.favicons.ensureLoaded(url, allowNetwork = fetch) }
     if (icon != null) {
         val image = remember(icon) { icon.asImageBitmap() }
         Image(image, contentDescription = null, modifier = modifier.size(size).clip(RoundedCornerShape(corner)))
