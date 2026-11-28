@@ -459,6 +459,12 @@ fun SpaceList(c: WindowController, state: SessionState, space: Space) {
     val pins = remember(state, space.id) { c.pins(space.id, state) }
     val selected = c.selectedTabId(space.id, state)
     val focused = c.focusedTabId(state)
+    // Whether Clear has anything to archive: current tabs besides the open one and its split
+    // (read from the collected state, so the button follows every change; Custom Tab pages don't count).
+    val canClear = remember(state, space.id, selected) {
+        val keep = selected?.let { sel -> setOf(sel) + state.split(state.tab(sel)?.splitGroupId)?.tabIds.orEmpty() }.orEmpty()
+        state.tabsIn(space.id).any { it.kind == TabKind.TEMP && it.id !in keep }
+    }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val splitPx = with(LocalDensity.current) { 140.dp.toPx() }
     val dragState = remember(space.id) { SidebarDragState(c, listState, splitPx) }
@@ -484,7 +490,7 @@ fun SpaceList(c: WindowController, state: SessionState, space: Space) {
                         is SidebarItem.TabRow -> TabRowItem(c, item.tab, item.depth, item.tab.id == selected, drag = dragHandler)
                         is SidebarItem.FolderRow -> FolderRowItem(c, item.folder, item.depth, item.count, drag = dragHandler)
                         is SidebarItem.SplitRow -> SplitRowItem(c, item, selected, focused)
-                        SidebarItem.Divider -> DividerRow(c, space)
+                        SidebarItem.Divider -> DividerRow(c, space, canClear)
                         SidebarItem.NewTab -> NewTabRow(c)
                     }
                 }
@@ -806,15 +812,15 @@ private fun SplitRowItem(c: WindowController, item: SidebarItem.SplitRow, select
 }
 
 @Composable
-private fun DividerRow(c: WindowController, space: Space) {
+private fun DividerRow(c: WindowController, space: Space, canClear: Boolean) {
     val colors = LocalSpaceColors.current
-    val hasCurrent = c.store.current.tabs.any { it.spaceId == space.id && it.kind == TabKind.TEMP }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    // 44 dp tall, so Clear is a full-size touch target.
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         HorizontalDivider(Modifier.weight(1f), color = colors.content.copy(alpha = 0.16f))
-        if (hasCurrent) {
+        if (canClear) {
             Spacer(Modifier.width(8.dp))
             Row(
-                Modifier.clip(RoundedCornerShape(10.dp)).browserClickable({ c.clearOtherTabs(space.id) }, label = "Clear").padding(horizontal = 8.dp, vertical = 4.dp),
+                Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).browserClickable({ c.clearOtherTabs(space.id) }, label = "Clear").padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.ClearAll, null, Modifier.size(14.dp), tint = colors.contentSecondary)

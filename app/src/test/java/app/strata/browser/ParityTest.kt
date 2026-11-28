@@ -318,4 +318,24 @@ class ParityTest {
         assertNull(store.current.tab(d.id)!!.splitGroupId)
         assertTrue(store.current.tab(other.id) != null)
     }
+
+    @Test
+    fun theDividerOffersClearOnlyWhenThereAreOtherCurrentTabs() {
+        val store = app.store
+        val space = store.createSpace("Divider", "➖", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-divider")
+        c.switchSpace(space.id)
+        // A Custom Tab page (hidden) isn't one of this Space's tabs.
+        store.openTab(space.id, "https://app-link.test/", TabKind.TEMP, hidden = true)
+        compose.setContent { BrowserScreen(c) }
+        compose.onAllNodesWithText("Clear").assertCountEquals(0)
+        // Tabs opened later bring it (the row used to keep what it showed first).
+        val a = compose.runOnUiThread { store.openTab(space.id, "https://a.test/", TabKind.TEMP, title = "A") }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Clear").assertCountEquals(1)
+        // Only the open tab left: nothing to clear.
+        compose.runOnUiThread { c.select(a.id) }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Clear").assertCountEquals(0)
+    }
 }
