@@ -527,9 +527,9 @@ class SyncController(private val app: StrataApp) {
     /** True when the tabs Zen sees from us are not the ones open now. */
     internal suspend fun leavingNeedsSync(): Boolean = backgroundWanted && "tabs" in _prefs.value.engines && localTabs() != sentTabs
 
-    /** Polls for sent tabs unless a pass is running (it polls when it ends). */
+    /** Polls for sent tabs unless a pass is running (it polls when it ends) or the sign-in was revoked (as a pass does). */
     private suspend fun pollIfIdle() {
-        if (!mutex.tryLock()) return
+        if (_status.value.needsSignIn || !mutex.tryLock()) return
         try {
             pollCommands()
         } finally {

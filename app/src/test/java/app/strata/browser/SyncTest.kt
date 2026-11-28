@@ -371,6 +371,19 @@ class SyncTest {
     }
 
     @Test
+    fun aRevokedSignInIsNotPolledEveryFewMinutes() {
+        val sync = SyncController(app)
+        val polls = offline(sync)
+        sync.state<FxaAccount?>("_account").value = signedInAccount()
+        // The last pass found the sign-in revoked: a poll would only send the dead token again (and passes don't poll).
+        sync.state<SyncStatus>("_status").value = SyncStatus(lastSyncMs = System.currentTimeMillis(), needsSignIn = true)
+        sync.onForeground()
+        Thread.sleep(300)
+        assertEquals(0, polls.get())
+        sync.onBackground()
+    }
+
+    @Test
     fun signingOutDuringASyncSignsOutAtOnceAndForGood() {
         val sync = SyncController(app)
         fun field(name: String) = SyncController::class.java.getDeclaredField(name).apply { isAccessible = true }.get(sync)
