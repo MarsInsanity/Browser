@@ -141,6 +141,7 @@ private class SyncPass(
         if ("history" in requested) engine("history") { syncHistory() }
         if ("passwords" in requested) engine("passwords") { syncPasswords() }
         if ("spaces" in requested) engine("spaces") { syncSpaces() }
+        if ("tabs" !in requested) removeOwnTabs()
 
         cleanUpOldOwnRecords()
         s.updateState { it.copy(lastSyncedAtMs = now) }
@@ -597,6 +598,18 @@ private class SyncPass(
         // Desktop shows one client per FxA device: keep the most recently modified record.
         val deduped = clients.groupBy { it.fxaDeviceId ?: "id:${it.id}" }.values.map { g -> g.maxBy { it.lastModified } }
         return deduped.sortedByDescending { it.lastModified }
+    }
+
+    /** Open tabs turned off: take our tabs record down, or Zen keeps listing the tabs open back then for months. */
+    private suspend fun removeOwnTabs() {
+        val id = myId ?: return
+        if (s.account.sync.lastTabsUploadMs == 0L) return // none up (or already taken down)
+        try {
+            s.deleteRecord("tabs", id)
+            s.updateState { it.copy(lastTabsDigest = null, lastTabsUploadMs = 0) }
+        } catch (e: SyncException.Http) {
+            errors += "tabs: could not remove our open tabs: ${e.message}"
+        }
     }
 
     /** If our device id changed (e.g. re-registration), delete the records we wrote under the old id. */

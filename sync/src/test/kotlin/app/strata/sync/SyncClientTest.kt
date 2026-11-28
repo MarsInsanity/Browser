@@ -488,6 +488,28 @@ class SyncClientTest {
         assertTrue(fake.storageWrites().size > writesBefore) // own records re-uploaded
     }
 
+    @Test fun turningOffOpenTabsTakesOurTabsRecordDown() = runBlocking {
+        populateZenAccount()
+        val first = client.sync(fake.account(), localData())
+        assertNotNull(fake.record("tabs", fake.deviceId))
+
+        now += 60_000
+        val off = client.sync(first.account, localData(engines = allEngines - "tabs"))
+        assertEquals(emptyList<String>(), off.errors)
+        assertNull("Zen no longer lists the tabs open when sharing was turned off", fake.record("tabs", fake.deviceId))
+        assertNotNull("still a device that can receive tabs", fake.record("clients", fake.deviceId))
+        assertNotNull(fake.record("tabs", "zenClient001"))
+
+        now += 60_000
+        val deletes = fake.requests.count { it.method == "DELETE" }
+        val stillOff = client.sync(off.account, localData(engines = allEngines - "tabs"))
+        assertEquals("only once", deletes, fake.requests.count { it.method == "DELETE" })
+
+        now += 60_000
+        client.sync(stillOff.account, localData())
+        assertNotNull("turned on again: uploaded again", fake.record("tabs", fake.deviceId))
+    }
+
     @Test fun deleteOwnRecordsOnlyTouchesOurIds() = runBlocking {
         populateZenAccount()
         val first = client.sync(fake.account(), localData(engines = setOf("clients", "tabs")))

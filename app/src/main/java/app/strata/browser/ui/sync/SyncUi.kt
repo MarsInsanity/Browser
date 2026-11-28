@@ -285,6 +285,7 @@ fun SyncSettings(app: StrataApp) {
             for ((engine, label) in listOf("tabs" to "Open tabs", "history" to "History", "bookmarks" to "Bookmarks", "spaces" to "Zen spaces")) {
                 FilterChip(engine in prefs.engines, {
                     app.sync.updatePrefs { p -> p.copy(engines = if (engine in p.engines) p.engines - engine else p.engines + engine) }
+                    if (engine == "tabs") app.sync.syncNow() // stop (or start) sharing open tabs now, not at the next sync
                 }, label = { Text(label) })
             }
         }
