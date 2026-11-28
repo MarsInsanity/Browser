@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.input.Shortcuts
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.PaletteMode
+import app.strata.browser.ui.ReaderContent
 import app.strata.browser.ui.WindowController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -146,6 +147,26 @@ class ShortcutsTest {
         assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_T, ctrl = true, shift = true)))
         assertEquals(tabs.map { it.id }.toSet(), store.current.tabsIn(space.id).map { it.id }.toSet())
         assertNull(c.notice)
+    }
+
+    @Test
+    fun pageKeysWaitWhileAnOverlayCoversThePage() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val c = WindowController(app, "covered-window")
+        val tab = app.store.openTab(c.currentSpace().id, "https://read.test", TabKind.TEMP, title = "Read")
+        c.select(tab.id)
+        // Under the Reader, Ctrl+F used to open (and focus) a find bar hidden behind it.
+        c.reader = ReaderContent(tab.id, "Read", null, "<p>Text</p>", null)
+        assertFalse(Shortcuts.handle(c, key(KeyEvent.KEYCODE_F, ctrl = true)))
+        assertFalse(c.findOpen)
+        assertFalse(Shortcuts.handle(c, key(KeyEvent.KEYCODE_EQUALS, ctrl = true)))
+        assertEquals(100, c.engine.session(tab.id).zoom)
+        c.reader = null
+        c.studioSpaceId = c.currentSpace().id
+        assertFalse(Shortcuts.handle(c, key(KeyEvent.KEYCODE_F, ctrl = true)))
+        c.studioSpaceId = null
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_F, ctrl = true)))
+        assertTrue(c.findOpen)
     }
 
     @Test

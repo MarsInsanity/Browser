@@ -18,6 +18,13 @@ object Shortcuts {
     /** Split View keys share Ctrl+Shift+←/→ with word selection in text fields: only taken in a split. */
     private fun inSplit(c: WindowController): Boolean = c.store.current.let { s -> s.split(s.tab(c.selectedTabId())?.splitGroupId) != null }
 
+    /**
+     * Keys that act on the page (find, zoom, reload, print) wait while Reader, Peek, Studio or All
+     * Windows covers it: Ctrl+F used to focus a find field hidden under the Reader, searching the
+     * page behind it.
+     */
+    private fun pageShown(c: WindowController): Boolean = c.reader == null && c.peek == null && c.studioSpaceId == null && !c.windowsDialog
+
     internal val bindings = listOf(
         Binding("New Tab", KeyEvent.KEYCODE_T) { it.newTab() },
         Binding("New Window", KeyEvent.KEYCODE_N) { it.newWindow() },
@@ -36,8 +43,8 @@ object Shortcuts {
         Binding("Forward", KeyEvent.KEYCODE_RIGHT_BRACKET) { it.forward() },
         Binding("Back", KeyEvent.KEYCODE_DPAD_LEFT, ctrl = false, alt = true) { it.back() },
         Binding("Forward", KeyEvent.KEYCODE_DPAD_RIGHT, ctrl = false, alt = true) { it.forward() },
-        Binding("Reload Page", KeyEvent.KEYCODE_R) { it.reload() },
-        Binding("Reload from Origin", KeyEvent.KEYCODE_R, shift = true) { it.reload(bypass = true) },
+        Binding("Reload Page", KeyEvent.KEYCODE_R, active = ::pageShown) { it.reload() },
+        Binding("Reload from Origin", KeyEvent.KEYCODE_R, shift = true, active = ::pageShown) { it.reload(bypass = true) },
         Binding("Stop Loading", KeyEvent.KEYCODE_PERIOD) { it.stop() },
         Binding("Pin or Unpin Tab", KeyEvent.KEYCODE_D) { c -> c.focusedTabId()?.let { c.togglePin(it) } },
         Binding("Archive Tab", KeyEvent.KEYCODE_E) { c -> c.focusedTabId()?.let { c.close(it) } },
@@ -56,21 +63,21 @@ object Shortcuts {
         Binding("Move Split Card Left", KeyEvent.KEYCODE_DPAD_LEFT, shift = true, active = ::inSplit) { it.moveSplitCard(-1) },
         Binding("Move Split Card Right", KeyEvent.KEYCODE_DPAD_RIGHT, shift = true, active = ::inSplit) { it.moveSplitCard(1) },
         Binding("Separate All Tabs", KeyEvent.KEYCODE_U, alt = true) { it.separateSplit() },
-        Binding("Find in Page", KeyEvent.KEYCODE_F) { it.openFind() },
+        Binding("Find in Page", KeyEvent.KEYCODE_F, active = ::pageShown) { it.openFind() },
         // As in Chrome: the next or previous match, opening the find bar if it's closed.
-        Binding("Find Next", KeyEvent.KEYCODE_G) { c -> if (!c.findOpen) c.openFind() else c.focusedTabId()?.let { c.engine.findNext(it, true) } },
-        Binding("Find Previous", KeyEvent.KEYCODE_G, shift = true) { c -> if (!c.findOpen) c.openFind() else c.focusedTabId()?.let { c.engine.findNext(it, false) } },
-        Binding("Zoom In", KeyEvent.KEYCODE_EQUALS) { it.zoom(1) },
-        Binding("Zoom In", KeyEvent.KEYCODE_PLUS) { it.zoom(1) },
+        Binding("Find Next", KeyEvent.KEYCODE_G, active = ::pageShown) { c -> if (!c.findOpen) c.openFind() else c.focusedTabId()?.let { c.engine.findNext(it, true) } },
+        Binding("Find Previous", KeyEvent.KEYCODE_G, shift = true, active = ::pageShown) { c -> if (!c.findOpen) c.openFind() else c.focusedTabId()?.let { c.engine.findNext(it, false) } },
+        Binding("Zoom In", KeyEvent.KEYCODE_EQUALS, active = ::pageShown) { it.zoom(1) },
+        Binding("Zoom In", KeyEvent.KEYCODE_PLUS, active = ::pageShown) { it.zoom(1) },
         // Ctrl++ on most layouts is Ctrl+Shift+=.
-        Binding("Zoom In", KeyEvent.KEYCODE_EQUALS, shift = true) { it.zoom(1) },
-        Binding("Zoom In", KeyEvent.KEYCODE_NUMPAD_ADD) { it.zoom(1) },
-        Binding("Zoom Out", KeyEvent.KEYCODE_MINUS) { it.zoom(-1) },
-        Binding("Zoom Out", KeyEvent.KEYCODE_NUMPAD_SUBTRACT) { it.zoom(-1) },
-        Binding("Actual Size", KeyEvent.KEYCODE_0) { it.zoom(0) },
+        Binding("Zoom In", KeyEvent.KEYCODE_EQUALS, shift = true, active = ::pageShown) { it.zoom(1) },
+        Binding("Zoom In", KeyEvent.KEYCODE_NUMPAD_ADD, active = ::pageShown) { it.zoom(1) },
+        Binding("Zoom Out", KeyEvent.KEYCODE_MINUS, active = ::pageShown) { it.zoom(-1) },
+        Binding("Zoom Out", KeyEvent.KEYCODE_NUMPAD_SUBTRACT, active = ::pageShown) { it.zoom(-1) },
+        Binding("Actual Size", KeyEvent.KEYCODE_0, active = ::pageShown) { it.zoom(0) },
         Binding("Copy Page Link", KeyEvent.KEYCODE_C, shift = true) { it.copyLink() },
         Binding("Copy Link as Markdown", KeyEvent.KEYCODE_C, shift = true, alt = true) { it.copyLink(markdown = true) },
-        Binding("Print", KeyEvent.KEYCODE_P) { it.print() },
+        Binding("Print", KeyEvent.KEYCODE_P, active = ::pageShown) { it.print() },
         Binding("Show or Hide Sidebar", KeyEvent.KEYCODE_S) { it.toggleSidebar() },
         Binding("Show History", KeyEvent.KEYCODE_Y) { it.utility = Utility.HISTORY },
         Binding("Show Downloads", KeyEvent.KEYCODE_J, shift = true) { it.utility = Utility.DOWNLOADS },
