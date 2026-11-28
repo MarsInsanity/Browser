@@ -14,6 +14,8 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -214,5 +216,19 @@ class AccessibilityTest {
         compose.onNodeWithText("or enter an address", substring = true).assertDoesNotExist()
         compose.runOnUiThread { app.unlockedSpaces.add(space.id) }
         compose.onNodeWithText("or enter an address", substring = true).assertExists()
+    }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test
+    fun aNarrowSettingsWindowCanBeUsedWithAKeyboard() {
+        // Below 720dp the first screen is only the list of pages.
+        org.robolectric.RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        compose.setContent { SettingsRoot(app, null) {} }
+        val general = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.RequestFocus) and hasAnyDescendant(hasText("Browsing and startup")))
+        general.performSemanticsAction(SemanticsActions.RequestFocus)
+        general.assertIsFocused()
+        general.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
+        compose.waitForIdle()
+        compose.onNode(isToggleable() and hasText("Restore tabs and windows")).assertExists()
     }
 }

@@ -179,7 +179,7 @@ internal fun SettingsRoot(app: StrataApp, start: Page?, onClose: () -> Unit) {
 @Composable
 private fun TopBar(title: String, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).browserClickable(onBack, label = "Back"), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).browserClickable(onBack, label = "Back", keyboard = true), contentAlignment = Alignment.Center) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
         }
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
@@ -193,7 +193,7 @@ private fun Destinations(selected: Page?, onSelect: (Page) -> Unit) {
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(14.dp))
                     .background(if (p == selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
-                    .browserClickable({ onSelect(p) }).padding(horizontal = 12.dp, vertical = 10.dp),
+                    .browserClickable({ onSelect(p) }, keyboard = true).padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(p.tint), contentAlignment = Alignment.Center) {
@@ -270,7 +270,7 @@ private fun SliderSetting(title: String, value: Float, range: ClosedFloatingPoin
 
 @Composable
 private fun ActionItem(title: String, subtitle: String? = null, danger: Boolean = false, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().heightIn(min = 50.dp).browserClickable(onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
+    Column(Modifier.fillMaxWidth().heightIn(min = 50.dp).browserClickable(onClick, keyboard = true).padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(title, fontSize = 15.sp, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
         subtitle?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
@@ -527,7 +527,7 @@ private fun Spaces(app: StrataApp, session: SessionState) {
         spaces.forEachIndexed { i, sp ->
             val parent = spaces.firstOrNull { it.id != sp.id && it.storageId == sp.storageId && it.storageId == it.id }
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 60.dp).browserClickable({ editing = sp.id }, label = "Edit ${sp.name}")
+                Modifier.fillMaxWidth().heightIn(min = 60.dp).browserClickable({ editing = sp.id }, label = "Edit ${sp.name}", keyboard = true)
                     .padding(start = if (parent != null) 44.dp else 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

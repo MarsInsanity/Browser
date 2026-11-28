@@ -319,7 +319,7 @@ class HttpAuthField(context: android.content.Context, private val host: String, 
 fun DialogRow(label: String, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(vertical = 2.dp)
-            .then(Modifier.browserClickable(onClick)).padding(horizontal = 4.dp),
+            .then(Modifier.browserClickable(onClick, keyboard = true)).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Spacer(Modifier.width(4.dp))

@@ -8,8 +8,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -27,6 +29,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -81,6 +90,13 @@ fun Modifier.browserClickable(
      * still down; moving on from there closes it (this) and drags instead.
      */
     onMenuDismiss: (() -> Unit)? = null,
+    /**
+     * Also a keyboard stop: Tab and the arrow keys reach it, Enter or Space clicks, the Menu key or
+     * Shift+F10 opens [onContextMenu], and a ring shows focus while the keyboard is in use. For
+     * windows without a page (Settings, dialogs): in a browser window, a page that loses focus
+     * (detached on a tab switch) would hand it to the first chrome control, so Space clicked it.
+     */
+    keyboard: Boolean = false,
 ): Modifier = this
     .pointerHoverIcon(PointerIcon.Hand)
     .semantics {
@@ -91,7 +107,37 @@ fun Modifier.browserClickable(
         onClick { onClick(); true }
         if (onContextMenu != null) onLongClick("Show menu") { onContextMenu(Offset.Zero); true }
     }
+    .then(if (keyboard) Modifier.keyboardClick(onClick, onContextMenu) else Modifier)
     .then(Modifier.tapGesture(onClick, onContextMenu, onMiddleClick, onDoubleClick, onDrag, onModifiedClick, onMenuDismiss))
+
+/** See browserClickable's `keyboard`. A pointer press doesn't take focus. */
+private fun Modifier.keyboardClick(onClick: () -> Unit, onContextMenu: ((Offset) -> Unit)?): Modifier = composed {
+    val click = rememberUpdatedState(onClick)
+    val menu = rememberUpdatedState(onContextMenu)
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val keyboardInUse = androidx.compose.ui.platform.LocalInputModeManager.current.inputMode == androidx.compose.ui.input.InputMode.Keyboard
+    val ring = LocalContentColor.current
+    Modifier
+        .drawWithContent {
+            drawContent()
+            if (focused && keyboardInUse) {
+                val w = 3.dp.toPx()
+                drawRoundRect(ring, Offset(w / 2, w / 2), androidx.compose.ui.geometry.Size(size.width - w, size.height - w),
+                    androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+            }
+        }
+        .onKeyEvent { e ->
+            val activate = e.key == Key.Enter || e.key == Key.NumPadEnter || e.key == Key.Spacebar
+            val showMenu = menu.value != null && (e.key == Key.Menu || (e.key == Key.F10 && e.isShiftPressed))
+            if (e.type == KeyEventType.KeyUp) when {
+                activate -> click.value()
+                showMenu -> menu.value?.invoke(Offset.Zero)
+            }
+            activate || showMenu
+        }
+        .focusable(interactionSource = source)
+}
 
 /**
  * For scrims and sheet surfaces: absorbs taps (or runs [onTap], e.g. closing the sheet) with the
