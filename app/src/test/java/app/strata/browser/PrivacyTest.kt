@@ -174,13 +174,14 @@ class PrivacyTest {
 
     @Test
     fun closingPrivateTabsDeletesTheirCameraCaptures() {
+        fun awaitCleanup() = Thread.getAllStackTraces().keys.filter { it.name == StrataApp.CAPTURE_CLEANUP }.forEach { it.join(5000) }
+        awaitCleanup() // the one at startup
         val dir = java.io.File(app.cacheDir, "captures")
         val private = java.io.File(dir, "private/capture-1.jpg").apply { parentFile!!.mkdirs(); writeText("photo") }
         val normal = java.io.File(dir, "capture-2.jpg").apply { writeText("photo") }
         app.privateSpace()
         app.closePrivateTabs()
-        val until = System.currentTimeMillis() + 5000
-        while (private.exists() && System.currentTimeMillis() < until) Thread.sleep(10)
+        awaitCleanup()
         org.junit.Assert.assertFalse(private.exists())
         assertTrue("a normal tab's upload is left alone", normal.exists())
         normal.delete()

@@ -101,7 +101,7 @@ class StrataApp : Application() {
             }
         }
         // Photos and videos taken for uploads (private tabs' too): no page of an earlier process can use them.
-        Thread { runCatching { java.io.File(cacheDir, "captures").deleteRecursively() } }.apply { priority = Thread.MIN_PRIORITY }.start()
+        Thread({ runCatching { java.io.File(cacheDir, "captures").deleteRecursively() } }, CAPTURE_CLEANUP).apply { priority = Thread.MIN_PRIORITY }.start()
         // Custom Tabs don't survive the process: their pages and windows go (a recreated Custom
         // Tab reopens its link).
         store.current.tabs.filter { it.hidden }.map { it.id }.toSet().takeIf { it.isNotEmpty() }?.let { store.removeTabs(it) }
@@ -211,7 +211,7 @@ class StrataApp : Application() {
         // The session's site settings (permission answers, blocking off...) go with it.
         history.wipeStorage(sp.storageId)
         // So do the photos and videos its pages took for uploads.
-        Thread { runCatching { java.io.File(cacheDir, "captures/private").deleteRecursively() } }.start()
+        Thread({ runCatching { java.io.File(cacheDir, "captures/private").deleteRecursively() } }, CAPTURE_CLEANUP).start()
         main.postDelayed({ Profiles.clearData(sp); Profiles.delete(sp) }, 500)
     }
 
@@ -248,5 +248,8 @@ class StrataApp : Application() {
     companion object {
         lateinit var instance: StrataApp
             private set
+
+        /** The threads that delete upload camera captures. */
+        internal const val CAPTURE_CLEANUP = "strata-capture-cleanup"
     }
 }
