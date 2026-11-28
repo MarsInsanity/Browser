@@ -33,6 +33,38 @@ class Favicons(context: Context) {
     /** Bumped whenever a new icon lands, so Compose can re-read. */
     val version = mutableIntStateOf(0)
 
+    /** Memory-only lookup, safe on the main thread. */
+    fun memory(url: String?): Bitmap? = Urls.host(url)?.let { memory.get(it) }
+
+    /** Loads an icon from disk on a background thread; bumps [version] when one appears. */
+    fun ensureLoaded(url: String?) {
+        val host = Urls.host(url) ?: return
+        if (memory.get(host) != null || !inflight.add("disk:$host")) return
+        io.execute {
+            try {
+                if (get(url) != null) android.os.Handler(android.os.Looper.getMainLooper()).post { version.intValue++ }
+            } finally {
+                inflight.remove("disk:$host")
+            }
+        }
+    }
+
+    /** Cached accent color, computing it in the background when missing. */
+    fun accentAsync(url: String?): Int? {
+        val host = Urls.host(url) ?: return null
+        accents[host]?.let { return it.takeIf { c -> c != 0 } }
+        if (inflight.add("accent:$host")) io.execute {
+            try {
+                val c = accent(url)
+                accents[host] = c ?: 0
+                if (c != null) android.os.Handler(android.os.Looper.getMainLooper()).post { version.intValue++ }
+            } finally {
+                inflight.remove("accent:$host")
+            }
+        }
+        return null
+    }
+
     fun get(url: String?): Bitmap? {
         val host = Urls.host(url) ?: return null
         memory.get(host)?.let { return it }

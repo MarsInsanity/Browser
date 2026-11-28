@@ -215,7 +215,13 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         if (changed) s.copy(tabs = tabs) else s
     }
 
-    fun touchTab(id: String) = updateTab(id) { it.copy(lastActiveAt = System.currentTimeMillis()) }
+    /** Marks a tab as used; throttled so taps inside a page don't churn the session state. */
+    fun touchTab(id: String) {
+        val now = System.currentTimeMillis()
+        val tab = current.tab(id) ?: return
+        if (now - tab.lastActiveAt < 60_000) return
+        updateTab(id) { it.copy(lastActiveAt = now) }
+    }
 
     /**
      * Closes a tab. Current tabs go to the Archive; pins and saved tabs stay in the sidebar and
@@ -288,6 +294,59 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         stale.forEach { t -> current.space(t.spaceId)?.takeIf { !it.isPrivate }?.let { archive.archiveTab(t, it.storageId) } }
         if (stale.isNotEmpty()) removeTabs(stale.map { it.id }.toSet())
         return stale.size
+    }
+
+    // ---- Drag and drop placement ----------------------------------------------------------
+
+    /**
+     * Order value for an item placed next to [anchorId] among the combined tabs and folders of one
+     * parent in one section, ignoring [movingId]. [anchorId] null places it first ([after] false) or last.
+     */
+    private fun siblingOrder(s: SessionState, spaceId: String, parentId: String?, saved: Boolean, movingId: String, anchorId: String?, after: Boolean): Double {
+        val orders = (
+            s.folders.filter { it.spaceId == spaceId && it.parentId == parentId && it.saved == saved && it.id != movingId }.map { it.id to it.order } +
+                s.tabs.filter { it.spaceId == spaceId && it.folderId == parentId && it.kind != TabKind.PIN && (it.kind == TabKind.SAVED) == saved && it.id != movingId }.map { it.id to it.order }
+            ).sortedBy { it.second }
+        if (orders.isEmpty()) return 0.0
+        val idx = orders.indexOfFirst { it.first == anchorId }
+        if (idx < 0) return if (after) orders.last().second + 1 else orders.first().second - 1
+        return if (after) {
+            val next = orders.getOrNull(idx + 1)?.second
+            if (next == null) orders[idx].second + 1 else (orders[idx].second + next) / 2
+        } else {
+            val prev = orders.getOrNull(idx - 1)?.second
+            if (prev == null) orders[idx].second - 1 else (prev + orders[idx].second) / 2
+        }
+    }
+
+    /** Places a tab in a section/folder next to an anchor item (tab or folder id). */
+    fun placeTab(id: String, saved: Boolean, folderId: String?, anchorId: String?, after: Boolean) = update { s ->
+        val tab = s.tab(id) ?: return@update s
+        val order = siblingOrder(s, tab.spaceId, folderId, saved, id, anchorId, after)
+        val kind = if (saved) TabKind.SAVED else TabKind.TEMP
+        s.copy(tabs = s.tabs.map {
+            if (it.id == id) it.copy(kind = kind, folderId = folderId, order = order, homeUrl = if (saved) (it.homeUrl ?: it.url) else null) else it
+        })
+    }
+
+    /** Places a folder (with its contents) next to an anchor, possibly changing section. */
+    fun placeFolder(id: String, saved: Boolean, parentId: String?, anchorId: String?, after: Boolean) = update { s ->
+        val folder = s.folder(id) ?: return@update s
+        if (parentId == id || (parentId != null && parentId in descendantFolders(id, s))) return@update s
+        val order = siblingOrder(s, folder.spaceId, parentId, saved, id, anchorId, after)
+        val subtree = descendantFolders(id, s) + id
+        s.copy(
+            folders = s.folders.map {
+                when {
+                    it.id == id -> it.copy(parentId = parentId, saved = saved, order = order)
+                    it.id in subtree -> it.copy(saved = saved)
+                    else -> it
+                }
+            },
+            tabs = if (folder.saved == saved) s.tabs else s.tabs.map {
+                if (it.folderId in subtree) it.copy(kind = if (saved) TabKind.SAVED else TabKind.TEMP, homeUrl = if (saved) (it.homeUrl ?: it.url) else null) else it
+            },
+        )
     }
 
     // ---- Folders --------------------------------------------------------------------------
@@ -423,7 +482,7 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
     fun selectTab(windowId: String, tabId: String) {
         val tab = current.tab(tabId) ?: return
         updateWindow(windowId) { it.copy(spaceId = tab.spaceId, selectedTabs = it.selectedTabs + (tab.spaceId to tabId)) }
-        touchTab(tabId)
+        updateTab(tabId) { it.copy(lastActiveAt = System.currentTimeMillis()) }
     }
 
     fun clearSelection(windowId: String, spaceId: String) =

@@ -307,19 +307,38 @@ fun SpaceList(c: WindowController, state: SessionState, space: Space) {
     val pins = remember(state, space.id) { c.pins(space.id, state) }
     val selected = c.selectedTabId(space.id, state)
     val focused = c.focusedTabId(state)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
-        if (pins.isNotEmpty()) item(key = "pins") { PinsGrid(c, pins, selected) }
-        item(key = "header") { SpaceHeader(c, space, collapsed) }
-        items(items, key = { it.key }) { item ->
-            when (item) {
-                is SidebarItem.TabRow -> TabRowItem(c, item.tab, item.depth, item.tab.id == selected)
-                is SidebarItem.FolderRow -> FolderRowItem(c, item.folder, item.depth, item.count)
-                is SidebarItem.SplitRow -> SplitRowItem(c, item, selected, focused)
-                SidebarItem.Divider -> DividerRow(c, space)
-                SidebarItem.NewTab -> NewTabRow(c)
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val dragState = remember(space.id) { SidebarDragState(c, listState) }
+    dragState.items = items
+    val dragging = dragState.drag?.item?.key
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 12.dp)) {
+            item(key = "pins") { if (pins.isNotEmpty()) PinsGrid(c, pins, selected) else if (dragging != null) PinsDropHint() }
+            item(key = "header") { SpaceHeader(c, space, collapsed) }
+            items(items, key = { it.key }) { item ->
+                Box(Modifier.alpha(if (item.key == dragging) 0.42f else 1f)) {
+                    when (item) {
+                        is SidebarItem.TabRow -> TabRowItem(c, item.tab, item.depth, item.tab.id == selected, drag = dragState.handler(item))
+                        is SidebarItem.FolderRow -> FolderRowItem(c, item.folder, item.depth, item.count, drag = dragState.handler(item))
+                        is SidebarItem.SplitRow -> SplitRowItem(c, item, selected, focused)
+                        SidebarItem.Divider -> DividerRow(c, space)
+                        SidebarItem.NewTab -> NewTabRow(c)
+                    }
+                }
             }
         }
+        DragOverlay(dragState, c)
     }
+}
+
+@Composable
+private fun PinsDropHint() {
+    val colors = LocalSpaceColors.current
+    Box(
+        Modifier.padding(horizontal = 8.dp, vertical = 10.dp).fillMaxWidth().height(47.dp)
+            .border(1.5.dp, colors.content.copy(alpha = 0.3f), RoundedCornerShape(LocalMetrics.current.rowCorner)),
+        contentAlignment = Alignment.Center,
+    ) { Text("Drop here to pin", fontSize = 12.sp, color = colors.contentSecondary) }
 }
 
 @Composable
@@ -356,7 +375,8 @@ private fun PinTile(c: WindowController, tab: Tab, selected: Boolean, modifier: 
     val session = c.engine.session(tab.id)
     val (hover, hovered) = rememberHover()
     var menu by remember { mutableStateOf(false) }
-    val siteColor = if (settings.websiteColorsForPins) c.app.favicons.accent(tab.url)?.let { Color(it) } else null
+    @Suppress("UNUSED_VARIABLE") val iconVersion = c.app.favicons.version.intValue
+    val siteColor = if (settings.websiteColorsForPins) c.app.favicons.accentAsync(tab.url)?.let { Color(it) } else null
     val tint = siteColor ?: colors.accent
     val shape = RoundedCornerShape(m.rowCorner)
     Box(
@@ -430,7 +450,7 @@ private fun rowBackground(selected: Boolean, hovered: Boolean): Color {
 }
 
 @Composable
-fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inSplit: Boolean = false, focusedInSplit: Boolean = false) {
+fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inSplit: Boolean = false, focusedInSplit: Boolean = false, drag: app.strata.browser.ui.components.DragHandler? = null) {
     val colors = LocalSpaceColors.current
     val settings = LocalAppSettings.current
     val m = LocalMetrics.current
@@ -458,6 +478,7 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
                     onContextMenu = { o -> menuX = o.x; menu = true },
                     onMiddleClick = { c.close(tab.id) },
                     label = tab.displayTitle,
+                    onDrag = drag,
                 )
                 .padding(start = 12.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -511,7 +532,7 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
 }
 
 @Composable
-private fun FolderRowItem(c: WindowController, folder: Folder, depth: Int, count: Int) {
+private fun FolderRowItem(c: WindowController, folder: Folder, depth: Int, count: Int, drag: app.strata.browser.ui.components.DragHandler? = null) {
     val colors = LocalSpaceColors.current
     val m = LocalMetrics.current
     val settings = LocalAppSettings.current
@@ -526,7 +547,7 @@ private fun FolderRowItem(c: WindowController, folder: Folder, depth: Int, count
                 .clip(RoundedCornerShape(if (depth == 0) m.rowCorner else m.nestedCorner))
                 .background(if (hovered) colors.content.copy(alpha = 0.08f) else Color.Transparent)
                 .hoverable(hover)
-                .browserClickable({ c.store.toggleFolder(folder.id) }, onContextMenu = { menu = true }, label = folder.name)
+                .browserClickable({ c.store.toggleFolder(folder.id) }, onContextMenu = { menu = true }, label = folder.name, onDrag = drag)
                 .padding(start = 12.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
