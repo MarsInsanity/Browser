@@ -8,6 +8,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
@@ -191,5 +192,27 @@ class AccessibilityTest {
             org.junit.Assert.assertTrue("white text on $stop: $ratio", ratio >= 3.0)
         }
         assertEquals(SpaceThemes.resolve(sunset).background, SpaceThemes.resolve(sunset).paintedBackground)
+    }
+
+    @Test
+    fun aLockedSpaceKeepsItsPageOutAndFocusesUnlock() {
+        val c = WindowController(app, "a11y-locked")
+        val space = c.currentSpace()
+        app.store.updateSpaceSettings(space.id) { it.copy(lockWithBiometrics = true) }
+        app.unlockedSpaces.add(space.id)
+        var inputModes: androidx.compose.ui.input.InputModeManager? = null
+        compose.setContent { inputModes = androidx.compose.ui.platform.LocalInputModeManager.current; BrowserScreen(c) }
+        compose.onNodeWithText("or enter an address", substring = true).assertExists()
+        // Back from the background with a hardware keyboard in use: the Space locks again.
+        compose.runOnUiThread {
+            inputModes!!.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard)
+            app.unlockedSpaces.remove(space.id)
+        }
+        compose.onNodeWithText("Space Locked").assertExists()
+        compose.onNodeWithText("Unlock ${space.name}").assertIsFocused()
+        // The start page (the page of an empty Space) isn't composed under the lock screen.
+        compose.onNodeWithText("or enter an address", substring = true).assertDoesNotExist()
+        compose.runOnUiThread { app.unlockedSpaces.add(space.id) }
+        compose.onNodeWithText("or enter an address", substring = true).assertExists()
     }
 }

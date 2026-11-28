@@ -107,8 +107,12 @@ fun PageArea(c: WindowController, modifier: Modifier = Modifier) {
     val state by c.store.state.collectAsState()
     val space = c.currentSpace(state)
     val tab = state.tab(c.selectedTabId(space.id, state))
+    // Under the lock screen (LockedOverlay) the page isn't attached: a focused page would still
+    // take typing, Enter, Space and Tab from a hardware keyboard.
+    val locked = space.settings.lockWithBiometrics && space.id !in c.app.unlockedSpaces
     Box(modifier) {
         when {
+            locked -> {}
             tab == null -> StartPage(c, Modifier.fillMaxSize())
             else -> {
                 val group = state.split(tab.splitGroupId)

@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -432,6 +433,13 @@ private fun LockedOverlay(c: WindowController) {
     val space = c.currentSpace()
     if (!space.settings.lockWithBiometrics || space.id in c.app.unlockedSpaces) return
     val colors = LocalSpaceColors.current
+    // Keyboard focus moves to Unlock, and the page's keyboard goes away with its page.
+    val unlock = remember { androidx.compose.ui.focus.FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(space.id) {
+        keyboard?.hide()
+        runCatching { unlock.requestFocus() }
+    }
     androidx.compose.foundation.layout.Column(
         Modifier.fillMaxSize().background(colors.backgroundBrush()).absorbTaps(),
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
@@ -442,7 +450,7 @@ private fun LockedOverlay(c: WindowController) {
         Text("Unlock to view your tabs.", color = colors.contentSecondary, modifier = Modifier.padding(top = 4.dp, bottom = 20.dp))
         androidx.compose.material3.Button(onClick = {
             c.activity?.authenticate("Unlock ${space.name}") { c.app.unlockedSpaces.add(space.id) }
-        }) { Text("Unlock ${space.name}") }
+        }, Modifier.focusRequester(unlock)) { Text("Unlock ${space.name}") }
         val other = c.store.current.orderedSpaces().firstOrNull { !it.isPrivate && it.id != space.id && !it.settings.lockWithBiometrics }
         if (other != null) TextButton(onClick = { c.switchSpace(other.id) }) { Text("Switch Space", color = colors.content) }
     }
