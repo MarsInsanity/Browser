@@ -143,6 +143,12 @@ val buildRust by tasks.registering(Exec::class) {
 
 tasks.named("preBuild") { dependsOn(buildRust) }
 
+// Unit tests run against debug only: the release variant lacks the Compose test activity
+// (ui-test-manifest is debugImplementation), so `./gradlew test` would fail every ScreenshotTest.
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) { (it as com.android.build.api.variant.HasUnitTestBuilder).enableUnitTest = false }
+}
+
 // ScreenshotTest writes app/screenshots/*.png, which Gradle doesn't track as task outputs: a record
 // run must really run, never count as up to date or come from the build cache with stale images.
 val recordingScreenshots = gradle.startParameter.taskNames.any { it.contains("Roborazzi", ignoreCase = true) }
