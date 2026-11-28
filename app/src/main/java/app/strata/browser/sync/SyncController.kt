@@ -122,6 +122,10 @@ class SyncController(private val app: StrataApp) {
     suspend fun completeSignIn(flow: OAuthFlow, outcome: WebChannelBridge.Outcome.OAuthCode): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             var acct = auth.completeOAuthFlow(flow, outcome)
+            // Signing in again (an expired session) keeps the account; another one never replaces it.
+            _account.value?.let { current ->
+                check(current.uid == acct.uid) { "That's a different Mozilla account. Sign out in Settings > Sync first." }
+            }
             persist(acct)
             acct = runCatching { auth.registerOrUpdateDevice(acct, deviceName, "tablet") }.getOrElse { acct }
             persist(acct)

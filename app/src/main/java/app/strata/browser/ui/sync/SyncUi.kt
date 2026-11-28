@@ -91,6 +91,9 @@ fun SyncDialog(c: WindowController) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // A pairing link can come from any app or page, and signs Strata in to the account of whoever
+    // made it: never over the current account, and only once the user says it's their own code.
+    var pairingConfirmed by remember(pairing) { mutableStateOf(pairing == null) }
     val supported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
         WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
     fun close() { c.syncDialog = false; c.syncPairingUrl = null }
@@ -113,6 +116,15 @@ fun SyncDialog(c: WindowController) {
                 HorizontalDivider()
                 Box(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 420.dp)) {
                     when {
+                        pairing != null && sync.signedIn ->
+                            Message("Strata already syncs with a Mozilla account. To connect a different one, sign out in Settings > Sync first.")
+                        !pairingConfirmed -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Message(
+                                "A link wants to sign Strata in to a Mozilla account. Continue only if you just scanned the code " +
+                                    "from Connect Another Device in your own Zen or Firefox: Strata will sync with the account that made it.",
+                            )
+                            Button(onClick = { pairingConfirmed = true }) { Text("Continue") }
+                        }
                         !supported -> Message("Update Android System WebView to sign in. This version can't host the Mozilla account page safely.")
                         flow == null || bridge == null -> Message("This pairing link isn't from accounts.firefox.com.")
                         error != null -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
