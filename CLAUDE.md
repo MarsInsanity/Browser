@@ -72,6 +72,7 @@ Version = `0.1.<run number>`.
 - `TabSession` fields are Compose state: write them on the main thread (post from WebView/JS threads).
 - Gate every `WebViewCompat`/`WebSettingsCompat` call with `WebViewFeature.isFeatureSupported`.
 - Anything callable from page JavaScript must be harmless; side effects need a nonce (see `JsBridge`).
+  Pages can read the bridge's name, so it is per WebView (`bridge.name`), never one shared value.
 - Keep the main thread free of disk/network work (favicons, history queries, list builds are async).
 - Page WebViews live in a `PageContainer` (`ui/page`): while the page area keeps resizing (sidebar or
   Split View drag, sidebar slide, keyboard animation, window resize) it holds the WebView's size,
