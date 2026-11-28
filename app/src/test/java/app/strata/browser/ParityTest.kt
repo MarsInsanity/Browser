@@ -431,4 +431,24 @@ class ParityTest {
         compose.onAllNodesWithContentDescription("Delete tab").onFirst().assertExists()
         compose.mainClock.autoAdvance = true
     }
+
+    @Test
+    fun undoingADeleteBringsBackTheSavedTabAsItWas() {
+        val store = app.store
+        val space = store.createSpace("Undo", "↩️", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-undo-delete")
+        c.switchSpace(space.id)
+        val folder = store.createFolder(space.id, "Reading")
+        store.openTab(space.id, "https://first.test/", TabKind.SAVED, folderId = folder.id)
+        val saved = store.openTab(space.id, "https://saved.test/home", TabKind.SAVED, title = "Saved", folderId = folder.id)
+        store.openTab(space.id, "https://last.test/", TabKind.SAVED, folderId = folder.id)
+        val before = store.current.tab(saved.id)!!
+        c.delete(saved.id)
+        assertNull(store.current.tab(saved.id))
+        c.notice!!.action!!.invoke()
+        // Not a new open tab at the top of Current: the saved tab, in its folder and place.
+        assertEquals(before, store.current.tab(saved.id))
+        app.history.awaitWrites()
+        assertTrue(app.history.archived(space.id).none { it.id == saved.id })
+    }
 }

@@ -572,10 +572,22 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     fun delete(tabId: String) {
+        val tab = store.current.tab(tabId) ?: return
         val wasSelected = selectedTabId() == tabId
         app.deleteTab(tabId)
         if (wasSelected) store.clearSelection(windowId, currentSpace().id)
-        notice = Notice("Tab deleted", "Undo") { reopenClosed() }
+        notice = Notice("Tab deleted", "Undo") { undoDelete(tab, wasSelected) }
+    }
+
+    /** Puts a deleted tab back as it was: a pin stays a pin, with its home address, folder and place. */
+    private fun undoDelete(tab: Tab, select: Boolean) {
+        if (store.current.space(tab.spaceId) == null) return
+        store.update { st ->
+            if (st.tab(tab.id) != null) st
+            else st.copy(tabs = st.tabs + tab.copy(splitGroupId = null, folderId = tab.folderId?.takeIf { st.folder(it) != null }))
+        }
+        app.history.removeArchived(tab.id)
+        if (select && tab.spaceId == currentSpace().id) select(tab.id)
     }
 
     fun reopenClosed() {
