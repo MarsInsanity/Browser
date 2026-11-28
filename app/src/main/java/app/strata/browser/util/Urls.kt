@@ -2,6 +2,8 @@ package app.strata.browser.util
 
 import android.net.Uri
 import android.util.Patterns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import java.net.IDN
 import java.util.Locale
 
@@ -72,7 +74,19 @@ object Urls {
     fun isHttp(url: String?): Boolean =
         url != null && (url.startsWith("http://") || url.startsWith("https://"))
 
-    fun isSecure(url: String?): Boolean = url?.startsWith("https://") == true
+    /**
+     * Hosts whose certificate error the user overrode ("Visit Anyway"). WebView keeps that decision
+     * while the app runs, so their pages never count as secure. Compose state.
+     */
+    var untrustedHosts by androidx.compose.runtime.mutableStateOf(emptySet<String>())
+        private set
+
+    fun markUntrusted(url: String?) {
+        host(url)?.let { if (it !in untrustedHosts) untrustedHosts = untrustedHosts + it }
+    }
+
+    fun isSecure(url: String?): Boolean =
+        url?.startsWith("https://") == true && (untrustedHosts.isEmpty() || host(url) !in untrustedHosts)
 
     private val pageSchemes = setOf("http", "https", "about", "data", "blob", "javascript", "file", "content", "view-source", INTERNAL_SCHEME)
 

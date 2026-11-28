@@ -1223,6 +1223,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             s.prompt = PagePrompt.SslError(error.url ?: s.url, error.primaryError, error.certificate) { proceed ->
                 s.prompt = null
+                // The site loads, but it is no longer shown as secure (no lock).
+                if (proceed) Urls.markUntrusted(error.url ?: s.url)
                 if (proceed) handler.proceed() else handler.cancel()
             }
         }

@@ -92,9 +92,17 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
             Text(host.ifBlank { "New Tab" }, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val secure = Urls.isSecure(url)
-                Icon(if (secure) Icons.Rounded.Lock else Icons.Rounded.LockOpen, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                // HTTPS with a certificate error the user chose to ignore.
+                val badCertificate = !secure && url.startsWith("https://")
+                Icon(
+                    if (badCertificate) Icons.Rounded.Warning else if (secure) Icons.Rounded.Lock else Icons.Rounded.LockOpen, null, Modifier.size(12.dp),
+                    tint = if (badCertificate) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(Modifier.width(4.dp))
-                Text(if (secure) "Connection is secure" else "Connection is not secure", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (badCertificate) "Certificate is not valid" else if (secure) "Connection is secure" else "Connection is not secure", fontSize = 12.sp,
+                    color = if (badCertificate) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

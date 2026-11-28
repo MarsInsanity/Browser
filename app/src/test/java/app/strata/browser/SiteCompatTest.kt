@@ -391,4 +391,14 @@ class SiteCompatTest {
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
     }
+
+    @Test
+    fun aSiteVisitedDespiteACertificateErrorIsNotShownAsSecure() {
+        assertEquals(true, Urls.isSecure("https://expired.example/"))
+        Urls.markUntrusted("https://expired.example/login")
+        assertEquals(false, Urls.isSecure("https://expired.example/"))
+        assertEquals(false, Urls.isSecure("https://expired.example/account"))
+        assertEquals("other sites keep their lock", true, Urls.isSecure("https://example.com/"))
+        assertEquals(false, Urls.isSecure("http://example.com/"))
+    }
 }
