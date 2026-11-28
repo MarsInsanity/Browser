@@ -626,4 +626,29 @@ class SiteCompatTest {
         assertEquals("12.1.2", ua.platformVersion("12.1.2.3"))
         assertEquals("0.0.0", ua.platformVersion(null))
     }
+
+    @Test
+    fun turningOffTheCurrentChromeVersionUpdatesOpenTabs() {
+        val host = TestHost("version-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://example.com/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val wv = app.engine.session(tab.id).webView!!
+        UserAgents.followStable = true
+        app.settings.update { it.copy(followChromeStable = false) }
+        wv.settings.userAgentString = "stale"
+        app.refreshIdentity(force = true)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        org.junit.Assert.assertNotEquals("open tabs get the WebView version at once", "stale", wv.settings.userAgentString)
+        // Nothing changed: open tabs are left alone.
+        wv.settings.userAgentString = "stale"
+        app.refreshIdentity()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals("stale", wv.settings.userAgentString)
+        app.settings.update { it.copy(followChromeStable = true) }
+        UserAgents.followStable = true
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
 }

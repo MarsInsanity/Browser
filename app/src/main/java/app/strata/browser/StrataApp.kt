@@ -120,11 +120,16 @@ class StrataApp : Application() {
 
     /** Keeps the reported Chrome version current (Google's public version history, cached). */
     fun refreshIdentity(force: Boolean = false) {
+        // Turning the setting on or off changes the version every open tab reports, too.
+        val switched = UserAgents.followStable != settings.current.followChromeStable
         UserAgents.followStable = settings.current.followChromeStable
-        if (!settings.current.followChromeStable) return
+        if (!settings.current.followChromeStable) {
+            if (switched) main.post { engine.refreshIdentity() }
+            return
+        }
         Thread {
             UserAgents.init(this)
-            if (runCatching { UserAgents.refresh(this, force) }.getOrDefault(false)) main.post { engine.refreshIdentity() }
+            if (runCatching { UserAgents.refresh(this, force) }.getOrDefault(false) || switched) main.post { engine.refreshIdentity() }
         }.apply { name = "strata-identity"; priority = Thread.MIN_PRIORITY }.start()
     }
 
