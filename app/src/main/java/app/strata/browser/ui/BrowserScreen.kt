@@ -148,25 +148,28 @@ private fun WideLayout(c: WindowController, width: Dp) {
     val b = metrics.border
     val (topInset, bottomInset) = app.strata.browser.ui.theme.windowChromeInsets(c.floatingWindow)
     Box(Modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+        // Hiding the sidebar slides it away while the page widens; docking slides it back in.
+        val dockEnter = androidx.compose.animation.expandHorizontally(tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing), expandFrom = if (left) Alignment.Start else Alignment.End) +
+            slideInHorizontally(tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { if (left) -it else it } + fadeIn(tween(200))
+        val dockExit = androidx.compose.animation.shrinkHorizontally(tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing), shrinkTowards = if (left) Alignment.Start else Alignment.End) +
+            slideOutHorizontally(tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { if (left) -it else it } + fadeOut(tween(180))
+        val startPad by androidx.compose.animation.core.animateDpAsState(if (docked && left) 0.dp else b, tween(240), label = "start")
+        val endPad by androidx.compose.animation.core.animateDpAsState(if (docked && !left) 0.dp else b, tween(240), label = "end")
         Row(Modifier.fillMaxSize()) {
-            if (docked && left) SidebarWithHandle(c, sidebarWidth, left)
+            AnimatedVisibility(docked && left, enter = dockEnter, exit = dockExit) { SidebarWithHandle(c, sidebarWidth, left) }
             val pageShape = RoundedCornerShape(if (b > 0.dp) metrics.pageCorner else 0.dp)
             Box(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .imePadding()
-                    .padding(
-                        top = b, bottom = b,
-                        start = if (docked && left) 0.dp else b,
-                        end = if (docked && !left) 0.dp else b,
-                    )
+                    .padding(top = b, bottom = b, start = startPad, end = endPad)
                     .then(if (b > 0.dp) Modifier.shadow(7.dp, pageShape, ambientColor = Color.Black.copy(alpha = 0.11f), spotColor = Color.Black.copy(alpha = 0.11f)) else Modifier)
                     .clip(pageShape),
             ) {
                 PageArea(c, Modifier.fillMaxSize())
             }
-            if (docked && !left) SidebarWithHandle(c, sidebarWidth, left)
+            AnimatedVisibility(docked && !left, enter = dockEnter, exit = dockExit) { SidebarWithHandle(c, sidebarWidth, left) }
         }
         if (!docked) {
             val edge = if (left) Alignment.CenterStart else Alignment.CenterEnd
@@ -187,7 +190,10 @@ private fun WideLayout(c: WindowController, width: Dp) {
                     },
             )
             // Touch has no hover: a handle on the edge reveals it with a tap or an inward swipe.
-            if (!floatingShown) SidebarRevealHandle(c, left, Modifier.align(edge))
+            // Appears once the sidebar has finished sliding away.
+            AnimatedVisibility(!floatingShown, Modifier.align(edge), enter = fadeIn(tween(200, delayMillis = 220)), exit = fadeOut(tween(100))) {
+                SidebarRevealHandle(c, left, Modifier)
+            }
             // Opened on purpose: a tap anywhere outside the card closes it.
             if (c.floatingSidebar && c.floatingSticky) {
                 Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { c.hideFloatingSidebar() } })
@@ -297,7 +303,7 @@ private fun NoticeBar(c: WindowController, modifier: Modifier) {
     }
     AnimatedVisibility(notice != null, modifier.navigationBarsPadding().padding(bottom = if (c.compact) 72.dp else 20.dp),
         enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
-        val n = notice ?: return@AnimatedVisibility
+        val n = app.strata.browser.ui.components.rememberLast(notice) ?: return@AnimatedVisibility
         Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 10.dp, color = Color(0xFF28251F), modifier = Modifier.widthIn(max = 460.dp).padding(horizontal = 16.dp)) {
             Row(Modifier.padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(n.text, color = Color(0xFFFFFDF7), modifier = Modifier.padding(vertical = 12.dp).weight(1f, fill = false))

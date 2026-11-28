@@ -46,6 +46,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -90,13 +93,30 @@ private fun TabViewer(c: WindowController) {
 private fun PageView(c: WindowController) {
     val colors = LocalSpaceColors.current
     val (top, bottom) = app.strata.browser.ui.theme.windowChromeInsets(c.floatingWindow)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val swipe = remember { TabSwipe(scope) }
     Column(Modifier.fillMaxSize().background(colors.backgroundBrush()).imePadding()) {
         // The status bar, a window caption, or a floating window's handle sit in this strip, not on the page.
         Spacer(Modifier.fillMaxWidth().height(top))
-        PageArea(c, Modifier.weight(1f).fillMaxWidth())
+        Box(
+            Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                .onSizeChanged { swipe.pageWidth = it.width.toFloat().coerceAtLeast(1f) },
+        ) {
+            PageArea(c, Modifier.fillMaxSize().graphicsLayer { translationX = swipe.offset.value })
+            swipe.target?.let { next ->
+                NeighbourPage(
+                    c, next,
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val off = swipe.offset.value
+                        translationX = if (off < 0) off + swipe.pageWidth else off - swipe.pageWidth
+                    },
+                )
+            }
+            swipe.handoff?.let { SnapshotImage(it, Modifier.fillMaxSize().graphicsLayer { alpha = swipe.handoffAlpha.value }) }
+        }
         Column(Modifier.padding(bottom = bottom)) {
             SplitCards(c)
-            CompactToolbar(c)
+            CompactToolbar(c, swipe)
         }
     }
 }
@@ -129,13 +149,12 @@ private fun SplitCards(c: WindowController) {
 }
 
 @Composable
-private fun CompactToolbar(c: WindowController) {
+private fun CompactToolbar(c: WindowController, swipe: TabSwipe) {
     val colors = LocalSpaceColors.current
     val state by c.store.state.collectAsState()
     val s = c.focusedSession()
     val density = LocalDensity.current
-    var dragX by remember { mutableFloatStateOf(0f) }
-    val settle by animateFloatAsState(dragX, tween(150), label = "drag")
+    var capsuleWidth by remember { mutableFloatStateOf(1f) }
     CompositionLocalProvider(LocalContentColor provides colors.content) {
         Row(Modifier.fillMaxWidth().height(70.dp).padding(start = 14.dp, end = 14.dp, top = 9.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.clip(RoundedCornerShape(24.dp)).background(colors.content.copy(alpha = 0.10f)).padding(2.dp)) {
@@ -148,34 +167,58 @@ private fun CompactToolbar(c: WindowController) {
                 Modifier
                     .weight(1f)
                     .height(50.dp)
-                    .offset { IntOffset(settle.roundToInt() / 3, 0) }
+                    .graphicsLayer { translationX = swipe.shake.value * density.density }
                     .clip(RoundedCornerShape(24.dp))
                     .background(colors.content.copy(alpha = 0.12f))
+                    .onSizeChanged { capsuleWidth = it.width.toFloat().coerceAtLeast(1f) }
                     .pointerInput(Unit) {
+                        // Sideways: swipe between tabs (page and address follow the finger). Up: tab viewer.
+                        val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
                         var total = androidx.compose.ui.geometry.Offset.Zero
+                        var axis = 0 // 0 undecided, 1 sideways, 2 vertical
                         detectDragGestures(
-                            onDragStart = { total = androidx.compose.ui.geometry.Offset.Zero },
+                            onDragStart = { total = androidx.compose.ui.geometry.Offset.Zero; axis = 0; tracker.resetTracking() },
                             onDragEnd = {
-                                val t = total
-                                dragX = 0f
-                                with(density) {
-                                    when {
-                                        -t.y > 64.dp.toPx() && abs(t.y) > abs(t.x) * 1.2f -> c.tabViewer = true
-                                        abs(t.x) > 80.dp.toPx() && abs(t.x) > abs(t.y) * 1.35f -> c.cycleTab(if (t.x < 0) 1 else -1)
-                                    }
+                                when (axis) {
+                                    1 -> swipe.release(c, tracker.calculateVelocity().x)
+                                    2 -> if (-total.y > 64.dp.toPx() && abs(total.y) > abs(total.x) * 1.2f) c.tabViewer = true
                                 }
                             },
-                            onDragCancel = { dragX = 0f },
+                            onDragCancel = { if (axis == 1) swipe.release(c, 0f) },
                         ) { change, amount ->
                             change.consume()
                             total += amount
-                            dragX = total.x
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            if (axis == 0 && total.getDistance() > 12.dp.toPx()) axis = if (abs(total.x) > abs(total.y) * 1.35f) 1 else 2
+                            if (axis == 1) swipe.drag(c, total.x)
                         }
                     }
                     .browserClickable({ c.editAddress() }, onContextMenu = { c.newTab() }),
             ) {
                 if (progress > 0f) Box(Modifier.fillMaxSize().fillMaxWidth(progress).background(colors.accent.copy(alpha = 0.55f)))
-                Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                // The neighbouring tab's address slides in alongside, as the page does.
+                swipe.target?.let { next ->
+                    Row(
+                        Modifier.fillMaxSize().padding(horizontal = 52.dp).graphicsLayer {
+                            val p = swipe.offset.value / swipe.pageWidth
+                            translationX = (p + if (p < 0) 1f else -1f) * capsuleWidth
+                        },
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (Urls.isSecure(next.url)) Icon(Icons.Rounded.Lock, null, Modifier.size(12.dp), tint = colors.contentSecondary)
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            if (next.url == Urls.NEW_TAB) "Search or enter address" else Urls.displayHost(next.url),
+                            fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Row(
+                    Modifier.fillMaxSize().padding(horizontal = 8.dp)
+                        .graphicsLayer { translationX = swipe.offset.value / swipe.pageWidth * capsuleWidth },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     ChromeButton(Icons.Rounded.MoreHoriz, "Page actions", { c.siteControls = true }, size = 36.dp, iconSize = 18.dp, enabled = s != null)
                     val url = s?.url.orEmpty()
                     if (url.isEmpty() || url == Urls.NEW_TAB) {

@@ -57,6 +57,10 @@ import app.strata.browser.ui.components.SpaceIcon
 import app.strata.browser.ui.theme.backgroundBrush
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
@@ -156,7 +160,11 @@ fun PageSlot(c: WindowController, tabId: String, focused: Boolean, modifier: Mod
         SwipeIndicator(session.swipeProgress)
         PullIndicator(session.pullProgress, session.pullRefreshing)
         LinkStatus(session.hoverUrl, Modifier.align(Alignment.BottomStart))
-        if (focused && c.findOpen) FindBar(c, tabId, Modifier.align(Alignment.TopCenter))
+        AnimatedVisibility(
+            focused && c.findOpen, Modifier.align(Alignment.TopCenter),
+            enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 600f)) { -it } + fadeIn(),
+            exit = slideOutVertically(tween(160)) { -it } + fadeOut(tween(140)),
+        ) { FindBar(c, tabId, Modifier) }
         if (focused) session.prompt?.let { PagePromptDialog(it) }
         if (session.loading && c.compact) {
             Box(Modifier.align(Alignment.TopStart).fillMaxWidth(session.progress / 100f).height(2.dp).background(LocalSpaceColors.current.accent))

@@ -70,20 +70,22 @@ private val EMOJI = listOf("🏠", "💼", "🎓", "🎨", "🧪", "🎮", "🎵
 
 @Composable
 fun StudioOverlay(c: WindowController) {
-    val id = c.studioSpaceId ?: return
+    val id = app.strata.browser.ui.components.rememberLast(c.studioSpaceId) ?: return
     val state by c.store.state.collectAsState()
     val space = state.space(id) ?: run { c.studioSpaceId = null; return }
+    app.strata.browser.ui.components.OverlayTransition(c.studioSpaceId != null, c.compact) { scrim, sheet ->
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)).browserClickable({ c.studioSpaceId = null }),
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f * scrim)).browserClickable({ c.studioSpaceId = null }),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            Modifier.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 720.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 860.dp).browserClickable({}),
+            sheet.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 720.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 860.dp).browserClickable({}),
             shape = RoundedCornerShape(if (c.compact) 0.dp else 24.dp),
             shadowElevation = 18.dp,
         ) {
             StudioContent(c, space)
         }
+    }
     }
 }
 

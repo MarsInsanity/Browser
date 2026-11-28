@@ -44,19 +44,23 @@ import app.strata.browser.model.TabKind
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.OverlayTransition
+import app.strata.browser.ui.components.rememberLast
 import app.strata.browser.ui.theme.LocalSpaceColors
 import app.strata.browser.util.Urls
 
 @Composable
 fun SiteControls(c: WindowController) {
-    if (!c.siteControls) return
-    val session = c.focusedSession() ?: run { c.siteControls = false; return }
+    if (c.siteControls && c.focusedSession() == null) c.siteControls = false
+    val session = rememberLast(if (c.siteControls) c.focusedSession() else null) ?: return
+    // Slides up from the bottom (compact) or springs out of the "…" button in the sidebar (wide).
+    OverlayTransition(c.siteControls, c.compact, origin = androidx.compose.ui.graphics.TransformOrigin(0.08f, 0f)) { scrim, sheet ->
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (c.compact) 0.28f else 0.0f)).browserClickable({ c.siteControls = false }),
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = (if (c.compact) 0.28f else 0.0f) * scrim)).browserClickable({ c.siteControls = false }),
         contentAlignment = if (c.compact) Alignment.BottomCenter else Alignment.TopStart,
     ) {
         Surface(
-            Modifier
+            sheet
                 .padding(start = if (c.compact) 0.dp else 12.dp, top = if (c.compact) 0.dp else 52.dp)
                 .widthIn(max = if (c.compact) 640.dp else 340.dp)
                 .fillMaxWidth()
@@ -70,6 +74,7 @@ fun SiteControls(c: WindowController) {
                 Content(c, session)
             }
         }
+    }
     }
 }
 

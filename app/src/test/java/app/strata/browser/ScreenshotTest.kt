@@ -9,12 +9,14 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -274,6 +276,65 @@ class ScreenshotTest {
         c.floatingWindow = true
         compose.setContent { BrowserScreen(c) }
         compose.onRoot().captureRoboImage("screenshots/compact-floating.png")
+    }
+
+    @Test
+    fun swipingTheCompactAddressBarMovesBetweenTabs() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = seeded()
+        val tabs = c.orderedTabs()
+        val tab = tabs[tabs.size - 2]
+        compose.runOnUiThread { c.select(tab.id) }
+        c.engine.session(tab.id).url = tab.url
+        val host = app.strata.browser.util.Urls.displayHost(tab.url)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val next = c.neighbourTab(1)!!
+        // A short swipe springs back; a long one settles on the next tab.
+        compose.onNodeWithText(host).performTouchInput { swipeLeft(startX = centerX, endX = centerX - 60f, durationMillis = 600) }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(tab.id, c.selectedTabId())
+        compose.onNodeWithText(host).performTouchInput { swipeLeft(startX = right - 4f, endX = left - 600f, durationMillis = 400) }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(next.id, c.selectedTabId())
+        // Past the last tab: it springs back and stays.
+        compose.onAllNodesWithContentDescription("Page actions").onFirst().performTouchInput { swipeLeft(startX = right, endX = left - 700f, durationMillis = 400) }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(next.id, c.selectedTabId())
+    }
+
+    @Test
+    fun compactTabSwipeMidway() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = seeded()
+        val tabs = c.orderedTabs()
+        val tab = tabs[tabs.size - 2]
+        compose.runOnUiThread { c.select(tab.id) }
+        c.engine.session(tab.id).url = tab.url
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val node = compose.onNodeWithText(app.strata.browser.util.Urls.displayHost(tab.url))
+        node.performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(-40f, 0f)); moveBy(androidx.compose.ui.geometry.Offset(-120f, 0f)) }
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/compact-swipe.png")
+        node.performTouchInput { up() }
+    }
+
+    @Test
+    fun hidingTheSidebarSlidesItAway() {
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { c.toggleSidebar() }
+        compose.mainClock.advanceTimeBy(100)
+        // Mid-way the sidebar is still on screen, moving out.
+        compose.onAllNodesWithContentDescription("Hide Sidebar").onFirst().assertExists()
+        compose.onRoot().captureRoboImage("screenshots/wide-sidebar-sliding.png")
+        compose.mainClock.advanceTimeBy(600)
+        compose.onAllNodesWithContentDescription("Hide Sidebar").assertCountEquals(0)
+        compose.mainClock.autoAdvance = true
+        compose.runOnUiThread { c.toggleSidebar() }
     }
 
     @Test

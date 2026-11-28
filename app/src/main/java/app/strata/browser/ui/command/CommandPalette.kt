@@ -290,7 +290,15 @@ fun completionFor(query: String, history: List<HistoryItem>, tabs: List<Tab>): S
 
 @Composable
 fun CommandPalette(c: WindowController) {
-    val mode = c.palette ?: return
+    val mode = app.strata.browser.ui.components.rememberLast(c.palette) ?: return
+    // Rises from the bottom (compact) or springs down from the top of the window (wide).
+    app.strata.browser.ui.components.OverlayTransition(c.palette != null, c.compact, origin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)) { scrim, sheet ->
+        PaletteContent(c, mode, scrim, sheet)
+    }
+}
+
+@Composable
+private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float, sheet: Modifier) {
     val colors = LocalSpaceColors.current
     val space = c.currentSpace()
     var field by remember(mode) { mutableStateOf(TextFieldValue(c.paletteText, TextRange(0, c.paletteText.length))) }
@@ -370,12 +378,12 @@ fun CommandPalette(c: WindowController) {
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.18f))
+            .background(Color.Black.copy(alpha = 0.18f * scrim))
             .browserClickable({ c.palette = null }),
         contentAlignment = if (c.compact) Alignment.BottomCenter else Alignment.TopCenter,
     ) {
         Surface(
-            Modifier
+            sheet
                 .padding(top = if (c.compact) 0.dp else (maxHeight * 0.08f), start = 16.dp, end = 16.dp, bottom = if (c.compact) 12.dp else 0.dp)
                 .imePadding()
                 .widthIn(max = 720.dp)

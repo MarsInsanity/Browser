@@ -239,6 +239,14 @@ class WindowController(val app: StrataApp, val windowId: String) {
         select(next.id)
     }
 
+    /** The tab beside the selected one in sidebar order, without wrapping around (compact tab swipe). */
+    fun neighbourTab(delta: Int): Tab? {
+        val tabs = orderedTabs()
+        val idx = tabs.indexOfFirst { it.id == selectedTabId() }
+        if (idx < 0) return null
+        return tabs.getOrNull(idx + delta)
+    }
+
     fun selectTabIndex(index: Int) {
         val tabs = orderedTabs()
         val tab = if (index == 8) tabs.lastOrNull() else tabs.getOrNull(index)

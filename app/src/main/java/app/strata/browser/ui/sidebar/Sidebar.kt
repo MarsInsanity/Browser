@@ -117,8 +117,18 @@ fun Sidebar(c: WindowController, modifier: Modifier = Modifier, showNav: Boolean
             SpaceSwitcher(c, state, Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             Box(Modifier.weight(1f)) {
                 AnimatedContent(targetState = c.utility, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) }, label = "utility") { utility ->
-                    if (utility != null) UtilityPanel(c, utility, Modifier.fillMaxSize())
-                    else SpacePager(c, state, Modifier.fillMaxSize())
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = utility,
+                        transitionSpec = {
+                            (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
+                                androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(220)) { it / 12 }) togetherWith
+                                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+                        },
+                        label = "library",
+                    ) { shown ->
+                        if (shown != null) UtilityPanel(c, shown, Modifier.fillMaxSize())
+                        else SpacePager(c, state, Modifier.fillMaxSize())
+                    }
                 }
             }
             NowPlaying(c, state)
@@ -317,7 +327,15 @@ fun SpaceList(c: WindowController, state: SessionState, space: Space) {
             item(key = "pins") { if (pins.isNotEmpty()) PinsGrid(c, pins, selected) else if (dragging != null) PinsDropHint() }
             item(key = "header") { SpaceHeader(c, space, collapsed) }
             items(items, key = { it.key }) { item ->
-                Box(Modifier.alpha(if (item.key == dragging) 0.42f else 1f)) {
+                Box(
+                    Modifier
+                        .animateItem(
+                            fadeInSpec = androidx.compose.animation.core.tween(180),
+                            placementSpec = androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 500f, visibilityThreshold = androidx.compose.ui.unit.IntOffset(1, 1)),
+                            fadeOutSpec = androidx.compose.animation.core.tween(140),
+                        )
+                        .alpha(if (item.key == dragging) 0.42f else 1f),
+                ) {
                     when (item) {
                         is SidebarItem.TabRow -> TabRowItem(c, item.tab, item.depth, item.tab.id == selected, drag = dragState.handler(item))
                         is SidebarItem.FolderRow -> FolderRowItem(c, item.folder, item.depth, item.count, drag = dragState.handler(item))

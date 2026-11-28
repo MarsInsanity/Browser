@@ -83,6 +83,10 @@ Version = `0.1.<run number>`.
   keeps telling WebView its window is visible (`syncMediaVisibility`) and `TabEngine.detach` parks a
   playing tab in the window's `mediaHolder` instead of removing it. Don't call `onPause()` on those.
 - Never rely on `resolveActivity` for external links (Android 11+ package visibility); try and catch.
+- Motion: overlays use `OverlayTransition` (backdrop fades; sheets slide up in compact, spring from their
+  anchor in wide; `rememberLast` keeps content while leaving). The compact tab swipe (`TabSwipe`) slides
+  page + address with the neighbour's snapshot (`TabEngine.snapshot`, captured on detach in compact
+  windows). Sidebar docking and rows animate (`AnimatedVisibility`, `animateItem`).
 - Window chrome spacing comes from `windowChromeInsets` (safe-drawing insets, incl. desktop captions);
   floating windows (`WindowController.floatingWindow`, smaller than the screen both ways) also keep room
   for the window handle/resize bar HyperOS draws over the content without reporting insets.

@@ -262,12 +262,13 @@ private fun ContextMenuItems(c: WindowController, session: TabSession, info: Con
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun ReaderOverlay(c: WindowController) {
-    val content = c.reader ?: return
+    val content = app.strata.browser.ui.components.rememberLast(c.reader) ?: return
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
     var size by remember { mutableStateOf(19) }
     var serif by remember { mutableStateOf(true) }
     val html = remember(content, size, serif, dark) { readerHtml(content.title, content.byline, content.site, content.html, size, serif, dark) }
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    app.strata.browser.ui.components.OverlayTransition(c.reader != null, c.compact, fromBottom = true) { _, sheet ->
+    Box(sheet.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         AndroidView(
             factory = { ctx ->
                 WebView(ctx).apply {
@@ -299,6 +300,7 @@ fun ReaderOverlay(c: WindowController) {
             ChromeButton(Icons.Rounded.TextIncrease, "Larger text", { size = (size + 1).coerceAtMost(30) }, tint = MaterialTheme.colorScheme.onSurface)
             ChromeButton(Icons.Rounded.FontDownload, "Toggle font", { serif = !serif }, tint = MaterialTheme.colorScheme.onSurface)
         }
+    }
     }
 }
 

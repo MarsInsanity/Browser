@@ -98,6 +98,28 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private var swHeaderCleared = false
     private val transparentPoster: Bitmap by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
 
+    /** Downscaled pictures of recently shown pages, for the compact layout's tab swipe. Main thread. */
+    private val snapshots = object : LinkedHashMap<String, Bitmap>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?) = size > MAX_SNAPSHOTS
+    }
+
+    fun snapshot(tabId: String): Bitmap? = snapshots[tabId]
+
+    /** Draws the visible part of a tab's page into a half-size bitmap (WebView supports software draws). */
+    fun captureSnapshot(tabId: String) {
+        val wv = sessions[tabId]?.webView ?: return
+        if (wv.width <= 0 || wv.height <= 0) return
+        runCatching {
+            val scale = 0.5f
+            val bmp = Bitmap.createBitmap((wv.width * scale).toInt().coerceAtLeast(1), (wv.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            canvas.scale(scale, scale)
+            canvas.translate(-wv.scrollX.toFloat(), -wv.scrollY.toFloat())
+            wv.draw(canvas)
+            snapshots[tabId] = bmp
+        }
+    }
+
     val maxLive: Int
         get() {
             val configured = app.settings.current.maxLiveTabs
@@ -200,6 +222,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = s.webView ?: return
         if (wv.parent === container) {
             val host = s.hostWindowId?.let { hosts[it] }
+            if (host?.isCompact == true) captureSnapshot(tabId)
             container.removeView(wv)
             s.hostWindowId = null
             s.lastHiddenAt = System.currentTimeMillis()
@@ -814,6 +837,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     }
 
     fun close(tabId: String) {
+        snapshots.remove(tabId)
         val s = sessions.remove(tabId) ?: return
         savedStates.remove(tabId)
         File(stateDir, "$tabId.bin").delete()
@@ -1411,6 +1435,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val s = sessions[id]
             s != null && s.hostWindowId == null && !s.media.playing && app.store.current.tab(id)?.keepLoaded != true
         }
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) snapshots.clear()
         when {
             level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> hidden.forEach { unload(it) }
             level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> hidden.take(hidden.size / 2 + 1).forEach { unload(it) }
@@ -1424,6 +1449,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {}
 
     companion object {
+        private const val MAX_SNAPSHOTS = 6
         /** A mobile-site address with the mobile host label removed (en.m.wikipedia.org → en.wikipedia.org). */
         fun desktopAddress(url: String): String {
             val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return url
