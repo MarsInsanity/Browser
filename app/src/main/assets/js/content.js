@@ -112,11 +112,44 @@
   function addStyle(css) {
     if (!css) return null;
     const el = document.createElement('style');
-    el.setAttribute('data-strata', '');
     el.textContent = css;
     whenRoot(() => root().appendChild(el));
     return el;
   }
+
+  // Cosmetic rules go into constructed style sheets adopted by the document: not in the DOM (no
+  // marker for pages to find or remove, no mutations to wake observers) and not subject to a
+  // page's style-src CSP. One rule per selector: an invalid one only drops itself.
+  const adopted = [];
+  const adopt = () => {
+    try {
+      const list = document.adoptedStyleSheets;
+      const missing = adopted.filter((sh) => !list.includes(sh));
+      if (missing.length) document.adoptedStyleSheets = [...list, ...missing];
+    } catch (e) {}
+  };
+  function hideSheet() {
+    if (typeof CSSStyleSheet === 'function' && 'adoptedStyleSheets' in document) {
+      try {
+        const sheet = new CSSStyleSheet();
+        adopted.push(sheet);
+        adopt();
+        return {
+          set: (rules) => { try { sheet.replaceSync(rules.join('\n')); } catch (e) {} },
+          add: (rules) => { for (const r of rules) { try { sheet.insertRule(r, sheet.cssRules.length); } catch (e) {} } },
+        };
+      } catch (e) {}
+    }
+    // Older WebViews: a plain style element.
+    let el = null;
+    const all = [];
+    const write = () => { if (!el) el = addStyle(all.join('\n')); else el.textContent = all.join('\n'); };
+    return { set: (rules) => { all.length = 0; all.push(...rules); write(); }, add: (rules) => { all.push(...rules); write(); } };
+  }
+  const hideRule = (sel) => (sel.indexOf('{') < 0 && sel.indexOf('}') < 0 ? sel + '{display:none!important}' : null);
+  // A page that replaces document.adoptedStyleSheets drops ours: put them back.
+  document.addEventListener('DOMContentLoaded', adopt);
+  window.addEventListener('load', adopt);
 
   function sameOriginAsTop() {
     if (isTop) return true;
@@ -147,8 +180,7 @@
     if (res.hide && res.hide.length) {
       // One rule per selector: the CSS parser drops an invalid rule on its own, whereas one
       // unsupported selector in a grouped list voids every selector in that group.
-      addStyle(res.hide.filter((sel) => sel.indexOf('{') < 0 && sel.indexOf('}') < 0)
-        .map((sel) => sel + '{display:none!important}').join('\n'));
+      hideSheet().set(res.hide.map(hideRule).filter(Boolean));
     }
     // The top frame (and same-origin frames) get scriptlets from the native per-navigation
     // injection, which is not subject to the page's CSP. Cross-origin frames run them here.
@@ -342,6 +374,7 @@
 
     let queued = false;
     const schedule = () => {
+      adopt();
       if (queued) return;
       queued = true;
       setTimeout(() => { queued = false; apply(); }, 120);
@@ -360,7 +393,6 @@
     const exc = exceptions.join('\n');
     let timer = 0;
     let sheet = null;
-    const selectors = [];
 
     const flush = () => {
       timer = 0;
@@ -372,10 +404,8 @@
       let out = null;
       try { out = B.hidden(c, i, exc); } catch (e) {}
       if (!out) return;
-      selectors.push(...out.split('\n'));
-      const css = selectors.filter((sel) => sel.indexOf('{') < 0 && sel.indexOf('}') < 0)
-        .map((sel) => sel + '{display:none!important}').join('\n');
-      if (sheet) sheet.textContent = css; else sheet = addStyle(css);
+      if (!sheet) sheet = hideSheet();
+      sheet.add(out.split('\n').map(hideRule).filter(Boolean));
     };
 
     const collect = (el) => {
@@ -399,6 +429,7 @@
     whenRoot(() => {
       scan(document.documentElement);
       new MutationObserver((records) => {
+        adopt();
         for (const r of records) {
           if (r.type === 'attributes') collect(r.target);
           else for (const n of r.addedNodes) if (n.nodeType === 1) scan(n);
