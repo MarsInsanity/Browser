@@ -96,6 +96,8 @@ class StrataApp : Application() {
             // Private browsing never survives a restart.
             store.current.spaces.filter { it.isPrivate }.forEach { sp ->
                 store.removeTabs(store.current.tabsIn(sp.id).map { it.id }.toSet())
+                // Site settings left on disk by older builds.
+                history.wipeStorage(sp.storageId)
             }
         }
         // Custom Tabs don't survive the process: their pages and windows go (a recreated Custom
@@ -204,6 +206,8 @@ class StrataApp : Application() {
         val ids = store.current.tabsIn(sp.id).map { it.id }
         ids.forEach { engine.close(it) }
         store.removeTabs(ids.toSet())
+        // The session's site settings (permission answers, blocking off...) go with it.
+        history.wipeStorage(sp.storageId)
         main.postDelayed({ Profiles.clearData(sp); Profiles.delete(sp) }, 500)
     }
 

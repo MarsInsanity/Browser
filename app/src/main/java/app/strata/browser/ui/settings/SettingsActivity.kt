@@ -684,7 +684,7 @@ private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set:
     }
     Note("One rule per line, as filter lists write them. Block Element adds its rules here.")
     val off = remember(session) {
-        session.spaces.flatMap { sp -> app.history.allSiteSettings(sp.storageId).filter { it.key == "blocking" && it.value == "off" }.map { sp to it.host } }.distinctBy { it.second }
+        session.spaces.filter { !it.isPrivate }.flatMap { sp -> app.history.allSiteSettings(sp.storageId).filter { it.key == "blocking" && it.value == "off" }.map { sp to it.host } }.distinctBy { it.second }
     }
     Section("Sites with blocking off") {
         if (off.isEmpty()) Text("None", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)

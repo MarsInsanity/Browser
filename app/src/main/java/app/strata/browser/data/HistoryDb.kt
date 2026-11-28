@@ -261,8 +261,17 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
 
     private val siteCache = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
 
+    /**
+     * Private browsing's site settings (permission answers, blocking off, desktop site...) live
+     * only here, never in the database, and go with the private session ([wipeStorage]).
+     */
+    private val privateSites = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
+
+    private fun isPrivateStorage(storageId: String) = storageId.startsWith("private-")
+
     fun siteSettings(storageId: String, host: String): Map<String, String> {
         val k = "$storageId|$host"
+        if (isPrivateStorage(storageId)) return privateSites[k].orEmpty()
         siteCache[k]?.let { return it }
         val map = readableDatabase.rawQuery(
             "SELECT key, value FROM site_settings WHERE storage_id=? AND host=?", arrayOf(storageId, host),
@@ -272,6 +281,12 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
     }
 
     fun setSiteSetting(storageId: String, host: String, key: String, value: String?) {
+        if (isPrivateStorage(storageId)) {
+            val k = "$storageId|$host"
+            val next = privateSites[k].orEmpty().let { if (value == null) it - key else it + (key to value) }
+            if (next.isEmpty()) privateSites.remove(k) else privateSites[k] = next
+            return
+        }
         // Write-through: the database write is queued, and whatever reads next (the reload after
         // Site Controls' blocking switch, the switch itself) must already see the new value.
         val current = siteSettings(storageId, host)
@@ -288,11 +303,14 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
     }
 
     fun allSiteSettings(storageId: String): List<SitePermission> =
-        readableDatabase.rawQuery(
+        if (isPrivateStorage(storageId)) privateSites.entries.filter { it.key.startsWith("$storageId|") }
+            .flatMap { (k, v) -> v.map { (key, value) -> SitePermission(k.substringAfter('|'), key, value) } }.sortedBy { it.host }
+        else readableDatabase.rawQuery(
             "SELECT host, key, value FROM site_settings WHERE storage_id=? ORDER BY host", arrayOf(storageId),
         ).use { c -> buildList { while (c.moveToNext()) add(SitePermission(c.getString(0), c.getString(1), c.getString(2))) } }
 
     fun clearSiteSettings(storageId: String, host: String) {
+        if (isPrivateStorage(storageId)) { privateSites.remove("$storageId|$host"); return }
         siteCache["$storageId|$host"] = emptyMap()
         writer.execute { writableDatabase.delete("site_settings", "storage_id=? AND host=?", arrayOf(storageId, host)) }
     }
@@ -311,7 +329,12 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
 
     fun removeDownload(id: Long) = writer.execute { writableDatabase.delete("downloads", "id=?", arrayOf(id.toString())) }
 
-    fun wipeStorage(storageId: String) = writer.execute {
+    fun wipeStorage(storageId: String) {
+        privateSites.keys.removeIf { it.startsWith("$storageId|") }
+        writer.execute { wipeStorageNow(storageId) }
+    }
+
+    private fun wipeStorageNow(storageId: String) {
         val db = writableDatabase
         db.execSQL("DELETE FROM visits WHERE history_id IN (SELECT id FROM history WHERE storage_id=?)", arrayOf(storageId))
         db.delete("history", "storage_id=?", arrayOf(storageId))
