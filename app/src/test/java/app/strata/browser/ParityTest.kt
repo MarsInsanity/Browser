@@ -1,0 +1,62 @@
+package app.strata.browser
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.rightClick
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.model.TabKind
+import app.strata.browser.ui.BrowserScreen
+import app.strata.browser.ui.SidebarItem
+import app.strata.browser.ui.WindowController
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/** Behaviour the design reference asks for (docs/crest-parity-spec.md). */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], qualifiers = "w1280dp-h800dp-land-mdpi")
+class ParityTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val app get() = ApplicationProvider.getApplicationContext<StrataApp>()
+
+    @Test
+    fun movingANestedFolderToSavedTabsKeepsItAndItsTabsInTheSidebar() {
+        val store = app.store
+        val space = store.createSpace("Folders", "📁", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-folders")
+        c.switchSpace(space.id)
+        val outer = store.createFolder(space.id, "Outer")
+        store.updateFolder(outer.id) { it.copy(saved = false) }
+        val inner = store.createFolder(space.id, "Inner", parentId = outer.id)
+        store.updateFolder(inner.id) { it.copy(saved = false) }
+        val tab = store.openTab(space.id, "https://inner.test/", TabKind.TEMP, title = "Inner page")
+        store.moveTab(tab.id, TabKind.TEMP, inner.id)
+
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithContentDescription("Inner").performMouseInput { rightClick() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Move to Saved Tabs").performClick()
+        compose.waitForIdle()
+
+        val moved = store.current.folder(inner.id)!!
+        assertTrue(moved.saved)
+        assertNull("it leaves its parent, which stays in Current", moved.parentId)
+        assertEquals(TabKind.SAVED, store.current.tab(tab.id)!!.kind)
+        val items = c.sidebarItems(space.id, store.current, false)
+        val divider = items.indexOf(SidebarItem.Divider)
+        val folderRow = items.indexOfFirst { it is SidebarItem.FolderRow && it.folder.id == inner.id }
+        val tabRow = items.indexOfFirst { it is SidebarItem.TabRow && it.tab.id == tab.id }
+        assertTrue("folder row above the divider: $items", folderRow in 0 until divider)
+        assertTrue("its tab is listed under it", tabRow in folderRow + 1 until divider)
+    }
+}

@@ -1048,13 +1048,8 @@ fun FolderMenu(c: WindowController, folder: Folder, expanded: Boolean, onDismiss
         MenuEntry("Rename Folder…", Icons.Rounded.Edit, onClick = act { c.renameTarget = MenuTarget.FolderItem(folder.id) })
         MenuEntry("Folder Color…", Icons.Rounded.Palette, onClick = { colorPicker = true })
         MenuEntry(if (folder.saved) "Move to Current Tabs" else "Move to Saved Tabs", Icons.Rounded.SwapVert, onClick = act {
-            val all = c.store.descendantFolders(folder.id) + folder.id
-            c.store.update { s ->
-                s.copy(
-                    folders = s.folders.map { if (it.id in all) it.copy(saved = !folder.saved) else it },
-                    tabs = s.tabs.map { if (it.folderId in all) it.copy(kind = if (folder.saved) TabKind.TEMP else TabKind.SAVED, homeUrl = if (folder.saved) null else it.url) else it },
-                )
-            }
+            // To the top level of the other section: a nested folder's parent stays behind.
+            c.store.placeFolder(folder.id, saved = !folder.saved, parentId = null, anchorId = null, after = false)
         })
         MenuEntry("Archive Tabs", Icons.Rounded.Archive, onClick = act {
             val all = c.store.descendantFolders(folder.id) + folder.id
