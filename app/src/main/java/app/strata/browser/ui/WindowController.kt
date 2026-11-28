@@ -95,6 +95,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
     var renameTarget by mutableStateOf<MenuTarget?>(null)
     var notice by mutableStateOf<Notice?>(null)
     var compact by mutableStateOf(false)
+    /** The window is under 600dp wide. [compact] also follows the "always use the compact layout" setting. */
+    var phoneSized by mutableStateOf(false)
     /** A freeform / floating window (smaller than the screen both ways): HyperOS and other systems
      *  draw their window handle over the top and a resize bar over the bottom of the content. */
     var floatingWindow by mutableStateOf(false)

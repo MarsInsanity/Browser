@@ -470,4 +470,22 @@ class SiteCompatTest {
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
     }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land")
+    fun theCompactLayoutOnATabletStillGetsTabletSites() {
+        app.settings.update { it.copy(desktopMode = DesktopMode.AUTO, compactLayout = true) }
+        val controller = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        val activity = controller.get()
+        assertEquals("the phone layout", true, activity.isCompact)
+        assertEquals("in a full-screen tablet window", false, activity.isPhoneSized)
+        val tab = app.store.openTab(activity.controller.currentSpace().id, "https://example.com/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(activity), activity)
+        val s = app.engine.session(tab.id)
+        assertEquals("Automatic requests desktop sites in wide windows", true, s.desktop)
+        org.junit.Assert.assertFalse(s.webView!!.settings.userAgentString.contains("Mobile"))
+        app.engine.close(tab.id)
+        controller.pause().stop().destroy()
+        app.settings.update { it.copy(compactLayout = false) }
+    }
 }

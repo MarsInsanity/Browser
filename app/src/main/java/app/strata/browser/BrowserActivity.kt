@@ -58,6 +58,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         private set
     override val activityContext: Context get() = this
     override val isCompact: Boolean get() = controller.compact
+    override val isPhoneSized: Boolean get() = controller.phoneSized
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var captureUri: Uri? = null
@@ -628,7 +629,8 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         if (!::controller.isInitialized) return
         controller.floatingWindow = controller.customTab == null && isFloatingWindow()
         // Known before the first composition, so a restored page loads in the right mode first time.
-        controller.compact = app.settings.current.compactLayout || resources.configuration.screenWidthDp < 600
+        controller.phoneSized = resources.configuration.screenWidthDp < 600
+        controller.compact = app.settings.current.compactLayout || controller.phoneSized
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {

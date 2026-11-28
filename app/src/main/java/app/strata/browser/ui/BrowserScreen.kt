@@ -99,15 +99,17 @@ fun BrowserScreen(c: WindowController) {
             // A Custom Tab sheet draws its own rounded card over the calling app: no window backdrop.
             val sheet = c.customTab?.partial == true && !c.customTabExpanded
             BoxWithConstraints(Modifier.fillMaxSize().then(if (sheet) Modifier else Modifier.background(colors.backgroundBrush()))) {
-                val compact = settings.compactLayout || maxWidth < 600.dp
-                SideEffect { c.compact = compact }
+                val phoneSized = maxWidth < 600.dp
+                val compact = settings.compactLayout || phoneSized
+                SideEffect { c.compact = compact; c.phoneSized = phoneSized }
                 // Resized between phone and wide sizes (e.g. floating window ↔ full screen): once it
-                // settles, pages switch between mobile and desktop sites.
-                var lastCompact by remember { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
-                LaunchedEffect(compact) {
-                    val previous = lastCompact
-                    lastCompact = compact
-                    if (previous != null && previous != compact) {
+                // settles, pages switch between mobile and desktop sites. The compact layout setting
+                // alone doesn't change what sites get.
+                var lastPhoneSized by remember { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
+                LaunchedEffect(phoneSized) {
+                    val previous = lastPhoneSized
+                    lastPhoneSized = phoneSized
+                    if (previous != null && previous != phoneSized) {
                         delay(700)
                         c.activity?.let { c.engine.refreshDesktopModes(it) }
                     }
