@@ -101,6 +101,16 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.composed
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.key
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.graphics.graphicsLayer
@@ -649,7 +659,7 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
                 if (session.media.playing || session.audioMuted) {
                     Box(
                         Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp).size(13.dp).clip(CircleShape).background(colors.accent)
-                            .browserClickable({ c.engine.setMuted(tab.id, !session.audioMuted) }, label = if (session.audioMuted) "Unmute tab" else "Mute tab"),
+                            .muteBadgeClick(if (session.audioMuted) "Unmute tab" else "Mute tab") { c.engine.setMuted(tab.id, !c.engine.session(tab.id).audioMuted) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(if (session.audioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, null, Modifier.size(9.dp), tint = colors.onAccent)
@@ -692,6 +702,31 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
         Box(Modifier.offset(x = with(density) { menuX.toDp() })) { TabMenu(c, tab, menu) { menu = false } }
         HoverPreview(hovered && !menu, tab, session)
     }
+}
+
+/**
+ * The speaker badge on a playing tab's favicon: a mouse click or an accessibility action toggles
+ * mute. Touch is left to the row: Compose widens a 13dp touch target to 48dp, so it took taps
+ * on the favicon and the start of the title (Mute Tab stays in the row's menu).
+ */
+private fun Modifier.muteBadgeClick(label: String, toggle: () -> Unit): Modifier = composed {
+    val onToggle by androidx.compose.runtime.rememberUpdatedState(toggle)
+    pointerHoverIcon(androidx.compose.ui.input.pointer.PointerIcon.Hand)
+        .semantics(mergeDescendants = true) {
+            role = androidx.compose.ui.semantics.Role.Button
+            contentDescription = label
+            onClick { onToggle(); true }
+        }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                if (down.type != androidx.compose.ui.input.pointer.PointerType.Mouse || !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+                down.consume()
+                val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                up.consume()
+                onToggle()
+            }
+        }
 }
 
 /** Pointer hover card with the full title and address (Crest's tab hover preview). */

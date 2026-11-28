@@ -10,6 +10,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertCountEquals
 import app.strata.browser.ui.studio.ColorPicker
 import androidx.compose.ui.test.assert
@@ -444,6 +447,26 @@ class AccessibilityTest {
         compose.setContent { ColorPicker(androidx.compose.ui.graphics.Color.Red) {} }
         compose.onNodeWithContentDescription("Gold").assertHasClickAction()
         compose.onNodeWithContentDescription("Paper").assertHasClickAction()
+    }
+
+    @Test
+    fun touchingAPlayingTabsIconSelectsTheTab() {
+        val c = WindowController(app, "a11y-badge-touch")
+        val space = c.currentSpace().id
+        val radio = app.store.openTab(space, "https://radio.example/", TabKind.TEMP, title = "Radio")
+        val other = app.store.openTab(space, "https://example.org/", TabKind.TEMP, title = "Example page")
+        compose.runOnUiThread { c.select(other.id) }
+        c.engine.session(radio.id).media = MediaState(has = true, playing = true, muted = false)
+        compose.setContent { BrowserScreen(c) }
+        // On the favicon, within the 48dp touch area Compose gives the 13dp speaker badge.
+        compose.onNodeWithContentDescription("Radio").performTouchInput { click(androidx.compose.ui.geometry.Offset(22.dp.toPx(), centerY)) }
+        compose.waitForIdle()
+        assertEquals(radio.id, c.selectedTabId())
+        org.junit.Assert.assertFalse(c.engine.session(radio.id).audioMuted)
+        // A mouse click on the badge still mutes.
+        compose.onNodeWithContentDescription("Mute tab").performMouseInput { click(center) }
+        compose.waitForIdle()
+        org.junit.Assert.assertTrue(c.engine.session(radio.id).audioMuted)
     }
 
     @Test
