@@ -119,6 +119,9 @@ class ParityTest {
 
         c.utility = Utility.HISTORY
         compose.setContent { BrowserScreen(c) }
+        // The panels load their rows on a background thread.
+        fun awaitText(text: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        awaitText("Clear History…")
         compose.onNodeWithText("Clear History…", useUnmergedTree = true).performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText("This also clears it for Clears Sub", substring = true).assertExists()
@@ -126,6 +129,7 @@ class ParityTest {
         compose.waitForIdle()
         app.history.awaitWrites()
         assertEquals(1, app.history.recent(space.storageId).size)
+        awaitText("Clear History…")
         compose.onNodeWithText("Clear History…", useUnmergedTree = true).performScrollTo().performClick()
         compose.onNodeWithText("Clear").performClick()
         compose.waitForIdle()
@@ -134,6 +138,7 @@ class ParityTest {
 
         compose.runOnUiThread { c.utility = Utility.ARCHIVE }
         compose.waitForIdle()
+        awaitText("Clear Archive…")
         compose.onNodeWithText("Clear Archive…", useUnmergedTree = true).performScrollTo().performClick()
         compose.waitForIdle()
         app.history.awaitWrites()
