@@ -84,6 +84,8 @@ class TabSession(val tabId: String) {
     internal var lastLoadedAt: Long = 0
     internal var lastCrashAt: Long = 0
     @Volatile var lastJsMenuAt: Long = 0
+    /** A site the lists block that the user chose to open anyway ("Continue once"), until the tab leaves it. */
+    @Volatile var allowedDocumentHost: String? = null
     /** Using the sign-in compatibility identity (see TabEngine.handleSignInRejection). */
     @Volatile var compatIdentity: Boolean = false
     var lastHiddenAt: Long = System.currentTimeMillis()
@@ -96,7 +98,8 @@ class TabSession(val tabId: String) {
             pageUrlForBlocking = newUrl
             blockedCounter.set(0)
         }
-        error = null
+        // A blocked page requested anyway commits a placeholder at its address: keep its notice.
+        if ((error as? PageError.Blocked)?.url != newUrl) error = null
         blocked = blockedCounter.get()
         themeColor = null
         media = MediaState()

@@ -111,6 +111,37 @@ $removeparam=utm_source
     }
 
     #[test]
+    fn pages_are_blocked_by_document_and_hostname_rules() {
+        // The app matches every top-level navigation as a document (TabEngine.documentVerdict).
+        // As in uBO's strict blocking, a bare `||host^` rule blocks the site's pages too.
+        let e = build_engine(vec!["\
+||ads.example.com^
+||tracker.test^$third-party
+||other.test^$script
+||cdn.test/ads/
+/zclkredirect?$document
+||scam.test^$doc
+||bad.test^$all
+@@||scam.test/ok^$document
+"
+        .to_string()]);
+        let doc = |u: &str| match_request(&e, u, u, "document");
+        assert_eq!(doc("https://ads.example.com/"), Verdict::Block);
+        assert_eq!(doc("https://tracker.test/"), Verdict::Allow, "a page is first-party to itself");
+        assert_eq!(doc("https://other.test/"), Verdict::Allow);
+        assert_eq!(doc("https://cdn.test/ads/page.html"), Verdict::Allow, "path rules only match subresources");
+        assert_eq!(doc("https://ads.test/zclkredirect?x=1"), Verdict::Block);
+        assert_eq!(doc("https://www.scam.test/win"), Verdict::Block);
+        assert_eq!(doc("https://bad.test/"), Verdict::Block);
+        assert_eq!(doc("https://scam.test/ok/"), Verdict::Allow);
+        assert_eq!(
+            match_request(&e, "https://ads.test/zclkredirect?x=1", "https://news.test/", "script"),
+            Verdict::Allow,
+            "$document rules never match subresources"
+        );
+    }
+
+    #[test]
     fn redirects_to_resource() {
         let e = engine();
         match match_request(&e, "https://cdn.test/script.js", "https://news.test/", "script") {

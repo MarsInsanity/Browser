@@ -557,6 +557,34 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         s.levelCache = levelFor(s.tabId, url)
         s.pageUrlForBlocking = url
         if (resetCount) s.blockedCounter.set(0)
+        if (s.allowedDocumentHost != null && Urls.host(url) != s.allowedDocumentHost) s.allowedDocumentHost = null
+    }
+
+    /** The lists' verdict on [url] as a top-level page (`$document` rules, `$removeparam`). */
+    private fun documentVerdict(level: BlockingLevel, url: String): String? =
+        if (level == BlockingLevel.OFF || !Urls.isHttp(url)) null else app.blocker.match(level, url, url, AdblockNative.TYPE_DOCUMENT)
+
+    /** Scam, malware and ad landing pages the lists block outright, unless "Continue once" let this site through. */
+    private fun blocksDocument(s: TabSession, url: String, verdict: String?): Boolean =
+        verdict != null && (verdict[0] == 'B' || verdict[0] == 'R') && Urls.host(url) != s.allowedDocumentHost
+
+    /** "Go back" on a blocked page: to the page before it, or just away from the notice when it never loaded. */
+    fun leaveBlocked(tabId: String) {
+        val s = sessions[tabId] ?: return
+        val blocked = s.error as? PageError.Blocked ?: return
+        s.error = null
+        val wv = s.webView ?: return
+        if (wv.url == blocked.url && wv.canGoBack()) goBack(tabId)
+    }
+
+    /** "Continue once": opens a blocked page for this visit to its site. */
+    fun continueBlocked(tabId: String) {
+        val s = sessions[tabId] ?: return
+        val blocked = s.error as? PageError.Blocked ?: return
+        s.allowedDocumentHost = Urls.host(blocked.url)
+        s.error = null
+        val wv = s.webView ?: return
+        if (wv.url == blocked.url) reload(tabId) else load(s, blocked.url)
     }
 
     private fun intercept(s: TabSession, request: WebResourceRequest): WebResourceResponse? {
@@ -564,7 +592,11 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         if (!url.startsWith("http")) return null
         if (request.isForMainFrame) {
             beginDocument(s, url)
-            return null
+            // Navigations the browser starts itself (restores, back/forward, reloads) only show up here.
+            if (!blocksDocument(s, url, documentVerdict(s.levelCache, url))) return null
+            countBlocked(s)
+            main.post { s.error = PageError.Blocked(url) }
+            return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(BLOCKED_PAGE))
         }
         val page = s.pageUrlForBlocking
         val level = s.levelCache
@@ -681,6 +713,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         s.levelCache = levelFor(s.tabId, url)
         if (url.startsWith("javascript:")) {
             wv.evaluateJavascript(Uri.decode(url.removePrefix("javascript:")), null)
+            return
+        }
+        if (blocksDocument(s, url, documentVerdict(s.levelCache, url))) {
+            s.error = PageError.Blocked(url)
             return
         }
         if (Urls.isHttp(url)) s.pageUrlForBlocking = url
@@ -1101,12 +1137,15 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 "http", "https" -> {
                     val prefs = app.settings.current
                     val level = levelFor(s.tabId, url)
-                    if (prefs.stripTrackingParams && level != BlockingLevel.OFF) {
-                        val v = app.blocker.match(level, url, url, AdblockNative.TYPE_DOCUMENT)
-                        if (v != null && v.startsWith("W")) {
-                            view.loadUrl(v.substring(1))
-                            return true
-                        }
+                    val v = documentVerdict(level, url)
+                    if (blocksDocument(s, url, v)) {
+                        countBlocked(s)
+                        s.error = PageError.Blocked(url)
+                        return true
+                    }
+                    if (prefs.stripTrackingParams && v != null && v.startsWith("W")) {
+                        view.loadUrl(v.substring(1))
+                        return true
                     }
                     if (prefs.httpsUpgrade && scheme == "http" && Urls.host(url)?.let { !it.endsWith(".local") && it != "localhost" && !it[0].isDigit() } == true) {
                         view.loadUrl("https://" + url.removePrefix("http://"))
@@ -1181,7 +1220,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.canGoForward = view.canGoForward()
             app.store.updateTab(s.tabId) { it.copy(url = url) }
             val space = spaceOf(s.tabId)
-            if (!isReload && space != null && !space.isPrivate && Urls.isHttp(url) && app.store.current.tab(s.tabId) != null) {
+            val blocked = (s.error as? PageError.Blocked)?.url == url
+            if (!isReload && !blocked && space != null && !space.isPrivate && Urls.isHttp(url) && app.store.current.tab(s.tabId) != null) {
                 app.history.recordVisit(space.storageId, url, view.title ?: "")
             }
         }
@@ -1493,6 +1533,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         private const val MEDIA_GRACE_MS = 30_000L
         private const val BLOCKER_WAIT_MS = 4000L
         private const val MAX_SCRIPTLET_ORIGINS = 24
+        /** Stands in for a blocked page that was requested anyway (the Blocked notice covers it). */
+        private val BLOCKED_PAGE = "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><title>Blocked</title>".toByteArray()
 
         /** The origins whose scriptlets a navigation to [url] may need: its own, plus www./m. siblings. */
         fun scriptletOrigins(url: String): List<String> {

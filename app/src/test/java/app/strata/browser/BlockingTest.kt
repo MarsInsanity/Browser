@@ -5,15 +5,29 @@ import android.webkit.WebView
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.engine.ContextInfo
+import app.strata.browser.engine.PageError
 import app.strata.browser.engine.TabSession
 import app.strata.browser.engine.WindowHost
 import app.strata.browser.model.BlockingLevel
 import app.strata.browser.model.TabKind
+import app.strata.browser.ui.page.ErrorOverlay
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+
+internal fun request(url: String, mainFrame: Boolean, redirect: Boolean = false, headers: Map<String, String> = emptyMap()) =
+    object : WebResourceRequest {
+        override fun getUrl(): android.net.Uri = android.net.Uri.parse(url)
+        override fun isForMainFrame() = mainFrame
+        override fun isRedirect() = redirect
+        override fun hasGesture() = false
+        override fun getMethod() = "GET"
+        override fun getRequestHeaders() = headers
+    }
 
 /** How pages are tied to the blocker (the matching itself is tested in rust/adblock-jni). */
 @RunWith(AndroidJUnit4::class)
@@ -34,16 +48,6 @@ class BlockingTest {
         override fun onElementPicked(session: TabSession, selector: String, host: String) {}
         override fun openLinkFromPage(session: TabSession, url: String, background: Boolean) {}
     }
-
-    private fun request(url: String, mainFrame: Boolean, redirect: Boolean = false, headers: Map<String, String> = emptyMap()) =
-        object : WebResourceRequest {
-            override fun getUrl(): android.net.Uri = android.net.Uri.parse(url)
-            override fun isForMainFrame() = mainFrame
-            override fun isRedirect() = redirect
-            override fun hasGesture() = false
-            override fun getMethod() = "GET"
-            override fun getRequestHeaders() = headers
-        }
 
     /** A loaded tab and its WebView (attached to a window that is never shown). */
     private fun openPage(url: String, windowId: String): Pair<TabSession, WebView> {
@@ -99,5 +103,47 @@ class BlockingTest {
         assertEquals("https://news.test/next", s.pageUrlForBlocking)
         org.junit.Assert.assertNotEquals(BlockingLevel.OFF, s.levelCache)
         app.history.setSiteSetting(space.storageId, "off.test", "blocking", null)
+    }
+}
+
+/** The notice shown instead of a page the lists block. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35])
+class BlockedPageTest {
+    @get:org.junit.Rule val compose = androidx.compose.ui.test.junit4.createComposeRule()
+
+    @Test
+    fun aBlockedPageOffersGoingBackOrContinuingOnce() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://news.test/", TabKind.TEMP)
+        app.engine.load(tab.id, "https://news.test/")
+        val s = app.engine.session(tab.id)
+        val blocked = PageError.Blocked("https://www.scam.test/prize")
+        s.error = blocked
+        var back = 0
+        var continued = 0
+        compose.setContent {
+            ErrorOverlay(blocked, onRetry = {}, onBack = { back++ }, onContinue = { continued++ })
+        }
+        compose.onNodeWithText("Strata blocked scam.test", substring = true).assertExists()
+        compose.onNodeWithText("Reload").assertDoesNotExist()
+        compose.onNodeWithText("Go back").performClick()
+        compose.onNodeWithText("Continue once").performClick()
+        assertEquals(1, back)
+        assertEquals(1, continued)
+
+        // Go back: the notice goes, the page under it stays.
+        compose.runOnIdle { app.engine.leaveBlocked(tab.id) }
+        assertEquals(null, s.error)
+        // Continue once: the blocked page opens, for this visit only.
+        s.error = blocked
+        compose.runOnIdle { app.engine.continueBlocked(tab.id) }
+        assertEquals(null, s.error)
+        assertEquals("www.scam.test", s.allowedDocumentHost)
+        assertEquals("https://www.scam.test/prize", shadowOf(s.webView).lastLoadedUrl)
+        // Leaving the site ends the exception.
+        shadowOf(s.webView).webViewClient.shouldInterceptRequest(s.webView, request("https://news.test/", mainFrame = true))
+        assertEquals(null, s.allowedDocumentHost)
     }
 }

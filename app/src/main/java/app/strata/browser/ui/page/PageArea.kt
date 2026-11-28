@@ -156,7 +156,9 @@ fun PageSlot(c: WindowController, tabId: String, focused: Boolean, modifier: Mod
                 )
             }
         }
-        session.error?.let { ErrorOverlay(it, onRetry = { c.engine.reload(tabId) }) }
+        session.error?.let {
+            ErrorOverlay(it, onRetry = { c.engine.reload(tabId) }, onBack = { c.engine.leaveBlocked(tabId) }, onContinue = { c.engine.continueBlocked(tabId) })
+        }
         SwipeIndicator(session.swipeProgress)
         PullIndicator(session.pullProgress, session.pullRefreshing)
         LinkStatus(session.hoverUrl, Modifier.align(Alignment.BottomStart))
@@ -306,7 +308,7 @@ private fun LinkStatus(url: String?, modifier: Modifier) {
 }
 
 @Composable
-private fun ErrorOverlay(error: PageError, onRetry: () -> Unit) {
+internal fun ErrorOverlay(error: PageError, onRetry: () -> Unit, onBack: () -> Unit = {}, onContinue: () -> Unit = {}) {
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(32.dp),
         verticalArrangement = Arrangement.Center,
@@ -323,7 +325,11 @@ private fun ErrorOverlay(error: PageError, onRetry: () -> Unit) {
                 if (error.outOfMemory) "This page was unloaded to save memory" else "This page crashed",
                 "Reload to continue where you left off.",
             )
-            is PageError.Blocked -> Triple(Icons.Rounded.Shield, "Blocked", "Strata blocked ${Urls.displayHost(error.url)}.")
+            is PageError.Blocked -> Triple(
+                Icons.Rounded.Shield,
+                "Blocked",
+                "Strata blocked ${Urls.displayHost(error.url)}. Your filter lists have it as an ad, tracking, scam or malware site.",
+            )
         }
         Icon(icon, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
@@ -331,7 +337,14 @@ private fun ErrorOverlay(error: PageError, onRetry: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         Spacer(Modifier.height(20.dp))
-        Button(onClick = onRetry) { Text("Reload") }
+        if (error is PageError.Blocked) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onContinue) { Text("Continue once") }
+                Button(onClick = onBack) { Text("Go back") }
+            }
+        } else {
+            Button(onClick = onRetry) { Text("Reload") }
+        }
     }
 }
 
