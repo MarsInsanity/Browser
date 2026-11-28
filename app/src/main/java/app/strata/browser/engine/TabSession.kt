@@ -94,6 +94,8 @@ class TabSession(val tabId: String) {
      * Custom Tab) or by a tap: its server redirects may hand over to an app (OAuth callbacks).
      */
     internal var externalAllowedChain = false
+    /** The current navigation already switched between the desktop and mobile site (redirects switch once). */
+    internal var modeSwitchedInChain = false
 
     fun resetForNavigation(newUrl: String) {
         url = newUrl

@@ -331,7 +331,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 prepareScriptlets(s, url)
                 val restored = restoreState(s.tabId)?.let { runCatching { wv.restoreState(it) }.getOrNull() }
                 if (restored == null || restored.size == 0) {
-                    if (url != Urls.NEW_TAB) load(s, url)
+                    if (url != Urls.NEW_TAB) load(s, url, host)
                 }
             }
         }
@@ -657,7 +657,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     // ---- Navigation API -------------------------------------------------------------------
 
-    fun load(s: TabSession, url: String) {
+    fun load(s: TabSession, url: String) = load(s, url, hostFor(s))
+
+    private fun load(s: TabSession, url: String, host: WindowHost?) {
         val wv = s.webView
         if (wv == null) {
             s.url = url
@@ -670,6 +672,13 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             wv.evaluateJavascript(Uri.decode(url.removePrefix("javascript:")), null)
             return
         }
+        // The site's own Desktop/Mobile choice, or the default for a site without one.
+        val desktop = desktopFor(s, host, url)
+        if (desktop != s.desktop) {
+            s.desktop = desktop
+            UserAgents.apply(wv, desktop, host?.isCompact == true, s.compatIdentity)
+        }
+        s.modeSwitchedInChain = false
         s.externalAllowedChain = true
         wv.loadUrl(url, extraHeaders())
     }
@@ -789,12 +798,13 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     // ---- Desktop mode ---------------------------------------------------------------------
 
-    private fun desktopFor(s: TabSession, host: WindowHost?): Boolean {
+    /** Whether [url] (by default the tab's page) gets the desktop site in [host]'s window. */
+    private fun desktopFor(s: TabSession, host: WindowHost?, url: String = s.url): Boolean {
         val space = spaceOf(s.tabId)
-        val urlHost = Urls.host(s.url)
+        val urlHost = Urls.host(url)
         if (urlHost != null && space != null) {
             // One choice for a site's mobile and desktop hosts; older choices were kept per exact host.
-            val site = desktopSiteKey(s.url)?.let { app.history.siteSettings(space.storageId, it)["desktop"] }
+            val site = desktopSiteKey(url)?.let { app.history.siteSettings(space.storageId, it)["desktop"] }
                 ?: app.history.siteSettings(space.storageId, urlHost)["desktop"]
             site?.let { return it == "on" }
         }
@@ -977,7 +987,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val s = session(id)
         s.url = url
         create(s, host, loadInitial = false)
-        load(s, url)
+        load(s, url, host)
         return s
     }
 
@@ -1096,7 +1106,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val scheme = request.url.scheme?.lowercase()
             if (!request.isForMainFrame) return false
             // A page navigating on its own (no tap) can't hand over to an app through redirects.
-            if (!request.isRedirect) s.externalAllowedChain = request.hasGesture()
+            if (!request.isRedirect) {
+                s.externalAllowedChain = request.hasGesture()
+                s.modeSwitchedInChain = false
+            }
             when (scheme) {
                 "http", "https" -> {
                     val prefs = app.settings.current
@@ -1119,13 +1132,19 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     ) {
                         hostFor(s)?.let { it.peek(url, s); return true }
                     }
-                    // Sign-in compatibility: switch identity before the request is made (cancel and reload).
+                    // Sign-in compatibility and the site's Desktop/Mobile choice (or the default when
+                    // it has none): switch identity before the request is made (cancel and reload).
+                    // A redirect chain switches modes once at most, so sites can't bounce it.
                     val wantCompat = wantsCompatIdentity(s, url)
-                    if (wantCompat != s.compatIdentity) {
+                    val desktop = if (request.isRedirect && s.modeSwitchedInChain) s.desktop else desktopFor(s, hostFor(s), url)
+                    if (wantCompat != s.compatIdentity || desktop != s.desktop) {
+                        val target = if (desktop && !s.desktop) desktopAddress(url) else url
+                        if (desktop != s.desktop) s.modeSwitchedInChain = true
                         s.compatIdentity = wantCompat
-                        UserAgents.apply(view as BrowserWebView, s.desktop, hostFor(s)?.isCompact == true, wantCompat)
-                        prepareScriptlets(s, url)
-                        view.loadUrl(url, extraHeaders())
+                        s.desktop = desktop
+                        UserAgents.apply(view as BrowserWebView, desktop, hostFor(s)?.isCompact == true, wantCompat)
+                        prepareScriptlets(s, target)
+                        view.loadUrl(target, extraHeaders())
                         return true
                     }
                     prepareScriptlets(s, url)

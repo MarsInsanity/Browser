@@ -269,4 +269,42 @@ class SiteCompatTest {
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
     }
+
+    @Test
+    fun aSitesDesktopChoiceAppliesOnEveryNavigation() {
+        app.settings.update { it.copy(desktopMode = DesktopMode.AUTO) }
+        val host = TestHost("per-site-window") // wide: desktop sites by default
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        app.history.setSiteSetting(space.storageId, "youtube.com", "desktop", "off")
+        val tab = app.store.openTab(space.id, "https://www.google.com/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val s = app.engine.session(tab.id)
+        val wv = s.webView!!
+        val client = shadowOf(wv).webViewClient
+        assertEquals(true, s.desktop)
+
+        // A result tapped on Google opens YouTube the way the user asked for it there.
+        assertEquals(true, client.shouldOverrideUrlLoading(wv, request("https://www.youtube.com/watch?v=1", redirect = false, gesture = true)))
+        assertEquals(false, s.desktop)
+        assertEquals("https://www.youtube.com/watch?v=1", shadowOf(wv).lastLoadedUrl)
+        // The next site, without a choice of its own, gets the window's default again.
+        assertEquals(true, client.shouldOverrideUrlLoading(wv, request("https://example.org/", redirect = false, gesture = true)))
+        assertEquals(true, s.desktop)
+        // Same mode: the navigation just goes ahead.
+        assertEquals(false, client.shouldOverrideUrlLoading(wv, request("https://example.org/a", redirect = false, gesture = true)))
+        // A redirect chain switches once at most.
+        assertEquals(true, client.shouldOverrideUrlLoading(wv, request("https://m.youtube.com/", redirect = true, gesture = false)))
+        assertEquals(false, s.desktop)
+        assertEquals(false, client.shouldOverrideUrlLoading(wv, request("https://example.net/", redirect = true, gesture = false)))
+        assertEquals(false, s.desktop)
+        // Typed addresses too.
+        app.engine.load(s, "https://example.org/")
+        assertEquals(true, s.desktop)
+        app.engine.load(s, "https://youtube.com/")
+        assertEquals(false, s.desktop)
+        app.history.setSiteSetting(space.storageId, "youtube.com", "desktop", null)
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
 }
