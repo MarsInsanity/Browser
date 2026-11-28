@@ -137,7 +137,12 @@ fun paletteActions(c: WindowController): List<PaletteItem.Action> = buildList {
     add(PaletteItem.Action("Clear Other Tabs", Icons.Rounded.ClearAll, "Ctrl Shift K") { c.clearOtherTabs() })
     add(PaletteItem.Action("Clear All Tabs", Icons.Rounded.DeleteSweep, "Ctrl Alt Shift K") { c.clearOtherTabs(all = true) })
     add(PaletteItem.Action("Collapse All Folders", Icons.Rounded.UnfoldLess, null) { c.collapseAllFolders() })
-    add(PaletteItem.Action("Sync with Zen Browser", Icons.Rounded.Sync, null) { c.syncDialog = true })
+    if (c.app.sync.signedIn) {
+        add(PaletteItem.Action("Sync Now", Icons.Rounded.Sync, null) { c.app.sync.syncNow(manual = true) })
+        add(PaletteItem.Action("Show Tabs from Other Devices", Icons.Rounded.Devices, null) { c.utility = Utility.DEVICES })
+    } else {
+        add(PaletteItem.Action("Sync with Zen Browser", Icons.Rounded.Sync, null) { c.syncDialog = true })
+    }
     if (tab != null) {
         add(PaletteItem.Action(if (tab.kind == TabKind.PIN) "Unpin Tab" else "Pin Tab", Icons.Rounded.PushPin, "Ctrl D") { c.togglePin(tab.id) })
         add(PaletteItem.Action(if (tab.kind == TabKind.SAVED) "Unsave Tab" else "Save Tab", Icons.Rounded.BookmarkAdd, null) { if (tab.kind == TabKind.SAVED) c.unsave(tab.id) else c.save(tab.id) })
@@ -218,6 +223,9 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     if (actions.isNotEmpty()) sections += PaletteSection("Actions", actions)
     val spaces = s.orderedSpaces().filter { !it.isPrivate && it.id != space.id && it.name.lowercase().contains(lower) }.take(2)
     if (spaces.isNotEmpty()) sections += PaletteSection("Spaces", spaces.map { PaletteItem.SpaceItem(it) })
+    val remote = c.app.sync.remoteClients.value.flatMap { cl -> cl.tabs.map { cl.name to it } }
+        .filter { (_, t) -> t.url !in openUrls && (t.title.lowercase().contains(lower) || t.url.lowercase().contains(lower)) }.take(4)
+    if (remote.isNotEmpty()) sections += PaletteSection("Other Devices", remote.map { (device, t) -> PaletteItem.Open(t.url, t.title.ifBlank { t.url }, "$device · ${Urls.displayHost(t.url)}") })
     val sugg = suggestions.filter { !it.equals(q, ignoreCase = true) }.take(3)
     if (sugg.isNotEmpty()) sections += PaletteSection("Suggestions", sugg.map { PaletteItem.Search(it, engineName) })
     return sections

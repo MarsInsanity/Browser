@@ -54,6 +54,8 @@ import app.strata.browser.data.SidebarEdge
 import app.strata.browser.ui.command.CommandPalette
 import app.strata.browser.ui.compact.CompactLayout
 import app.strata.browser.ui.components.TextInputDialog
+import app.strata.browser.ui.components.browserClickable
+import androidx.compose.material.icons.rounded.Lock
 import app.strata.browser.ui.overlays.PageContextMenu
 import app.strata.browser.ui.overlays.PeekOverlay
 import app.strata.browser.ui.overlays.ReaderOverlay
@@ -97,6 +99,7 @@ fun BrowserScreen(c: WindowController) {
                 ReaderOverlay(c)
                 SyncDialog(c)
                 RenameDialog(c)
+                LockedOverlay(c)
                 NoticeBar(c, Modifier.align(Alignment.BottomCenter))
                 FullscreenLayer(c)
             }
@@ -248,6 +251,28 @@ private fun RenameDialog(c: WindowController) {
             val space = s.space(target.id) ?: return
             TextInputDialog("Rename Space", space.name, onDismiss = { c.renameTarget = null }) { v -> c.store.updateSpace(space.id) { it.copy(name = v.ifBlank { "Space" }) } }
         }
+    }
+}
+
+/** A locked Space hides its tabs until the device owner authenticates. */
+@Composable
+private fun LockedOverlay(c: WindowController) {
+    val space = c.currentSpace()
+    if (!space.settings.lockWithBiometrics || space.id in c.app.unlockedSpaces) return
+    val colors = LocalSpaceColors.current
+    androidx.compose.foundation.layout.Column(
+        Modifier.fillMaxSize().background(colors.backgroundBrush()).browserClickable({}),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Lock, null, Modifier.padding(8.dp), tint = colors.content)
+        Text("Space Locked", color = colors.content, style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
+        Text("Unlock to view your tabs.", color = colors.contentSecondary, modifier = Modifier.padding(top = 4.dp, bottom = 20.dp))
+        androidx.compose.material3.Button(onClick = {
+            c.activity?.authenticate("Unlock ${space.name}") { c.app.unlockedSpaces.add(space.id) }
+        }) { Text("Unlock ${space.name}") }
+        val other = c.store.current.orderedSpaces().firstOrNull { !it.isPrivate && it.id != space.id && !it.settings.lockWithBiometrics }
+        if (other != null) TextButton(onClick = { c.switchSpace(other.id) }) { Text("Switch Space", color = colors.content) }
     }
 }
 

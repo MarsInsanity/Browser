@@ -1,11 +1,340 @@
 package app.strata.browser.ui.sync
 
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.text.format.DateUtils
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.TabletAndroid
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import app.strata.browser.BrowserActivity
+import app.strata.browser.StrataApp
+import app.strata.browser.engine.Profiles
+import app.strata.browser.ui.Notice
+import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.components.Favicon
+import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.theme.LocalSpaceColors
+import app.strata.browser.util.Urls
+import app.strata.sync.RemoteClient
+import app.strata.sync.WebChannelBridge
+import kotlinx.coroutines.launch
 
-/** Mozilla account / Zen sync sign-in and status. Filled in by the sync integration. */
+private const val SIGNIN_PROFILE = "fxa-signin"
+
+/** Mozilla account sign-in, hosted in a throwaway WebView that talks to accounts.firefox.com. */
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun SyncDialog(c: WindowController) {
     if (!c.syncDialog) return
-    c.syncDialog = false
+    val sync = c.app.sync
+    val pairing = c.syncPairingUrl
+    val flow = remember(pairing) { runCatching { sync.beginSignIn(pairing) }.getOrNull() }
+    val bridge = remember(flow) { flow?.let { sync.bridgeFor(it) } }
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val supported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
+        WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+    fun close() { c.syncDialog = false; c.syncPairingUrl = null }
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).browserClickable({ close() }), contentAlignment = Alignment.Center) {
+        Surface(
+            Modifier.padding(if (c.compact) 0.dp else 24.dp).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = if (c.compact) maxHeight else 760.dp).browserClickable({}),
+            shape = RoundedCornerShape(if (c.compact) 0.dp else 24.dp), shadowElevation = 18.dp,
+        ) {
+            Column {
+                Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Sync, null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Sync with Zen Browser", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Sign in with the Mozilla account you use in Zen", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { close() }) { Icon(Icons.Rounded.Close, "Close") }
+                }
+                HorizontalDivider()
+                Box(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 420.dp)) {
+                    when {
+                        !supported -> Message("Update Android System WebView to sign in. This version can't host the Mozilla account page safely.")
+                        flow == null || bridge == null -> Message("This pairing link isn't from accounts.firefox.com.")
+                        error != null -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Message(error!!)
+                            Button(onClick = { error = null; busy = false }) { Text("Try Again") }
+                        }
+                        busy -> Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                            CircularProgressIndicator()
+                            Spacer(Modifier.height(16.dp))
+                            Text("Connecting to Zen…")
+                        }
+                        else -> AndroidView(
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    if (Profiles.supported) runCatching {
+                                        ProfileStore.getInstance().getOrCreateProfile(SIGNIN_PROFILE)
+                                        WebViewCompat.setProfile(this, SIGNIN_PROFILE)
+                                    }
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    webViewClient = object : WebViewClient() {}
+                                    val origin = Urls.originOf(flow.authorizeUrl) ?: "https://accounts.firefox.com"
+                                    WebViewCompat.addDocumentStartJavaScript(this, WebChannelBridge.INJECTED_SCRIPT, setOf(origin))
+                                    WebViewCompat.addWebMessageListener(this, WebChannelBridge.JS_OBJECT_NAME, setOf(origin)) { _, message, _, isMainFrame, reply ->
+                                        if (!isMainFrame) return@addWebMessageListener
+                                        val data = message.data ?: return@addWebMessageListener
+                                        val result = bridge.onMessage(data)
+                                        result.responseJson?.let { reply.postMessage(it) }
+                                        when (val outcome = result.outcome) {
+                                            is WebChannelBridge.Outcome.OAuthCode -> {
+                                                busy = true
+                                                scope.launch {
+                                                    sync.completeSignIn(flow, outcome)
+                                                        .onSuccess { close(); c.notice = Notice("Syncing with Zen Browser") }
+                                                        .onFailure { error = "Sign-in couldn't finish: ${it.message}" }
+                                                }
+                                            }
+                                            WebChannelBridge.Outcome.Cancelled -> close()
+                                            is WebChannelBridge.Outcome.Error -> error = outcome.message
+                                            else -> {}
+                                        }
+                                    }
+                                    loadUrl(flow.authorizeUrl)
+                                }
+                            },
+                            onRelease = { wv ->
+                                wv.destroy()
+                                if (Profiles.supported) wv.postDelayed({ runCatching { ProfileStore.getInstance().deleteProfile(SIGNIN_PROFILE) } }, 1000)
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Message(text: String) {
+    Text(text, Modifier.fillMaxWidth().padding(24.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Settings → Sync. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SyncSettings(app: StrataApp) {
+    val context = LocalContext.current
+    val account by app.sync.account.collectAsState()
+    val status by app.sync.status.collectAsState()
+    val prefs by app.sync.prefs.collectAsState()
+    val zen by app.sync.zenSpaces.collectAsState()
+    val bookmarks by app.sync.bookmarks.collectAsState()
+    val clients by app.sync.remoteClients.collectAsState()
+    val session by app.store.state.collectAsState()
+    var message by remember { mutableStateOf<String?>(null) }
+    val card = Modifier.fillMaxWidth().padding(top = 14.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(16.dp)
+
+    if (account == null) {
+        Column(card) {
+            Text("Sync with Zen Browser", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Sign in with your Mozilla account to see Zen's open tabs here, send tabs between devices, share history, " +
+                    "and bring over Zen's spaces, pinned tabs, essentials and bookmarks.",
+                fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = {
+                context.startActivity(Intent(context, BrowserActivity::class.java).setAction(BrowserActivity.ACTION_SYNC_SIGNIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }) { Text("Sign In") }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Or in Zen, open Settings → Sync → Connect another device and scan the QR code with your camera: the link opens in Strata and connects automatically.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+    val acct = account!!
+    Column(card) {
+        Text(acct.email ?: "Mozilla account", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Text(
+            when {
+                status.running -> "Syncing…"
+                status.error != null -> status.error!!
+                status.lastSyncMs > 0 -> "Last synced ${DateUtils.getRelativeTimeSpanString(status.lastSyncMs)}"
+                else -> "Not synced yet"
+            },
+            fontSize = 13.sp, color = if (status.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { app.sync.syncNow(manual = true) }, enabled = !status.running) { Text("Sync Now") }
+            if (status.needsSignIn) OutlinedButton(onClick = {
+                context.startActivity(Intent(context, BrowserActivity::class.java).setAction(BrowserActivity.ACTION_SYNC_SIGNIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }) { Text("Sign In Again") }
+        }
+    }
+    Column(card) {
+        Text("Sync", fontWeight = FontWeight.SemiBold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((engine, label) in listOf("tabs" to "Open tabs", "history" to "History", "bookmarks" to "Bookmarks", "spaces" to "Zen spaces")) {
+                FilterChip(engine in prefs.engines, {
+                    app.sync.updatePrefs { p -> p.copy(engines = if (engine in p.engines) p.engines - engine else p.engines + engine) }
+                }, label = { Text(label) })
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("History comes from and goes to", fontSize = 13.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val spaces = session.orderedSpaces().filter { !it.isPrivate }
+            for (sp in spaces) {
+                FilterChip((prefs.historySpaceId ?: spaces.firstOrNull()?.id) == sp.id, { app.sync.updatePrefs { it.copy(historySpaceId = sp.id) } }, label = { Text(sp.name) })
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        var name by remember { mutableStateOf(app.sync.deviceName) }
+        OutlinedTextField(name, { name = it; app.sync.updatePrefs { p -> p.copy(deviceName = it.ifBlank { null }) } }, label = { Text("This device's name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    }
+    Column(card) {
+        Text("Bring over from Zen", fontWeight = FontWeight.SemiBold)
+        val z = zen
+        Text(
+            if (z == null) "Zen spaces appear after a sync once “Sync Spaces” is on in Zen's Sync settings."
+            else "${z.spaces.size} spaces, ${z.tabs.count { it.essential }} essentials, ${z.tabs.count { it.pinned && !it.essential }} pinned tabs, ${z.folders.size} folders",
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+            OutlinedButton(onClick = { message = "Imported ${app.sync.importZenSpaces()} tabs from Zen" }, enabled = z != null) { Text("Import Zen Spaces") }
+            OutlinedButton(onClick = {
+                val target = session.orderedSpaces().firstOrNull { !it.isPrivate }?.id ?: return@OutlinedButton
+                message = "Imported ${app.sync.importBookmarks(target)} bookmarks"
+            }, enabled = bookmarks != null) { Text("Import Bookmarks") }
+        }
+        message?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 6.dp)) }
+    }
+    if (clients.isNotEmpty()) {
+        Column(card) {
+            Text("Your devices", fontWeight = FontWeight.SemiBold)
+            for (cl in clients) Text("${cl.name} · ${cl.tabs.size} tabs", fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+    TextButton(onClick = { app.sync.signOut() }, modifier = Modifier.padding(top = 8.dp)) { Text("Sign Out", color = MaterialTheme.colorScheme.error) }
+    Text(
+        "Strata signs in as a Firefox for Android client, because Mozilla only releases Sync keys to its own apps. Your account password and keys never leave this device unencrypted.",
+        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(6.dp),
+    )
+}
+
+/** Tabs open on your other devices (Zen, Firefox), shown in the sidebar's utility panel. */
+@Composable
+fun DevicesList(c: WindowController) {
+    val clients by c.app.sync.remoteClients.collectAsState()
+    val account by c.app.sync.account.collectAsState()
+    val colors = LocalSpaceColors.current
+    if (account == null) {
+        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Sync with Zen Browser", fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Text("See tabs from your other devices here.", fontSize = 13.sp, color = colors.contentSecondary, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(10.dp))
+            Button(onClick = { c.syncDialog = true }) { Text("Sign In") }
+        }
+        return
+    }
+    if (clients.isEmpty()) {
+        Text("No other devices yet. Open Zen with Sync turned on.", Modifier.padding(24.dp), fontSize = 13.sp, color = colors.contentSecondary, textAlign = TextAlign.Center)
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize()) {
+        for (cl in clients) {
+            item(key = "c:${cl.id}") { DeviceHeader(cl) }
+            for (tab in cl.tabs.sortedByDescending { it.lastUsed }.take(50)) {
+                item(key = "t:${cl.id}:${tab.url}") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(46.dp).clip(RoundedCornerShape(12.dp))
+                            .browserClickable({ c.open(tab.url, OpenIn.NEW_TAB) }).padding(start = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Favicon(tab.url, null, 16.dp, colors.accent)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(tab.title.ifBlank { tab.url }, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = LocalContentColor.current)
+                            Text(Urls.displayHost(tab.url), fontSize = 11.sp, color = colors.contentSecondary, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceHeader(cl: RemoteClient) {
+    val colors = LocalSpaceColors.current
+    Row(Modifier.padding(start = 18.dp, top = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            when (cl.deviceKind) { "phone", "mobile" -> Icons.Rounded.PhoneAndroid; "tablet" -> Icons.Rounded.TabletAndroid; else -> Icons.Rounded.Computer },
+            null, Modifier.size(14.dp), tint = colors.contentSecondary,
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(cl.name.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = colors.contentSecondary, maxLines = 1)
+    }
 }

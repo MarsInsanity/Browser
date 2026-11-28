@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 enum class PaletteMode { NEW_TAB, EDIT }
-enum class Utility { ARCHIVE, HISTORY, DOWNLOADS }
+enum class Utility { ARCHIVE, HISTORY, DOWNLOADS, DEVICES }
 enum class OpenIn { CURRENT, NEW_TAB, BACKGROUND, SPLIT, PEEK, NEW_WINDOW }
 
 data class PeekState(val session: TabSession, val sourceTabId: String?, val spaceId: String, val title: String = "Peek")
@@ -87,6 +87,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
     var compact by mutableStateOf(false)
     var newSpaceDialog by mutableStateOf(false)
     var syncDialog by mutableStateOf(false)
+    var syncPairingUrl by mutableStateOf<String?>(null)
     val savedCollapsed = mutableStateMapOf<String, Boolean>()
 
     init {
@@ -131,7 +132,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             val childFolders = folders.filter { it.parentId == parent && it.saved == saved }
             val childTabs = tabs.filter { it.folderId == parent && (it.kind == TabKind.SAVED) == saved }
             val combined = (childFolders.map { it.order to (it as Any) } + childTabs.map { it.order to (it as Any) })
-                .sortedWith(compareBy({ it.first }, { (it.second as? Tab)?.createdAt ?: 0 }))
+                .sortedWith(compareBy({ it.first }, { (it.second as? Tab)?.createdAt ?: 0L }))
             for ((_, item) in combined) {
                 when (item) {
                     is Folder -> {

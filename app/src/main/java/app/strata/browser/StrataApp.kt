@@ -44,6 +44,9 @@ class StrataApp : Application() {
 
     private val main = Handler(Looper.getMainLooper())
 
+    /** Locked Spaces unlocked during this foreground session; cleared when the app leaves. */
+    val unlockedSpaces = androidx.compose.runtime.mutableStateListOf<String>()
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -58,12 +61,13 @@ class StrataApp : Application() {
 
         // Start compiling/loading the blocker right away; it is ready long before the first page.
         levelsInUse().forEach { blocker.prepare(it) }
-        FilterUpdateWorker.schedule(this)
+        runCatching { FilterUpdateWorker.schedule(this) }
 
-        if (settings.current.remoteDebugging || BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+        if (settings.current.remoteDebugging || BuildConfig.DEBUG) runCatching { WebView.setWebContentsDebuggingEnabled(true) }
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStop(owner: LifecycleOwner) {
+                unlockedSpaces.clear()
                 store.flush()
                 engine.persistStates()
                 blocker.persistStats()
@@ -71,6 +75,7 @@ class StrataApp : Application() {
 
             override fun onStart(owner: LifecycleOwner) {
                 runMaintenance()
+                sync.onForeground()
             }
         })
 
@@ -84,6 +89,7 @@ class StrataApp : Application() {
             }
         }
         scheduleMaintenance()
+        if (sync.signedIn) sync.scheduleBackground()
     }
 
     fun levelsInUse(): Set<BlockingLevel> =

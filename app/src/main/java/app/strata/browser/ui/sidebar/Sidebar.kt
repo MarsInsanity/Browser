@@ -339,7 +339,9 @@ private fun PinsGrid(c: WindowController, pins: List<Tab>, selected: String?) {
                     val tab = pins[i++]
                     PinTile(c, tab, tab.id == selected, Modifier.weight(1f))
                 }
-                if (!settings.stretchPins) repeat(maxCols - count) { if (rows > 1 && count < maxCols && r == rows - 1) Spacer(Modifier.weight(1f)) }
+                // Balanced rows keep one tile width; only "stretch" lets a short row fill the width.
+                val slots = base + if (extra > 0) 1 else 0
+                if (!settings.stretchPins && rows > 1) repeat(slots - count) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

@@ -66,6 +66,10 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
     val colors = LocalSpaceColors.current
     var query by remember(utility) { mutableStateOf("") }
     Column(modifier) {
+        Text(
+            when (utility) { Utility.ARCHIVE -> "Archive"; Utility.HISTORY -> "History"; Utility.DOWNLOADS -> "Downloads"; Utility.DEVICES -> "Other Devices" },
+            fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp),
+        )
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(20.dp)).background(colors.content.copy(alpha = 0.08f)).padding(3.dp),
@@ -78,7 +82,15 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
                             .browserClickable({ c.utility = u }),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(u.name.lowercase().replaceFirstChar { it.uppercase() }, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                        Icon(
+                            when (u) {
+                                Utility.ARCHIVE -> Icons.Rounded.Inventory2
+                                Utility.HISTORY -> Icons.Rounded.History
+                                Utility.DOWNLOADS -> Icons.Rounded.Download
+                                Utility.DEVICES -> Icons.Rounded.Devices
+                            },
+                            u.name.lowercase(), Modifier.size(18.dp), tint = if (selected) colors.content else colors.contentSecondary,
+                        )
                     }
                 }
             }
@@ -104,6 +116,7 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
             Utility.ARCHIVE -> ArchiveList(c, query)
             Utility.HISTORY -> HistoryList(c, query)
             Utility.DOWNLOADS -> DownloadList(c, query)
+            Utility.DEVICES -> app.strata.browser.ui.sync.DevicesList(c)
         }
     }
 }

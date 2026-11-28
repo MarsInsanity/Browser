@@ -9,6 +9,24 @@ The feature set and design follow [Crest](https://github.com/crest-browser/Crest
 Mac/iOS only. Strata is an independent Android implementation with its own name and icon; see
 [`docs/crest-parity-spec.md`](docs/crest-parity-spec.md) and [`docs/PARITY.md`](docs/PARITY.md).
 
+<p>
+  <img src="docs/screenshots/wide-sidebar.png" width="49%" alt="Strata on a tablet: the sidebar with pins, a folder, open tabs and a Split View group">
+  <img src="docs/screenshots/wide-palette.png" width="49%" alt="The command palette">
+</p>
+<p>
+  <img src="docs/screenshots/wide-studio.png" width="49%" alt="Space Studio with the thirteen color sets">
+  <img src="docs/screenshots/compact-tabs.png" width="23%" alt="Compact layout: the tab viewer">
+  <img src="docs/screenshots/compact-page.png" width="23%" alt="Compact layout: page with the bottom address bar">
+</p>
+
+## Sync with Zen Browser
+
+Settings → Sync → **Sign In** with the Mozilla account you use in Zen (or scan Zen's *Connect another
+device* QR code with your camera). Strata then shows Zen's open tabs under *Other Devices*, appears in
+Zen's synced tabs, receives tabs sent from Zen, shares history with one chosen Space, and can import
+Zen's spaces (pinned tabs, essentials, folders, splits) and bookmarks. Protocol notes:
+[`docs/zen-sync-protocol.md`](docs/zen-sync-protocol.md).
+
 ## Install with Obtainium
 
 1. In Obtainium, tap **Add App** and paste this repository's URL.

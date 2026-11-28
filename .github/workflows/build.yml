@@ -96,7 +96,7 @@ jobs:
           fi
 
       - name: Build
-        run: ./gradlew --no-daemon --stacktrace :sync:test :app:assembleRelease
+        run: ./gradlew --no-daemon --stacktrace :sync:test :app:testDebugUnitTest --tests 'app.strata.browser.LogicTest' :app:assembleRelease
 
       - name: Collect APK
         run: |
