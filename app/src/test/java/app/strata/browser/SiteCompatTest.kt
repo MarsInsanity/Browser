@@ -883,4 +883,33 @@ class SiteCompatTest {
         pass.onProvideAutofillStructure(structure, 0)
         assertEquals("matched to the site, not to Strata", "router.local", structure.recordedDomain)
     }
+
+    @Test
+    fun aPageFromAClosedWindowIsRebuiltWhereAutofillCanReachIt() {
+        val first = Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup()
+        val second = Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup()
+        val customTab = object : TestHost("closing-custom-tab") { override val activityContext: android.content.Context = first.get() }
+        val main = object : TestHost("main-window") { override val activityContext: android.content.Context = second.get() }
+        app.engine.registerHost(customTab)
+        app.engine.registerHost(main)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://login.example/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(first.get()), customTab)
+        val built = app.engine.session(tab.id).webView!!
+        // The window is still open: moving the page there keeps it as it is.
+        app.engine.attach(tab.id, android.widget.FrameLayout(second.get()), main)
+        org.junit.Assert.assertSame(built, app.engine.session(tab.id).webView)
+        app.engine.attach(tab.id, android.widget.FrameLayout(first.get()), customTab)
+        // "Open in Strata": the Custom Tab finishes and the page moves to the main window.
+        first.get().finish()
+        app.engine.attach(tab.id, android.widget.FrameLayout(second.get()), main)
+        val rebuilt = app.engine.session(tab.id).webView!!
+        org.junit.Assert.assertNotSame(built, rebuilt)
+        assertEquals(second.get(), (rebuilt.context as android.content.MutableContextWrapper).baseContext)
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(customTab)
+        app.engine.unregisterHost(main)
+        first.pause().stop().destroy()
+        second.pause().stop().destroy()
+    }
 }

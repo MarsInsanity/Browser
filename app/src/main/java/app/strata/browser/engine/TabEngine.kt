@@ -219,6 +219,13 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val s = session(tabId)
         // A crashed page waits for the Reload button instead of being recreated (and crashing again).
         if (s.webView == null && s.error is PageError.Crashed) return
+        // Chromium binds a WebView's autofill (password managers) and passkey plumbing to the Activity
+        // it was built in, and never moves it. A page whose Activity is gone (a Custom Tab after
+        // "Open in Strata", a closed window, a recreated Activity) is rebuilt here, history restored.
+        if (s.webView != null && s.fullscreenView == null && !s.media.playing) {
+            val built = s.webViewActivity?.get() as? android.app.Activity
+            if (built !== host.activityContext && host.activityContext is android.app.Activity && (built == null || built.isFinishing || built.isDestroyed)) unload(tabId)
+        }
         val wv = s.webView ?: create(s, host)
         if (wv.parent !== container) {
             (wv.parent as? ViewGroup)?.removeView(wv)
@@ -320,6 +327,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val space = spaceOf(s.tabId)
         val ctx = MutableContextWrapper(host?.activityContext ?: app)
         val wv = BrowserWebView(ctx, s.tabId)
+        s.webViewActivity = java.lang.ref.WeakReference(host?.activityContext ?: app)
         if (space != null) Profiles.apply(wv, space)
         configure(wv, s, space, host)
         if (s.audioMuted && WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(wv, true)
