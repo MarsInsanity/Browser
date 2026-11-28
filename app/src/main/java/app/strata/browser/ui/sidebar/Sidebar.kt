@@ -768,7 +768,7 @@ private fun SplitRowItem(c: WindowController, item: SidebarItem.SplitRow, select
             .background(colors.content.copy(alpha = if (groupSelected) 0.10f else 0.05f))
             .padding(vertical = 4.dp),
     ) {
-        Row(Modifier.padding(horizontal = 12.dp).height(26.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 12.dp).heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.VerticalSplit, null, Modifier.size(14.dp), tint = colors.contentSecondary)
             Spacer(Modifier.width(6.dp))
             Text("Split View", fontSize = 12.sp, color = colors.contentSecondary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))

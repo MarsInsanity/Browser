@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -268,7 +269,7 @@ private fun Header(text: String) {
 private fun Row2(url: String, title: String, subtitle: String, onClick: () -> Unit, trailing: @Composable () -> Unit) {
     val colors = LocalSpaceColors.current
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(52.dp).clip(RoundedCornerShape(12.dp)).browserClickable(onClick).padding(start = 10.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 52.dp).clip(RoundedCornerShape(12.dp)).browserClickable(onClick).padding(start = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Start,
     ) {
         Favicon(url, null, 18.dp, colors.accent)

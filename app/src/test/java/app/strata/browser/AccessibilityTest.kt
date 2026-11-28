@@ -25,6 +25,7 @@ import app.strata.browser.engine.PagePrompt
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
 import app.strata.browser.ui.Notice
+import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.PagePromptDialog
@@ -159,5 +160,22 @@ class AccessibilityTest {
             built.pause().stop().destroy()
             org.robolectric.RuntimeEnvironment.setFontScale(1f)
         }
+    }
+
+    @Test
+    fun paletteRowsKeepTheirAddressLineAtLargeFontSizes() {
+        val c = WindowController(app, "a11y-palette-scale")
+        app.store.openTab(c.currentSpace().id, "https://example.org/", TabKind.TEMP, title = "Example page")
+        c.paletteText = ""
+        c.palette = PaletteMode.EDIT
+        compose.setContent {
+            val d = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, fontScale = 1.5f)) {
+                BrowserScreen(c)
+            }
+        }
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText("example.org").fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+        org.junit.Assert.assertFalse("the address under the title is cut off", layouts.single().didOverflowHeight)
     }
 }

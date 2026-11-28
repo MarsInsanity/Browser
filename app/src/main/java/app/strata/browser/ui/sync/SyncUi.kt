@@ -395,7 +395,7 @@ fun DevicesList(c: WindowController) {
             for (tab in cl.tabs.sortedByDescending { it.lastUsed }.distinctBy { it.url }.take(50)) {
                 item(key = "t:${cl.id}:${tab.url}") {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(46.dp).clip(RoundedCornerShape(12.dp))
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 46.dp).clip(RoundedCornerShape(12.dp))
                             .browserClickable({ c.open(tab.url, OpenIn.NEW_TAB) }).padding(start = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

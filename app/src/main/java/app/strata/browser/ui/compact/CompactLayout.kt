@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -171,7 +172,7 @@ private fun SplitCards(c: WindowController) {
             val tab = state.tab(id) ?: continue
             val active = id == focused
             Row(
-                Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(16.dp))
+                Modifier.weight(1f).heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp))
                     .background(if (active) colors.content.copy(alpha = 0.22f) else colors.content.copy(alpha = 0.08f))
                     .browserClickable({ c.store.focusInSplit(group.id, id) }, label = tab.displayTitle)
                     .padding(horizontal = 10.dp),

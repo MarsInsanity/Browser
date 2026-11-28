@@ -516,7 +516,7 @@ private fun PaletteRow(c: WindowController, item: PaletteItem, selected: Boolean
     Row(
         Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .heightIn(min = 52.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(if (selected) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f) else Color.Transparent)
             .drawBehind {
