@@ -301,6 +301,14 @@ private fun General(app: StrataApp, s: AppSettings, session: SessionState, set: 
             context.startActivity(Intent(AndroidSettings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
         }
     }
+    Section("Passwords and passkeys") {
+        val service = remember { autofillServiceLabel(context) }
+        ActionItem(
+            "Choose password manager",
+            if (service != null) "Sign-in forms and passkeys are filled by $service" else "No autofill service is on. Pick Bitwarden or another password manager in Android's settings",
+        ) { openAutofillSettings(context) }
+    }
+    Note("Password managers fill sign-in forms through Android: tap a username or password field and pick a login. For passkeys, Bitwarden may ask you to trust Strata as a browser the first time.")
     Section("Startup") {
         Toggle("Restore tabs and windows", s.restoreSession) { v -> set { it.copy(restoreSession = v) } }
     }
@@ -703,4 +711,25 @@ private fun About(app: StrataApp) {
         }
     }
     Note("Design and features follow Crest (MPL-2.0). Ad blocking uses Brave's adblock-rust (MPL-2.0) with EasyList, EasyPrivacy and uBlock Origin lists and resources (GPL-3.0). Reader uses Mozilla Readability (Apache-2.0).")
+}
+
+/** The autofill service the user picked (e.g. Bitwarden), or null when autofill is off. */
+private fun autofillServiceLabel(context: android.content.Context): String? = runCatching {
+    val am = context.getSystemService(android.view.autofill.AutofillManager::class.java) ?: return null
+    if (!am.isEnabled) return null
+    val component = if (Build.VERSION.SDK_INT >= 28) am.autofillServiceComponentName else null
+    val pkg = component?.packageName ?: return "your autofill service"
+    runCatching { context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+}.getOrNull()
+
+/** Android's password manager / autofill service settings. */
+private fun openAutofillSettings(context: android.content.Context) {
+    val intents = buildList {
+        if (Build.VERSION.SDK_INT >= 34) add(Intent(AndroidSettings.ACTION_CREDENTIAL_PROVIDER))
+        add(Intent("android.settings.AUTOFILL_SETTINGS"))
+        add(Intent(AndroidSettings.ACTION_SETTINGS))
+    }
+    for (intent in intents) {
+        if (runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+    }
 }

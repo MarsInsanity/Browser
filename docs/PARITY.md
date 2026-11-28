@@ -82,6 +82,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Trackpad: two-finger scroll, swipe back/forward, right click, hover, pinch | ✅ | Android 14+ classified swipes, Android 13 legacy touchpad, wheel tilt. |
 | Keyboard shortcuts (Crest map, Meta+/ helper) | ✅ | |
 | Fullscreen video, Picture in Picture | ✅ | |
+| Password managers (autofill, passkeys) | ✅ | Through Android: the system autofill service (Bitwarden, …) fills page forms; passkeys via Credential Manager on behalf of the page origin. Settings → General → Passwords and passkeys. Built-in password storage ⏳. |
 | Pull to refresh | ✅ | Starts only when the page overscrolls at the top (Chromium's overscroll), like Chrome; Settings → Advanced → Pages. |
 | Background audio with media notification | ✅ | Foreground media service, lock screen and headset play/pause. While media plays (and 30 s after, for the next video) WebView is told the window is visible and a switched-away tab waits in an invisible media holder, because Chromium pauses video in hidden pages; the page also sees itself as visible (Settings → Advanced → Play media in the background). Stops when the app's task is swiped away. |
 | Sync with Zen Browser (Firefox Sync) | ✅ | Mozilla account sign-in (WebChannel, QR pairing), this device in Zen's synced tabs, Zen's tabs in Other Devices/palette, send-tab receive (polled), history two-way for one Space, Zen spaces/essentials/pinned/folders/splits and bookmarks import. Passwords read-only in module; no autofill yet. |

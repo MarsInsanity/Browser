@@ -50,6 +50,12 @@ class StrataApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Password managers (Bitwarden, …) fill web pages through the Android autofill framework.
+        // Compose's own autofill reports the browser's text fields as virtual children of its host
+        // view, and Android then skips the host's real children: the page WebViews. Off, autofill
+        // services see the pages (and no longer offer to fill the address field).
+        @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+        androidx.compose.ui.ComposeUiFlags.isSemanticAutofillEnabled = false
         instance = this
         settings = Settings(this)
         history = HistoryDb(this)

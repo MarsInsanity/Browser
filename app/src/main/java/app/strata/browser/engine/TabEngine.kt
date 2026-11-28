@@ -338,6 +338,12 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             safeBrowsingEnabled = prefs.safeBrowsing
             cacheMode = if (isPrivate) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
         }
+        // Sign-in forms are filled by the system autofill service (Bitwarden, …); passkeys go through
+        // Credential Manager on behalf of the page's origin, as in a browser.
+        wv.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
+            runCatching { WebSettingsCompat.setWebAuthenticationSupport(wv.settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER) }
+        }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             runCatching { WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, prefs.forceDarkPages) }
         }

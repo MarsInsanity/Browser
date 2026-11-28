@@ -79,6 +79,10 @@ Version = `0.1.<run number>`.
   keeps telling WebView its window is visible (`syncMediaVisibility`) and `TabEngine.detach` parks a
   playing tab in the window's `mediaHolder` instead of removing it. Don't call `onPause()` on those.
 - Never rely on `resolveActivity` for external links (Android 11+ package visibility); try and catch.
+- Password managers (Bitwarden) fill pages through the Android autofill framework. Compose's semantic
+  autofill stays off (`ComposeUiFlags.isSemanticAutofillEnabled = false` in `StrataApp`): with it on, the
+  Compose host reports its text fields as virtual children and Android skips the WebViews entirely.
+  Passkeys use `WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER` + `CREDENTIAL_MANAGER_SET_ORIGIN`.
 - `browserClickable` ignores events a child consumed. Sheets close on a backdrop tap, so this is what
   keeps taps inside a sheet (or inside an embedded WebView) from closing it — don't loosen it.
 - Identity (`engine/UserAgents`) must look exactly like Google Chrome: brand list from Chromium's
@@ -93,6 +97,7 @@ Version = `0.1.<run number>`.
 
 ## Known gaps (see docs/PARITY.md)
 
-On-device translation (interim: Google Translate proxy), passwords/autofill, Quick Window card, drag
+On-device translation (interim: Google Translate proxy), a built-in password manager (autofill comes from
+the system service, e.g. Bitwarden), Quick Window card, drag
 onto the Space picker, folder hover cards, interactive Getting Started workspace, heraldic crest builder
 and sidebar patterns, grain texture, custom filter-list URLs, Firefox Sync passwords UI.

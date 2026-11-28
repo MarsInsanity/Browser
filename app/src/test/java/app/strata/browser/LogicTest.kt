@@ -26,6 +26,25 @@ class LogicTest {
     private val ddg = "https://duckduckgo.com/?q=%s"
 
     @Test
+    fun webPagesAreVisibleToAutofillServices() {
+        // Password managers (Bitwarden) fill pages through the Android autofill framework, which only
+        // sees a page if the Compose host doesn't report virtual children of its own.
+        val controller = org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        val activity = controller.get()
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val c = activity.controller
+        val tab = app.store.openTab(c.currentSpace().id, "https://example.com/login", TabKind.TEMP)
+        c.select(tab.id)
+        c.findOpen = true // a Compose text field next to the page
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val root = RecordingStructure()
+        activity.window.decorView.dispatchProvideAutofillStructure(root, 0)
+        val classes = root.all().mapNotNull { it.recordedClass }
+        assertTrue("WebView missing from the autofill structure:\n${root.dump()}", classes.any { it == "android.webkit.WebView" })
+        controller.pause().stop().destroy()
+    }
+
+    @Test
     fun playingPagesStayVisibleToWebView() {
         val app = ApplicationProvider.getApplicationContext<StrataApp>()
         var keep = true

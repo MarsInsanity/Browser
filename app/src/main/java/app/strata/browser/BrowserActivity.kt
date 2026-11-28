@@ -614,6 +614,7 @@ private class MediaHolder(context: Context) : android.widget.FrameLayout(context
         clipBounds = android.graphics.Rect(0, 0, 1, 1)
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         isClickable = false
         isFocusable = false
     }
