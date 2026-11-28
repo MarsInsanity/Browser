@@ -45,12 +45,12 @@ import app.strata.browser.util.Urls
  * One browser window. Additional windows are separate document tasks, so Android's multitasking
  * (split screen, freeform, desktop windowing, Recents) treats each like Chrome's windows.
  */
-class BrowserActivity : ComponentActivity(), WindowHost {
+open class BrowserActivity : ComponentActivity(), WindowHost {
     private val app get() = application as StrataApp
     lateinit var controller: WindowController
         private set
 
-    override lateinit var windowId: String
+    final override lateinit var windowId: String
         private set
     override val activityContext: Context get() = this
     override val isCompact: Boolean get() = controller.compact
@@ -89,6 +89,13 @@ class BrowserActivity : ComponentActivity(), WindowHost {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             )
             finish()
+            return
+        }
+        if (savedInstanceState == null && isAnotherLauncherInstance()) {
+            // Its task would share the main window's affinity, and Recents drops one of two such
+            // tasks whenever the other comes to the front: open it as a WindowActivity instead.
+            runCatching { startActivity(windowIntent(this, app, app.store.current.window(mainWindowId())?.spaceId).putExtra(EXTRA_NEW, true)) }
+            finishAndRemoveTask()
             return
         }
         windowId = savedInstanceState?.getString(EXTRA_WINDOW)
@@ -131,20 +138,19 @@ class BrowserActivity : ComponentActivity(), WindowHost {
     }
 
     /**
-     * A launch without a window id is the main window, unless the main window is already open:
-     * then the system asked for another instance (the taskbar's or the window header's "New
-     * Window"), which gets a window of its own on the main window's Space.
+     * The system's own "New Window" (taskbar, desktop window header) starts another copy of the
+     * launcher activity while the main window is open.
      */
-    private fun launcherWindowId(): String {
-        val main = mainWindowId()
-        val anotherInstance = intent.flags and (Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0 &&
+    private fun isAnotherLauncherInstance(): Boolean {
+        if (this is WindowActivity || intent.getStringExtra(EXTRA_WINDOW) != null) return false
+        val multi = intent.flags and (Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0 &&
             intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK == 0
-        val open = (app.engine.host(main) as? BrowserActivity)?.takeIf { it !== this && !it.isFinishing && !it.isDestroyed }
-        if (!anotherInstance || open == null) return main
-        val id = newId()
-        app.store.ensureWindow(id, app.store.current.window(main)?.spaceId)
-        return id
+        val open = (app.engine.host(mainWindowId()) as? BrowserActivity)?.takeIf { it !== this && !it.isFinishing && !it.isDestroyed }
+        return multi && open != null
     }
+
+    /** A launch without a window id is the main window (a WindowActivity always gets one). */
+    private fun launcherWindowId(): String = if (this is WindowActivity) newId() else mainWindowId()
 
     /**
      * Marks windows whose task is gone (closed, swiped away, or dropped by the system) as closed.
@@ -509,6 +515,11 @@ class BrowserActivity : ComponentActivity(), WindowHost {
          * NEW_TASK + MULTIPLE_TASK is the standard multi-instance launch. Document launches
          * (NEW_DOCUMENT) aren't honoured everywhere: some systems put them into the current task,
          * where a singleTop activity just receives the intent and no window appears.
+         *
+         * Windows are [WindowActivity] tasks, with their own affinity: when a task comes to the front,
+         * Recents removes other tasks of the same affinity unless the front one was launched with
+         * MULTIPLE_TASK, which the launcher's main window never is. Sharing the main window's
+         * affinity, a window vanished from Recents whenever the main window was resized or reopened.
          */
         fun windowIntent(
             context: Context, app: StrataApp, spaceId: String?, tabId: String? = null, blank: Boolean = false,
@@ -516,7 +527,7 @@ class BrowserActivity : ComponentActivity(), WindowHost {
         ): Intent {
             val id = windowId
             app.store.ensureWindow(id, spaceId, blank)
-            return Intent(context, BrowserActivity::class.java)
+            return Intent(context, WindowActivity::class.java)
                 .putExtra(EXTRA_WINDOW, id)
                 .putExtra(EXTRA_BLANK, blank)
                 .putExtra(EXTRA_PRIVATE, privateWindow)
@@ -534,3 +545,6 @@ class BrowserActivity : ComponentActivity(), WindowHost {
         private fun unusedIcon(context: Context) = Icon.createWithResource(context, R.mipmap.ic_launcher)
     }
 }
+
+/** An additional browser window: a task of its own, with its own affinity (see [BrowserActivity.windowIntent]). */
+class WindowActivity : BrowserActivity()

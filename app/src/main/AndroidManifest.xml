@@ -98,6 +98,20 @@
         </activity>
 
         <activity
+            android:name=".WindowActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
+            android:taskAffinity="${applicationId}.window"
+            android:windowSoftInputMode="adjustResize">
+            <property
+                android:name="android.window.PROPERTY_SUPPORTS_MULTI_INSTANCE_SYSTEM_UI"
+                android:value="true" />
+        </activity>
+
+        <activity
             android:name=".ShortcutActivity"
             android:excludeFromRecents="true"
             android:exported="true"

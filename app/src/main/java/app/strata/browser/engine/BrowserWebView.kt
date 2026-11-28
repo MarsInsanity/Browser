@@ -77,6 +77,14 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
     private var pullAnchorY = 0f
     private var pullLastY = 0f
     private var pullPassed = false
+    private var pullTouchpad = false  // a two-finger trackpad scroll rather than a finger on the screen
+    private var pullGestureY = 0f     // trackpad position, accumulated from the gesture's scroll distance
+    // Pull to refresh from trackpad scroll-wheel events (no finger-up: ends when they stop)
+    private var wheelPullLastAt = 0L
+    private var wheelPullArmed = false
+    private var wheelPull = 0f
+    private val wheelPullEnd = Runnable { endWheelPull() }
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     // Scroll-event (wheel/legacy) tracking
     private var wheelAccum = 0f
@@ -136,23 +144,29 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
     private fun trackPull(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                pullArmed = ev.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) && ev.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
-                    scrollY == 0 && input?.canPullToRefresh() == true
+                pullTouchpad = isTouchpadSwipe(ev)
+                val screenFinger = ev.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) && ev.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
+                pullArmed = (screenFinger || pullTouchpad) && scrollY == 0 && input?.canPullToRefresh() == true
                 pullPending = false
                 pulling = false
                 pullPassed = false
+                pullGestureY = ev.y
                 pullLastY = ev.y
             }
-            MotionEvent.ACTION_POINTER_DOWN -> if (!pulling) { pullArmed = false; pullPending = false }
+            // A second finger on the screen is a pinch, not a pull (a trackpad stream may carry two).
+            MotionEvent.ACTION_POINTER_DOWN -> if (!pulling && !pullTouchpad) { pullArmed = false; pullPending = false }
             MotionEvent.ACTION_MOVE -> {
+                val y = pullY(ev)
                 if (pulling) {
-                    val progress = ((ev.y - pullAnchorY) * 0.5f / pullCommit).coerceIn(0f, 1.5f)
+                    // A trackpad covers less distance than a finger on the screen: less resistance.
+                    val resistance = if (pullTouchpad) 0.9f else 0.5f
+                    val progress = ((y - pullAnchorY) * resistance / pullCommit).coerceIn(0f, 1.5f)
                     if (progress >= 1f && !pullPassed) { pullPassed = true; performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK) }
                     if (progress < 1f) pullPassed = false
                     input?.onPullProgress(progress)
                     return true
                 }
-                if (pullPending && ev.y > pullLastY) {
+                if (pullPending && y > pullLastY) {
                     // Hand the gesture over: the page sees a cancel, we track the rest.
                     pulling = true
                     pullAnchorY = pullLastY
@@ -161,7 +175,7 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
                     cancel.recycle()
                     return true
                 }
-                pullLastY = ev.y
+                pullLastY = y
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 val wasPulling = pulling
@@ -177,9 +191,53 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
         return false
     }
 
+    /** Vertical position of the gesture; a trackpad swipe reports it as scroll distance (Android 14+). */
+    private fun pullY(ev: MotionEvent): Float {
+        if (pullTouchpad && Build.VERSION.SDK_INT >= 34 && ev.classification == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE) {
+            pullGestureY -= ev.getAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE)
+            return pullGestureY
+        }
+        return ev.y
+    }
+
     override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
         super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
-        if (pullArmed && !pulling && clampedY && scrollY == 0) pullPending = true
+        if (!clampedY || scrollY != 0) return
+        if (pullArmed && !pulling) pullPending = true
+        if (SystemClock.uptimeMillis() - wheelPullLastAt < 200) wheelPullArmed = true
+    }
+
+    /**
+     * Trackpads that scroll with wheel events: scrolling up past the top (the page reports the
+     * overscroll) pulls; the pull ends when the events stop. [v] > 0 scrolls towards the top.
+     */
+    private fun handleWheelPull(v: Float) {
+        val now = SystemClock.uptimeMillis()
+        if (now - wheelPullLastAt > 300) { wheelPull = 0f; wheelPullArmed = false; pullPassed = false }
+        wheelPullLastAt = now
+        if (v < 0f) { cancelWheelPull(); return }
+        if (!wheelPullArmed || scrollY != 0) return
+        wheelPull += v
+        val progress = (wheelPull / WHEEL_PULL_COMMIT).coerceIn(0f, 1.5f)
+        if (progress >= 1f && !pullPassed) { pullPassed = true; performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK) }
+        if (progress < 1f) pullPassed = false
+        input?.onPullProgress(progress)
+        mainHandler.removeCallbacks(wheelPullEnd)
+        mainHandler.postDelayed(wheelPullEnd, 220)
+    }
+
+    private fun endWheelPull() {
+        val commit = wheelPull >= WHEEL_PULL_COMMIT
+        cancelWheelPull()
+        if (commit) input?.onPullRefresh()
+    }
+
+    private fun cancelWheelPull() {
+        mainHandler.removeCallbacks(wheelPullEnd)
+        if (wheelPull > 0f) input?.onPullProgress(0f)
+        wheelPull = 0f
+        wheelPullArmed = false
+        pullPassed = false
     }
 
     @androidx.annotation.VisibleForTesting
@@ -235,6 +293,14 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
             if (h != 0f && abs(h) > abs(v) * 1.5f) {
                 handleWheel(-h)
             }
+        }
+        if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+            val v = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            val h = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+            // Fingers on a trackpad only: a mouse wheel scrolling to the top shouldn't reload.
+            val fromTrackpad = event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER ||
+                (event.source and InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD
+            if (fromTrackpad && v != 0f && abs(v) > abs(h) && (wheelPull > 0f || input?.canPullToRefresh() == true)) handleWheelPull(v)
         }
         if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) {
             lastInputAt = SystemClock.uptimeMillis()
@@ -298,5 +364,6 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
 
     companion object {
         private const val WHEEL_COMMIT = 6f
+        private const val WHEEL_PULL_COMMIT = 6f
     }
 }

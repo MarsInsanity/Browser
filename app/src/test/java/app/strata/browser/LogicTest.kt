@@ -71,6 +71,23 @@ class LogicTest {
         gesture(overscroll = true)
         assertEquals(1, refreshed)
         assertTrue(progress >= 1f)
+
+        // Trackpads that scroll with wheel events: scrolling up past the top pulls, a mouse wheel doesn't.
+        fun wheel(tool: Int, v: Float): android.view.MotionEvent {
+            val props = arrayOf(android.view.MotionEvent.PointerProperties().apply { id = 0; toolType = tool })
+            val coords = arrayOf(android.view.MotionEvent.PointerCoords().apply { x = 100f; y = 100f; setAxisValue(android.view.MotionEvent.AXIS_VSCROLL, v) })
+            return android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_SCROLL, 1, props, coords, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_MOUSE, 0)
+        }
+        fun wheelGesture(tool: Int) {
+            wv.dispatchGenericMotionEvent(wheel(tool, 0.5f))
+            wv.onOverScrolledForTest()
+            repeat(20) { wv.dispatchGenericMotionEvent(wheel(tool, 0.5f)) }
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(400, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+        wheelGesture(android.view.MotionEvent.TOOL_TYPE_MOUSE)
+        assertEquals(1, refreshed)
+        wheelGesture(android.view.MotionEvent.TOOL_TYPE_FINGER)
+        assertEquals(2, refreshed)
     }
 
     @Test
@@ -92,6 +109,7 @@ class LogicTest {
         org.junit.Assert.assertTrue(flags and android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK != 0)
         assertEquals("not a document launch (some systems fold those into the current task)", 0, flags and android.content.Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
         assertEquals("adjacent launches only from multi-window mode", 0, flags and android.content.Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+        assertEquals("windows have their own task affinity", WindowActivity::class.java.name, intent.component?.className)
         assertNotNull(app.store.current.window(intent.getStringExtra(BrowserActivity.EXTRA_WINDOW)!!))
         // Reopening keeps the window id.
         assertEquals("w1", BrowserActivity.windowIntent(app, app, null, windowId = "w1").getStringExtra(BrowserActivity.EXTRA_WINDOW))
