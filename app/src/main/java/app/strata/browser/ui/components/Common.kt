@@ -80,8 +80,11 @@ fun Modifier.browserClickable(
         val middle = rememberUpdatedState(onMiddleClick)
         val double = rememberUpdatedState(onDoubleClick)
         val drag = rememberUpdatedState(onDrag)
+        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
         Modifier.pointerInput(onContextMenu != null, onMiddleClick != null, onDoubleClick != null, onDrag != null) {
-            gesture(click, menu, middle, double, drag)
+            // A touch hold that registered (ready to drag, or about to open the menu) is felt, so
+            // it's clear when moving will drag rather than scroll the list.
+            gesture(click, menu, middle, double, drag) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) }
         }
     }
 
@@ -91,6 +94,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
     middleRef: androidx.compose.runtime.State<(() -> Unit)?>,
     doubleRef: androidx.compose.runtime.State<(() -> Unit)?>,
     dragRef: androidx.compose.runtime.State<DragHandler?>,
+    onLongPressed: () -> Unit,
 ) {
         val onClick: () -> Unit = { clickRef.value() }
         val onContextMenu: ((Offset) -> Unit)? = if (menuRef.value != null) { p -> menuRef.value?.invoke(p) } else null
@@ -164,6 +168,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
                 }
                 PHASE_MOVED -> if (isMouse && onDrag != null) dragLoop(onDrag, down.position)
                 PHASE_TIMEOUT -> {
+                    onLongPressed()
                     if (onDrag == null) {
                         onContextMenu?.invoke(down.position)
                         return@awaitEachGesture
