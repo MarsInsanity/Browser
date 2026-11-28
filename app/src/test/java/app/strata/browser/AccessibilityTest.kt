@@ -10,6 +10,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertCountEquals
+import app.strata.browser.ui.studio.ColorPicker
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -426,6 +428,22 @@ class AccessibilityTest {
         compose.onNode(isToggleable() and hasText("Reader")).assertIsOff()
         // An action, with no "Off" under it.
         compose.onNodeWithContentDescription("Block Element").assertHasClickAction().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+    }
+
+    @Test
+    fun accentChoicesAndColorSwatchesAreNamed() {
+        app.settings.update { it.copy(followSpaceAccent = false) }
+        compose.setContent { SettingsRoot(app, Page.APPEARANCE) {} }
+        // Twelve chips labelled "■" before: no way to tell them apart, seen or heard.
+        compose.onAllNodesWithText("■").assertCountEquals(0)
+        compose.onNodeWithText("Gold").performScrollTo().assertHasClickAction()
+    }
+
+    @Test
+    fun studioColorSwatchesAreNamed() {
+        compose.setContent { ColorPicker(androidx.compose.ui.graphics.Color.Red) {} }
+        compose.onNodeWithContentDescription("Gold").assertHasClickAction()
+        compose.onNodeWithContentDescription("Paper").assertHasClickAction()
     }
 
     @Test

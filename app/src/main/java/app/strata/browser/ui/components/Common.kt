@@ -6,6 +6,7 @@ import androidx.compose.ui.input.pointer.isShiftPressed
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.focusable
@@ -398,12 +399,26 @@ fun ChromeButton(
     }
 }
 
-/** A FilterChip whose selection also shows as a check, not only as a fill barely lighter or darker than the surface. */
+/**
+ * A FilterChip whose selection also shows as a check, not only as a fill barely lighter or darker
+ * than the surface. With [swatch], the chip leads with that color and the check moves to the end.
+ */
 @Composable
-fun CheckChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, modifier: Modifier = Modifier) {
+fun CheckChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, modifier: Modifier = Modifier, swatch: Color? = null) {
+    val check: @Composable () -> Unit = { Icon(androidx.compose.material.icons.Icons.Rounded.Check, null, Modifier.size(androidx.compose.material3.FilterChipDefaults.IconSize)) }
     androidx.compose.material3.FilterChip(
         selected, onClick, label, modifier,
-        leadingIcon = if (selected) { { Icon(androidx.compose.material.icons.Icons.Rounded.Check, null, Modifier.size(androidx.compose.material3.FilterChipDefaults.IconSize)) } } else null,
+        leadingIcon = when {
+            swatch != null -> { {
+                Box(
+                    Modifier.size(androidx.compose.material3.FilterChipDefaults.IconSize).clip(androidx.compose.foundation.shape.CircleShape).background(swatch)
+                        .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline, androidx.compose.foundation.shape.CircleShape),
+                )
+            } }
+            selected -> check
+            else -> null
+        },
+        trailingIcon = if (swatch != null && selected) check else null,
     )
 }
 

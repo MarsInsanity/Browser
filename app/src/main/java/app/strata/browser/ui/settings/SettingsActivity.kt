@@ -249,13 +249,13 @@ private fun Toggle(title: String, checked: Boolean, subtitle: String? = null, en
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun <T> Choice(title: String, options: List<Pair<T, String>>, selected: T, subtitle: String? = null, onSelect: (T) -> Unit) {
+private fun <T> Choice(title: String, options: List<Pair<T, String>>, selected: T, subtitle: String? = null, swatch: ((T) -> Color)? = null, onSelect: (T) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Text(title, fontSize = 15.sp)
         subtitle?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Spacer(Modifier.height(6.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            for ((value, label) in options) CheckChip(selected == value, { onSelect(value) }, label = { Text(label) })
+            for ((value, label) in options) CheckChip(selected == value, { onSelect(value) }, label = { Text(label) }, swatch = swatch?.invoke(value))
         }
     }
 }
@@ -419,7 +419,8 @@ private fun Appearance(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Un
         Divider()
         Toggle("Follow Space accent", s.followSpaceAccent, "Off uses one accent color for tabs, pins and the address field in every Space") { v -> set { it.copy(followSpaceAccent = v) } }
         if (!s.followSpaceAccent) {
-            Choice("Accent", Palettes.tinctures.map { it to "■" }, s.customAccent ?: 0L) { v -> set { it.copy(customAccent = v) } }
+            // Each chip shows its color and name (they were twelve identical black squares).
+            Choice("Accent", Palettes.tinctures.map { it to Palettes.tinctureName(it) }, s.customAccent ?: 0L, swatch = { Color(it) }) { v -> set { it.copy(customAccent = v) } }
         }
         Divider()
         Toggle("Animate pages when switching Spaces", s.animateSpacePages) { v -> set { it.copy(animateSpacePages = v) } }

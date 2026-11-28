@@ -372,7 +372,7 @@ fun ColorPicker(initial: Color, onPick: (Color) -> Unit) {
     Column(Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (t in Palettes.tinctures) {
-                Box(Modifier.size(30.dp).clip(CircleShape).background(Color(t)).browserClickable({ onPick(Color(t)) }))
+                Box(Modifier.size(30.dp).clip(CircleShape).background(Color(t)).browserClickable({ onPick(Color(t)) }, label = Palettes.tinctureName(t)))
             }
         }
         Spacer(Modifier.height(10.dp))

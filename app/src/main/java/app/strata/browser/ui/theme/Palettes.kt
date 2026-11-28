@@ -57,6 +57,14 @@ object Palettes {
         0xFFE0AB40, 0xFFD94533, 0xFFB8406B, 0xFFD1B88F, 0xFF172238, 0xFFFBF5E6,
     )
 
+    private val tinctureNames = mapOf(
+        0xFF14263B to "Ink", 0xFF4A4094 to "Indigo", 0xFF386BA3 to "Ocean", 0xFF59A8D6 to "Sky", 0xFF1F7D85 to "Teal", 0xFF638F6B to "Sage",
+        0xFFE0AB40 to "Gold", 0xFFD94533 to "Ember", 0xFFB8406B to "Rose", 0xFFD1B88F to "Sand", 0xFF172238 to "Midnight", 0xFFFBF5E6 to "Paper",
+    )
+
+    /** What a custom color well or accent chip is called, for its label and for screen readers. */
+    fun tinctureName(color: Long): String = tinctureNames[color] ?: "#%06X".format(color and 0xFFFFFF)
+
     val folderColors = listOf(
         "Slate" to 0xFF6E7A8A, "Ink" to 0xFF14263B, "Indigo" to 0xFF4A4094, "Ocean" to 0xFF386BA3,
         "Sky" to 0xFF59A8D6, "Teal" to 0xFF1F7D85, "Sage" to 0xFF638F6B, "Gold" to 0xFFE0AB40,
