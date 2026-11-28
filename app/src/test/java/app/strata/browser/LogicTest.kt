@@ -175,6 +175,14 @@ class LogicTest {
         assertEquals("not a document launch (some systems fold those into the current task)", 0, flags and android.content.Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
         assertEquals("adjacent launches only from multi-window mode", 0, flags and android.content.Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
         assertEquals("windows have their own task affinity", WindowActivity::class.java.name, intent.component?.className)
+        // Each concurrent window gets its own activity (and affinity): a free slot first, then the
+        // slot whose closed task is oldest, never one with an open window.
+        val slots = listOf("A", "B", "C")
+        assertEquals(1, BrowserActivity.pickWindowSlot(slots, recent = listOf("A", "Main"), open = setOf("A")))
+        assertEquals(0, BrowserActivity.pickWindowSlot(slots, recent = listOf("C", "B", "A"), open = setOf("C")))
+        assertEquals(1, BrowserActivity.pickWindowSlot(slots, recent = listOf("C", "B", "A"), open = setOf("C", "A")))
+        assertNull(BrowserActivity.pickWindowSlot(slots, recent = listOf("C", "B", "A"), open = setOf("A", "B", "C")))
+        assertEquals(6, BrowserActivity.WINDOW_SLOTS.size)
         assertNotNull(app.store.current.window(intent.getStringExtra(BrowserActivity.EXTRA_WINDOW)!!))
         // Reopening keeps the window id.
         assertEquals("w1", BrowserActivity.windowIntent(app, app, null, windowId = "w1").getStringExtra(BrowserActivity.EXTRA_WINDOW))

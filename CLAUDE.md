@@ -48,10 +48,10 @@ Version = `0.1.<run number>`.
   WebView waits up to 4 s for the blocker. Lists: `adblock/FilterLists`, updated by `FilterUpdateWorker`.
   To see what the engine does for a page: `(cd rust/adblock-jni && cargo run --release --example inspect --
   ../../app/src/main/assets/filters https://m.youtube.com/)`.
-- UI: `BrowserActivity` (the main window) and `WindowActivity` (extra windows: separate tasks with their own
-  affinity, launched with NEW_TASK + MULTIPLE_TASK — document launches get folded into the current task on
-  some systems, e.g. HyperOS, and Recents drops same-affinity tasks when the main window comes to the front)
-  host `BrowserScreen`.
+- UI: `BrowserActivity` (the main window) and `WindowActivity`…`WindowActivity6` (extra windows, one slot
+  each: separate tasks with their own affinity, launched with NEW_TASK + MULTIPLE_TASK — document launches
+  get folded into the current task on some systems, and HyperOS drops a task from Recents whenever another
+  with the same affinity comes to the front; `windowSlot` picks a free slot) host `BrowserScreen`.
   Closed windows keep their `WindowState` (`closedAt`) and are reopened from All Windows (`WindowsDialog`). Each window has
   a `WindowController` (UI state + every browser action). Wide (≥600dp) = `Sidebar` + page card;
   compact = `CompactLayout` (bottom toolbar + tab viewer). Overlays: `CommandPalette`, `PeekOverlay`,

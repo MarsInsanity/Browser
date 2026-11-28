@@ -78,7 +78,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Multiple windows (Chrome-like) | ✅ | Separate tasks (NEW_TASK + MULTIPLE_TASK); windows share Spaces/tabs with their own selection; a tab shown elsewhere offers "Show Here". New Window: Ctrl+N, Space "…" menu, hold/right-click the + button or the compact Tabs button, page actions, launcher shortcut, system taskbar/window header (multi-instance property). All Windows (Chrome's Manage windows) switches between open windows and reopens recently closed ones (8, 14 days). A launch the system folds into the current task is retried from a separate task, then explained. |
+| Multiple windows (Chrome-like) | ✅ | Separate tasks (NEW_TASK + MULTIPLE_TASK), up to 7 windows: each extra window uses one of 6 window activities with its own task affinity; windows share Spaces/tabs with their own selection; a tab shown elsewhere offers "Show Here". New Window: Ctrl+N, Space "…" menu, hold/right-click the + button or the compact Tabs button, page actions, launcher shortcut, system taskbar/window header (multi-instance property). All Windows (Chrome's Manage windows) switches between open windows and reopens recently closed ones (8, 14 days). A launch the system folds into the current task is retried from a separate task, then explained. |
 | Trackpad: two-finger scroll, swipe back/forward, right click, hover, pinch | ✅ | Android 14+ classified swipes, Android 13 legacy touchpad, wheel tilt. |
 | Keyboard shortcuts (Crest map, Meta+/ helper) | ✅ | |
 | Fullscreen video, Picture in Picture | ✅ | |

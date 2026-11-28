@@ -134,6 +134,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     fun peekSession(tabId: String): TabSession? = sessions[tabId]
 
+    /** Classes of the activities hosting windows right now. */
+    fun hostClassNames(): Set<String> = hosts.values.map { it.javaClass.name }.toSet()
+
     fun registerHost(host: WindowHost) {
         hosts[host.windowId] = host
     }

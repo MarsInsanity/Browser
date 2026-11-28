@@ -196,6 +196,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
             }
         }.getOrNull()
         if (task != null && runCatching { task.moveToFront() }.isSuccess) return
+        if (!checkWindowLimit()) return
         launchWindow(windowIntent(this, app, null, windowId = id))
     }
 
@@ -285,8 +286,17 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
      * shows up.
      */
     fun openWindow(tabId: String?, blank: Boolean = false, privateWindow: Boolean = false) {
+        if (!checkWindowLimit()) return
         val space = tabId?.let { app.store.current.tab(it)?.spaceId } ?: controller.currentSpace().id
         launchWindow(windowIntent(this, app, space, tabId, blank, privateWindow).putExtra(EXTRA_NEW, true))
+    }
+
+    private fun checkWindowLimit(): Boolean {
+        if (windowSlot(this, app) != null) return true
+        controller.notice = Notice("Strata can show up to ${WINDOW_SLOTS.size + 1} windows. Close one to open another.", "All Windows") {
+            controller.windowsDialog = true
+        }
+        return false
     }
 
     private fun launchWindow(intent: Intent) {
@@ -507,6 +517,37 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         const val ACTION_PRIVATE = "app.strata.browser.PRIVATE"
         const val ACTION_SYNC_SIGNIN = "app.strata.browser.SYNC_SIGNIN"
 
+        /** Window activities, one per concurrent extra window (main window + these = the window limit). */
+        val WINDOW_SLOTS: List<Class<out WindowActivity>> = listOf(
+            WindowActivity::class.java, WindowActivity2::class.java, WindowActivity3::class.java, WindowActivity4::class.java, WindowActivity5::class.java, WindowActivity6::class.java,
+        )
+
+        /**
+         * The window activity for a new window: one no task uses, else the one whose (closed) task
+         * was used longest ago; null when every slot has an open window.
+         *
+         * Some systems (HyperOS) drop a task from Recents whenever another task with the same
+         * affinity comes to the front, even when both were launched as separate instances, so
+         * windows must not share an activity.
+         */
+        fun windowSlot(context: Context, app: StrataApp): Class<out WindowActivity>? {
+            val recent = runCatching {
+                context.getSystemService(ActivityManager::class.java).appTasks.mapNotNull { t ->
+                    runCatching { t.taskInfo.baseIntent.component?.className }.getOrNull()
+                }
+            }.getOrDefault(emptyList())
+            val i = pickWindowSlot(WINDOW_SLOTS.map { it.name }, recent, app.engine.hostClassNames()) ?: return null
+            return WINDOW_SLOTS[i]
+        }
+
+        /** [recent]: components of this app's tasks, most recent first; [open]: components with a live window. */
+        fun pickWindowSlot(slots: List<String>, recent: List<String>, open: Set<String>): Int? {
+            slots.indexOfFirst { it !in recent }.takeIf { it >= 0 }?.let { return it }
+            val reusable = slots.filter { it !in open }
+            if (reusable.isEmpty()) return null
+            return slots.indexOf(reusable.maxBy { recent.indexOf(it) })
+        }
+
         /** Closed windows to forget: beyond the most recent few, or closed long ago. */
         fun closedWindowsToForget(closed: List<Pair<String, Long>>, now: Long): List<String> {
             val sorted = closed.sortedByDescending { it.second }
@@ -533,7 +574,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         ): Intent {
             val id = windowId
             app.store.ensureWindow(id, spaceId, blank)
-            return Intent(context, WindowActivity::class.java)
+            return Intent(context, windowSlot(context, app) ?: WINDOW_SLOTS.first())
                 .putExtra(EXTRA_WINDOW, id)
                 .putExtra(EXTRA_BLANK, blank)
                 .putExtra(EXTRA_PRIVATE, privateWindow)
@@ -552,8 +593,16 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     }
 }
 
-/** An additional browser window: a task of its own, with its own affinity (see [BrowserActivity.windowIntent]). */
-class WindowActivity : BrowserActivity()
+/**
+ * Additional browser windows: each slot is its own activity with its own task affinity (see
+ * [BrowserActivity.windowIntent]), so the system never treats two windows as duplicates.
+ */
+open class WindowActivity : BrowserActivity()
+class WindowActivity2 : WindowActivity()
+class WindowActivity3 : WindowActivity()
+class WindowActivity4 : WindowActivity()
+class WindowActivity5 : WindowActivity()
+class WindowActivity6 : WindowActivity()
 
 /**
  * Keeps playing pages attached to the window after their tab is switched away (WebView hides,
