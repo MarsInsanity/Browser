@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -366,8 +367,12 @@ private fun SidebarWithHandle(c: WindowController, width: Dp, left: Boolean) {
 private fun NoticeBar(c: WindowController, modifier: Modifier) {
     val notice = c.notice
     val a11y = androidx.compose.ui.platform.LocalAccessibilityManager.current
-    LaunchedEffect(notice?.id) {
-        if (notice != null) {
+    // Kept while the pointer rests on it or its button has keyboard focus; the time starts over after.
+    val (hover, hovered) = app.strata.browser.ui.components.rememberHover()
+    val button = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val buttonFocused by button.collectIsFocusedAsState()
+    LaunchedEffect(notice?.id, hovered || buttonFocused) {
+        if (notice != null && !hovered && !buttonFocused) {
             // Longer when the user asked for more time to act on messages (Accessibility settings).
             val base = if (notice.action != null) 5000L else 2200L
             delay(a11y?.calculateRecommendedTimeoutMillis(base, containsIcons = false, containsText = true, containsControls = notice.action != null) ?: base)
@@ -379,12 +384,12 @@ private fun NoticeBar(c: WindowController, modifier: Modifier) {
         val n = app.strata.browser.ui.components.rememberLast(notice) ?: return@AnimatedVisibility
         // Spoken when it appears (TalkBack would otherwise never learn that Undo is offered).
         Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 10.dp, color = Color(0xFF28251F), modifier = Modifier.widthIn(max = 460.dp).padding(horizontal = 16.dp)
-            .semantics { liveRegion = LiveRegionMode.Polite; dismiss { c.notice = null; true } }) {
+            .hoverable(hover).semantics { liveRegion = LiveRegionMode.Polite; dismiss { c.notice = null; true } }) {
             Row(Modifier.padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(n.text, color = Color(0xFFFFFDF7), modifier = Modifier.padding(vertical = 12.dp).weight(1f, fill = false))
                 if (n.action != null && n.actionLabel != null) {
                     Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = { c.notice = null; n.action.invoke() }) { Text(n.actionLabel, color = Color(0xFFF2C14E)) }
+                    TextButton(onClick = { c.notice = null; n.action.invoke() }, interactionSource = button) { Text(n.actionLabel, color = Color(0xFFF2C14E)) }
                 } else Spacer(Modifier.width(10.dp))
             }
         }

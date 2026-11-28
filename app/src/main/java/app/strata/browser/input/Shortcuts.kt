@@ -24,7 +24,12 @@ object Shortcuts {
         Binding("Private Browsing", KeyEvent.KEYCODE_N, shift = true) { it.togglePrivate() },
         // With several tabs picked (Ctrl/Shift-click), closes them all.
         Binding("Close Tab", KeyEvent.KEYCODE_W) { if (it.multiSelection.size > 1) it.closePicked() else it.closeFocused() },
-        Binding("Reopen Closed Tab", KeyEvent.KEYCODE_T, shift = true) { it.reopenClosed() },
+        // While a "tabs cleared" (or tab closed) notice shows, its Undo: the whole set comes back where it was.
+        Binding("Reopen Closed Tab", KeyEvent.KEYCODE_T, shift = true) { c ->
+            val n = c.notice?.takeIf { it.restoresTabs }
+            val undo = n?.action
+            if (undo != null) { c.notice = null; undo() } else c.reopenClosed()
+        },
         Binding("Open Location", KeyEvent.KEYCODE_L) { it.editAddress() },
         Binding("Command Palette", KeyEvent.KEYCODE_K) { it.paletteText = ""; it.palette = PaletteMode.EDIT },
         Binding("Back", KeyEvent.KEYCODE_LEFT_BRACKET) { it.back() },

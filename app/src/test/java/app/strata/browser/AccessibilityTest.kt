@@ -490,6 +490,21 @@ class AccessibilityTest {
     }
 
     @Test
+    fun aNoticeStaysWhileThePointerRestsOnIt() {
+        val c = WindowController(app, "a11y-notice-hover")
+        c.notice = Notice("3 tabs cleared", "Undo") {}
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithText("3 tabs cleared").performMouseInput { moveTo(center) }
+        compose.mainClock.advanceTimeBy(20_000)
+        compose.waitForIdle()
+        org.junit.Assert.assertNotNull("dismissed while hovered", c.notice)
+        compose.onNodeWithText("3 tabs cleared").performMouseInput { moveTo(androidx.compose.ui.geometry.Offset(-2000f, -2000f)) }
+        compose.mainClock.advanceTimeBy(20_000)
+        compose.waitForIdle()
+        org.junit.Assert.assertNull(c.notice)
+    }
+
+    @Test
     fun slidersSayWhatTheySetAndTheirValue() {
         compose.setContent { SettingsRoot(app, Page.APPEARANCE) {} }
         val width = app.settings.state.value.sidebarWidthDp

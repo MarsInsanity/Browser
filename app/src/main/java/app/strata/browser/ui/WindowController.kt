@@ -51,7 +51,8 @@ data class MenuRequest(val target: MenuTarget, val offset: Offset)
 
 data class ReaderContent(val tabId: String, val title: String, val byline: String?, val html: String, val site: String?)
 
-data class Notice(val text: String, val actionLabel: String? = null, val id: Long = System.nanoTime(), val action: (() -> Unit)? = null)
+/** [restoresTabs]: the action puts closed tabs back, so Reopen Closed Tab (Ctrl+Shift+T) runs it while it shows. */
+data class Notice(val text: String, val actionLabel: String? = null, val id: Long = System.nanoTime(), val restoresTabs: Boolean = false, val action: (() -> Unit)? = null)
 
 /** Sidebar content for one Space, flattened for a lazy list. */
 sealed interface SidebarItem {
@@ -519,7 +520,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
                     ?: candidates.getOrNull(candidates.indexOfFirst { o -> order.indexOf(o.id) > idx }.takeIf { it >= 0 } ?: candidates.lastIndex)
                 if (next != null) select(next.id) else store.clearSelection(windowId, tab.spaceId)
             }
-            if (archive) notice = Notice("Tab archived", "Undo") { reopenClosed() }
+            if (archive) notice = Notice("Tab archived", "Undo", restoresTabs = true) { reopenClosed() }
         } else {
             // Pins and saved tabs unload and return to their home URL.
             app.closeTab(tabId)
@@ -561,7 +562,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         val wasSelected = selectedTabId() == tabId
         app.deleteTab(tabId)
         if (wasSelected) store.clearSelection(windowId, currentSpace().id)
-        notice = Notice("Tab deleted", "Undo") { reopenClosed() }
+        notice = Notice("Tab deleted", "Undo", restoresTabs = true) { reopenClosed() }
     }
 
     fun reopenClosed() {
@@ -598,7 +599,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         val snapshot = victims
         store.removeTabs(victims.map { it.id }.toSet())
         if (all) store.clearSelection(windowId, spaceId)
-        notice = Notice("${snapshot.size} tabs cleared", "Undo") {
+        notice = Notice("${snapshot.size} tabs cleared", "Undo", restoresTabs = true) {
             store.update { st -> st.copy(tabs = st.tabs + snapshot.filter { st.tab(it.id) == null }.map { it.copy(splitGroupId = null) }) }
             snapshot.forEach { app.history.removeArchived(it.id) }
         }

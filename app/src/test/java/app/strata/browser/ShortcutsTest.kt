@@ -132,6 +132,23 @@ class ShortcutsTest {
     }
 
     @Test
+    fun reopenClosedTabUndoesClearingTabsWhileTheNoticeShows() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val store = app.store
+        val space = store.createSpace("Undo", "U", store.current.spaces.first().theme)
+        val c = WindowController(app, "undo-window")
+        c.switchSpace(space.id)
+        val tabs = (1..4).map { store.openTab(space.id, "https://t$it.test", TabKind.TEMP, title = "T$it") }
+        c.select(tabs.last().id)
+        c.clearOtherTabs(space.id)
+        assertEquals(1, store.current.tabsIn(space.id).size)
+        // The notice's Undo, from the keyboard: all three come back, not just the last one archived.
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_T, ctrl = true, shift = true)))
+        assertEquals(tabs.map { it.id }.toSet(), store.current.tabsIn(space.id).map { it.id }.toSet())
+        assertNull(c.notice)
+    }
+
+    @Test
     fun escapeClosesStudioEvenWhileThePageLoads() {
         val app = ApplicationProvider.getApplicationContext<StrataApp>()
         val c = WindowController(app, "escape-window")
