@@ -19,6 +19,7 @@ import app.strata.browser.ui.sync.SyncDialog
 import app.strata.sync.BookmarkNode
 import app.strata.sync.BookmarkType
 import app.strata.sync.FxaAccount
+import app.strata.sync.FxaAuth
 import app.strata.sync.ReceivedTab
 import app.strata.sync.RemoteClient
 import app.strata.sync.RemoteTab
@@ -27,6 +28,7 @@ import app.strata.sync.ScopedKey
 import app.strata.sync.SyncClient
 import app.strata.sync.SyncException
 import app.strata.sync.SyncResult
+import app.strata.sync.SyncState
 import app.strata.sync.WebChannelBridge
 import app.strata.sync.ZenSpaces
 import kotlinx.coroutines.CoroutineScope
@@ -269,6 +271,51 @@ class SyncTest {
         assertTrue(runBlocking { sync.leavingNeedsSync() })
         sync.updatePrefs { it.copy(engines = it.engines - "tabs") }
         assertFalse("open tabs aren't shared", runBlocking { sync.leavingNeedsSync() })
+    }
+
+    /** Keeps [sync] offline: every request fails, except the sent-tabs poll, which finds nothing and is counted. */
+    private fun offline(sync: SyncController): java.util.concurrent.atomic.AtomicInteger {
+        val polls = java.util.concurrent.atomic.AtomicInteger()
+        val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            if (!req.url.encodedPath.endsWith("/v1/account/device/commands")) throw java.io.IOException("offline")
+            polls.incrementAndGet()
+            okhttp3.Response.Builder().request(req).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+                .header("Content-Type", "application/json").body(okhttp3.ResponseBody.create(null, """{"index":0,"last":true,"messages":[]}""")).build()
+        }.build()
+        for ((name, value) in listOf("http" to http, "auth" to FxaAuth(http))) {
+            SyncController::class.java.getDeclaredField(name).apply { isAccessible = true }.set(sync, value)
+        }
+        return polls
+    }
+
+    @Test
+    fun sentTabsStillArriveWhenSyncStorageIsUnavailable() {
+        val sync = SyncController(app)
+        val polls = offline(sync)
+        // The storage server asked to back off: the pass stops before any request.
+        val until = System.currentTimeMillis() + 3_600_000
+        sync.state<FxaAccount?>("_account").value = signedInAccount().copy(sync = SyncState(backoffUntilMs = until))
+        runBlocking { sync.syncOnce(manual = false) }
+        assertEquals("The sync server asked to wait a while.", sync.status.value.error)
+        assertEquals("sent tabs come from the account server: still polled", 1, polls.get())
+    }
+
+    @Test
+    fun theForegroundPollWaitsForARunningPass() {
+        val sync = SyncController(app)
+        val polls = offline(sync)
+        sync.state<FxaAccount?>("_account").value = signedInAccount()
+        sync.state<SyncStatus>("_status").value = SyncStatus(lastSyncMs = System.currentTimeMillis()) // synced a minute ago: just poll
+        val mutex = SyncController::class.java.getDeclaredField("mutex").apply { isAccessible = true }.get(sync) as Mutex
+        runBlocking { mutex.lock() } // a pass is running (it polls when it ends)
+        sync.onForeground()
+        Thread.sleep(300)
+        assertEquals("never two polls at once, which would open a sent tab twice", 0, polls.get())
+        mutex.unlock()
+        sync.onForeground()
+        waitFor("polled once the pass is over") { polls.get() == 1 }
+        sync.onBackground()
     }
 
     @Test
