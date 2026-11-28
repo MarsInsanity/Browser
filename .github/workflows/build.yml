@@ -127,6 +127,12 @@ jobs:
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/strata-${VERSION_NAME}.apk"
+          # The blocker and its bundled lists must be packaged (BundledFiltersTest checks the lists themselves).
+          CONTENTS=$(unzip -l "dist/strata-${VERSION_NAME}.apk")
+          for f in lib/arm64-v8a/libstrata_adblock.so lib/armeabi-v7a/libstrata_adblock.so lib/x86_64/libstrata_adblock.so \
+                   assets/filters/resources.json assets/filters/easylist.txt assets/filters/ubo-filters.txt; do
+            grep -q " $f\$" <<< "$CONTENTS" || { echo "::error::$f is missing from the APK"; exit 1; }
+          done
           sha256sum dist/*.apk > dist/SHA256SUMS
           # Record which key signed the APK so updates can be checked against it.
           CERT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "dist/strata-${VERSION_NAME}.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)
