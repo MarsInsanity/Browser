@@ -586,4 +586,20 @@ class ParityTest {
         compose.waitForIdle()
         compose.onNodeWithText("https://hover.test/link").assertExists()
     }
+
+    @Test
+    fun openNewTabsAtBottomPutsThemUnderTheOthers() {
+        val store = app.store
+        val space = store.createSpace("Order", "⬇️", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-new-tab-order")
+        c.switchSpace(space.id)
+        fun current() = c.sidebarItems(space.id, store.current, false).filterIsInstance<SidebarItem.TabRow>().map { it.tab.id }
+        app.settings.update { it.copy(newTabsAtTop = false) }
+        val first = c.openNew("https://first.test/")
+        val second = c.openNew("https://second.test/")
+        assertEquals(listOf(first.id, second.id), current())
+        app.settings.update { it.copy(newTabsAtTop = true) }
+        val third = c.openNew("https://third.test/")
+        assertEquals(listOf(third.id, first.id, second.id), current())
+    }
 }

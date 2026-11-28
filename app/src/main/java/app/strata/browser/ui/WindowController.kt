@@ -384,7 +384,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     fun newTab() {
         if (compact) {
-            val tab = store.openTab(currentSpace().id, Urls.NEW_TAB, TabKind.TEMP, nextToOpener = false)
+            val tab = store.openTab(currentSpace().id, Urls.NEW_TAB, TabKind.TEMP, nextToOpener = false, atTop = app.settings.current.newTabsAtTop)
             select(tab.id)
         }
         paletteText = ""
@@ -456,7 +456,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             return tab
         }
         val settings = app.settings.current
-        val tab = store.openTab(space.id, url, TabKind.TEMP, openerId = opener, nextToOpener = opener != null || !settings.newTabsAtTop)
+        val tab = store.openTab(space.id, url, TabKind.TEMP, openerId = opener, atTop = settings.newTabsAtTop)
         if (select) select(tab.id) else notice = Notice("Opened in background", "Show") { select(tab.id) }
         return tab
     }

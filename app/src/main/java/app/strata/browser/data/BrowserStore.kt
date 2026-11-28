@@ -220,6 +220,8 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         folderId: String? = null,
         nextToOpener: Boolean = true,
         hidden: Boolean = false,
+        /** A current tab goes to the top of Current (Settings > Tabs > Open new tabs at), else to the bottom. */
+        atTop: Boolean = true,
     ): Tab {
         val s = current
         val siblings = s.tabs.filter { it.spaceId == spaceId && it.kind == kind && it.folderId == folderId }
@@ -227,7 +229,7 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         val order = if (nextToOpener && opener != null && opener.kind == kind && opener.folderId == folderId) {
             val next = siblings.filter { it.order > opener.order }.minOfOrNull { it.order }
             if (next == null) opener.order + 1 else (opener.order + next) / 2
-        } else if (kind == TabKind.TEMP) {
+        } else if (kind == TabKind.TEMP && atTop) {
             (siblings.minOfOrNull { it.order } ?: 0.0) - 1
         } else {
             (siblings.maxOfOrNull { it.order } ?: 0.0) + 1
