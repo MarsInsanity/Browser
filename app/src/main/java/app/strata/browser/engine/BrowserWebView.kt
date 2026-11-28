@@ -33,6 +33,8 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
         fun onUserInput()
         fun onKeyShortcut(event: KeyEvent): Boolean
         fun canPullToRefresh(): Boolean = false
+        /** Whether the page must stay "visible" to WebView (media playing, or just played). */
+        fun keepVisibleForMedia(): Boolean = false
         fun onPullProgress(progress: Float) {}
         fun onPullRefresh() {}
     }
@@ -357,9 +359,41 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
         return super.dispatchKeyEvent(event)
     }
 
+    // Window visibility as told to WebView (-1: nothing told since attaching).
+    private var actualWindowVisibility = View.VISIBLE
+    private var reportedWindowVisibility = -1
+
+    /**
+     * Chromium pauses video (sound or not) as soon as its page is hidden, and WebView hides the
+     * page when the window does (home, app switcher, screen off). While media plays, WebView keeps
+     * being told the window is visible, so playback carries on in the background.
+     */
     override fun onWindowVisibilityChanged(visibility: Int) {
-        super.onWindowVisibilityChanged(visibility)
+        actualWindowVisibility = visibility
+        syncMediaVisibility()
         if (visibility == View.VISIBLE) setLayerType(LAYER_TYPE_NONE, null)
+    }
+
+    /** Re-evaluates what WebView is told about the window, e.g. after the media state changed. */
+    fun syncMediaVisibility() {
+        val desired = if (actualWindowVisibility == View.VISIBLE || input?.keepVisibleForMedia() == true) View.VISIBLE else actualWindowVisibility
+        if (desired == reportedWindowVisibility) return
+        reportedWindowVisibility = desired
+        super.onWindowVisibilityChanged(desired)
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal val reportedVisibilityForTest: Int get() = reportedWindowVisibility
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        reportedWindowVisibility = -1 // WebView reads the window state itself on attach
+        actualWindowVisibility = windowVisibility
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        reportedWindowVisibility = -1
     }
 
     companion object {

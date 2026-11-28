@@ -75,6 +75,9 @@ Version = `0.1.<run number>`.
 - Every WebView needs `onRenderProcessGone` returning true (Reader and sign-in WebViews included),
   otherwise a renderer OOM kill takes the whole app down.
 - `MediaService` must call `startForeground` before it can stop; only the tracked tab may stop it.
+- Background playback: Chromium pauses video in hidden pages, so while media plays `BrowserWebView`
+  keeps telling WebView its window is visible (`syncMediaVisibility`) and `TabEngine.detach` parks a
+  playing tab in the window's `mediaHolder` instead of removing it. Don't call `onPause()` on those.
 - Never rely on `resolveActivity` for external links (Android 11+ package visibility); try and catch.
 - `browserClickable` ignores events a child consumed. Sheets close on a backdrop tap, so this is what
   keeps taps inside a sheet (or inside an embedded WebView) from closing it — don't loosen it.

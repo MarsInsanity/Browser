@@ -83,6 +83,6 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Keyboard shortcuts (Crest map, Meta+/ helper) | ✅ | |
 | Fullscreen video, Picture in Picture | ✅ | |
 | Pull to refresh | ✅ | Starts only when the page overscrolls at the top (Chromium's overscroll), like Chrome; Settings → Advanced → Pages. |
-| Background audio with media notification | ✅ | Foreground media service, lock screen and headset play/pause. While media plays the page keeps seeing itself as visible (Settings → Advanced → Play media in the background), so sites like YouTube's mobile site keep playing across tab/Space switches and with the app in the background. |
+| Background audio with media notification | ✅ | Foreground media service, lock screen and headset play/pause. While media plays (and 30 s after, for the next video) WebView is told the window is visible and a switched-away tab waits in an invisible media holder, because Chromium pauses video in hidden pages; the page also sees itself as visible (Settings → Advanced → Play media in the background). Stops when the app's task is swiped away. |
 | Sync with Zen Browser (Firefox Sync) | ✅ | Mozilla account sign-in (WebChannel, QR pairing), this device in Zen's synced tabs, Zen's tabs in Other Devices/palette, send-tab receive (polled), history two-way for one Space, Zen spaces/essentials/pinned/folders/splits and bookmarks import. Passwords read-only in module; no autofill yet. |
 | GitHub Actions → signed releases for Obtainium | ✅ | |

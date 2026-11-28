@@ -66,6 +66,8 @@ interface WindowHost {
     fun onSwipeNavigate(session: TabSession, back: Boolean)
     fun onElementPicked(session: TabSession, selector: String, host: String)
     fun openLinkFromPage(session: TabSession, url: String, background: Boolean)
+    /** A container that stays attached to the window but is never drawn or touched (background playback). */
+    val mediaHolder: ViewGroup? get() = null
 }
 
 /** What was right-clicked or long-pressed. [x]/[y] are window coordinates for placing the menu. */
@@ -194,14 +196,56 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val s = sessions[tabId] ?: return
         val wv = s.webView ?: return
         if (wv.parent === container) {
+            val host = s.hostWindowId?.let { hosts[it] }
             container.removeView(wv)
             s.hostWindowId = null
             s.lastHiddenAt = System.currentTimeMillis()
             if (WebViewFeature.isFeatureSupported(WebViewFeature.OFF_SCREEN_PRERASTER)) {
                 WebSettingsCompat.setOffscreenPreRaster(wv.settings, false)
             }
-            if (!s.media.playing) wv.onPause()
+            if (keepsPlaying(s)) holdForMedia(s, wv, host)
+            else if (!s.media.playing) wv.onPause()
         }
+    }
+
+    // ---- Background playback --------------------------------------------------------------
+
+    /** Media plays (or played moments ago: the next video may be about to start) and may continue hidden. */
+    private fun keepsPlaying(s: TabSession): Boolean =
+        app.settings.current.backgroundPlayback &&
+            (s.media.playing || (s.media.has && SystemClock.uptimeMillis() - s.lastPlayingAt < MEDIA_GRACE_MS))
+
+    /**
+     * A page taken out of the window is hidden, and Chromium pauses hidden video: a playing tab
+     * that's switched away from waits in the window's media holder instead.
+     */
+    private fun holdForMedia(s: TabSession, wv: BrowserWebView, preferred: WindowHost?) {
+        if (wv.parent != null) return
+        val holder = (preferred ?: hosts.values.lastOrNull())?.mediaHolder ?: return
+        wv.clearFocus()
+        holder.addView(wv, FrameLayout.LayoutParams(wv.width.coerceAtLeast(1), wv.height.coerceAtLeast(1)))
+    }
+
+    private fun isInMediaHolder(wv: View): Boolean {
+        val parent = wv.parent ?: return false
+        return hosts.values.any { it.mediaHolder === parent }
+    }
+
+    /** Media stopped: once the grace period has passed, the page goes back to normal hidden behaviour. */
+    private fun onMediaStateChanged(s: TabSession) {
+        val wv = s.webView ?: return
+        if (s.media.playing) s.lastPlayingAt = SystemClock.uptimeMillis()
+        wv.syncMediaVisibility()
+        if (s.media.playing) return
+        main.postDelayed({
+            val v = s.webView ?: return@postDelayed
+            if (keepsPlaying(s)) return@postDelayed
+            v.syncMediaVisibility()
+            if (isInMediaHolder(v)) {
+                (v.parent as? ViewGroup)?.removeView(v)
+                v.onPause()
+            }
+        }, MEDIA_GRACE_MS + 500)
     }
 
     private fun markUsed(tabId: String) {
@@ -292,7 +336,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             cacheMode = if (isPrivate) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, prefs.forceDarkPages)
+            runCatching { WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, prefs.forceDarkPages) }
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) {
             runCatching { WebSettingsCompat.setBackForwardCacheEnabled(wv.settings, true) }
@@ -392,6 +436,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
         override fun onMediaChanged(session: TabSession) {
             val foreground = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+            onMediaStateChanged(session)
             if (spaceOf(session.tabId)?.isPrivate == true && !session.media.playing) return
             MediaService.update(app, session, foreground)
         }
@@ -651,6 +696,17 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     }
 
     fun mediaCommand(tabId: String, cmd: String) {
+        val s = sessions[tabId]
+        val wv = s?.webView
+        if (s != null && wv != null && cmd == "toggle" && !s.media.playing && app.settings.current.backgroundPlayback) {
+            // Play from the notification while hidden: make the page visible first, or Chromium
+            // pauses the video again straight away.
+            s.lastPlayingAt = SystemClock.uptimeMillis()
+            holdForMedia(s, wv, null)
+            wv.syncMediaVisibility()
+            main.postDelayed({ evaluate(tabId, "window['${JsBridge.NAME}media'] && window['${JsBridge.NAME}media']('$cmd')") }, 120)
+            return
+        }
         evaluate(tabId, "window['${JsBridge.NAME}media'] && window['${JsBridge.NAME}media']('$cmd')")
     }
 
@@ -896,6 +952,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onKeyShortcut(event: android.view.KeyEvent): Boolean = false
+
+        override fun keepVisibleForMedia(): Boolean = keepsPlaying(s)
 
         override fun canPullToRefresh(): Boolean =
             app.settings.current.pullToRefresh && s.fullscreenView == null && s.error == null && Urls.isHttp(s.url)
@@ -1341,6 +1399,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {}
 
     companion object {
+        private const val MEDIA_GRACE_MS = 30_000L
         private const val BLOCKER_WAIT_MS = 4000L
         private const val MAX_SCRIPTLET_ORIGINS = 24
 

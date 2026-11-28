@@ -135,7 +135,13 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         })
 
         setContent { BrowserScreen(controller) }
+        findViewById<android.view.ViewGroup>(android.R.id.content)?.addView(
+            holder, 0, android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT),
+        )
     }
+
+    private val holder by lazy { MediaHolder(this) }
+    override val mediaHolder: android.view.ViewGroup? get() = if (::controller.isInitialized) holder else null
 
     /**
      * The system's own "New Window" (taskbar, desktop window header) starts another copy of the
@@ -548,3 +554,23 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
 /** An additional browser window: a task of its own, with its own affinity (see [BrowserActivity.windowIntent]). */
 class WindowActivity : BrowserActivity()
+
+/**
+ * Keeps playing pages attached to the window after their tab is switched away (WebView hides,
+ * and Chromium pauses, pages that leave the window). Behind the browser UI, clipped to nothing,
+ * and never receives input or focus.
+ */
+private class MediaHolder(context: Context) : android.widget.FrameLayout(context) {
+    init {
+        clipBounds = android.graphics.Rect(0, 0, 1, 1)
+        descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        isClickable = false
+        isFocusable = false
+    }
+
+    override fun onInterceptTouchEvent(ev: android.view.MotionEvent) = true
+    override fun onTouchEvent(event: android.view.MotionEvent) = false
+    override fun dispatchGenericMotionEvent(event: android.view.MotionEvent) = false
+    override fun dispatchKeyEvent(event: KeyEvent) = false
+}

@@ -63,6 +63,8 @@ class TabSession(val tabId: String) {
     var swipeProgress by mutableStateOf(0f) // -1..1 for back/forward gesture feedback
     var pullProgress by mutableStateOf(0f) // 0..1.5 pull to refresh (1 = release reloads)
     var pullRefreshing by mutableStateOf(false)
+    /** Uptime media was last seen playing (background playback keeps the page visible a while after). */
+    @Volatile var lastPlayingAt: Long = 0
 
     /** Window currently displaying this tab's WebView, if any. */
     var hostWindowId by mutableStateOf<String?>(null)

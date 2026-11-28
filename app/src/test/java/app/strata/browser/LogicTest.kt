@@ -3,6 +3,10 @@ package app.strata.browser
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.engine.BrowserWebView
+import app.strata.browser.engine.ContextInfo
+import app.strata.browser.engine.MediaState
+import app.strata.browser.engine.TabSession
+import app.strata.browser.engine.WindowHost
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.SidebarItem
 import app.strata.browser.ui.WindowController
@@ -20,6 +24,67 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class LogicTest {
     private val ddg = "https://duckduckgo.com/?q=%s"
+
+    @Test
+    fun playingPagesStayVisibleToWebView() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        var keep = true
+        val wv = BrowserWebView(android.content.MutableContextWrapper(app), "media")
+        wv.input = object : BrowserWebView.InputListener {
+            override fun canSwipeNavigate(back: Boolean) = false
+            override fun onSwipeProgress(progress: Float) {}
+            override fun onSwipeNavigate(back: Boolean) {}
+            override fun onContextMenu(view: BrowserWebView, x: Float, y: Float, fromMouse: Boolean) = false
+            override fun onUserInput() {}
+            override fun onKeyShortcut(event: android.view.KeyEvent) = false
+            override fun keepVisibleForMedia() = keep
+        }
+        // Home / screen off while playing: WebView keeps being told the window is visible.
+        wv.dispatchWindowVisibilityChanged(android.view.View.GONE)
+        assertEquals(android.view.View.VISIBLE, wv.reportedVisibilityForTest)
+        // Playback over: WebView learns the real state.
+        keep = false
+        wv.syncMediaVisibility()
+        assertEquals(android.view.View.GONE, wv.reportedVisibilityForTest)
+        // Play from the notification: visible again before the page resumes.
+        keep = true
+        wv.syncMediaVisibility()
+        assertEquals(android.view.View.VISIBLE, wv.reportedVisibilityForTest)
+    }
+
+    @Test
+    fun switchingAwayFromAPlayingTabKeepsItInTheWindow() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val holder = android.widget.FrameLayout(app)
+        val host = object : WindowHost {
+            override val windowId = "media-window"
+            override val activityContext: android.content.Context = app
+            override val isCompact = false
+            override val mediaHolder: android.view.ViewGroup = holder
+            override fun showContextMenu(session: TabSession, info: ContextInfo) {}
+            override fun showFileChooser(callback: android.webkit.ValueCallback<Array<android.net.Uri>>, params: android.webkit.WebChromeClient.FileChooserParams) = false
+            override fun onTabOpenedFromPage(tabId: String, background: Boolean) {}
+            override fun peek(url: String, source: TabSession) {}
+            override fun requestAndroidPermissions(permissions: Array<String>, onResult: (Boolean) -> Unit) {}
+            override fun onSwipeNavigate(session: TabSession, back: Boolean) {}
+            override fun onElementPicked(session: TabSession, selector: String, host: String) {}
+            override fun openLinkFromPage(session: TabSession, url: String, background: Boolean) {}
+        }
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val playing = app.store.openTab(space.id, "https://m.youtube.com/watch?v=1", TabKind.TEMP)
+        val quiet = app.store.openTab(space.id, "https://example.com/", TabKind.TEMP)
+        val container = android.widget.FrameLayout(app)
+        for ((tab, media) in listOf(playing to MediaState(has = true, playing = true), quiet to MediaState())) {
+            app.engine.attach(tab.id, container, host)
+            val s = app.engine.session(tab.id)
+            s.media = media
+            app.engine.detach(tab.id, container)
+        }
+        assertTrue("a playing tab waits in the media holder", app.engine.session(playing.id).webView?.parent === holder)
+        assertNull("other tabs leave the window", app.engine.session(quiet.id).webView?.parent)
+        app.engine.unregisterHost(host)
+    }
 
     @Test
     fun privateBrowsingHasItsOwnSearchEngine() {
