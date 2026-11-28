@@ -250,7 +250,8 @@ fun SyncSettings(app: StrataApp) {
             }) { Text("Sign In") }
             Spacer(Modifier.height(10.dp))
             Text(
-                "Or in Zen, open Settings → Sync → Connect another device and scan the QR code with your camera: the link opens in Strata and connects automatically.",
+                "Or in Zen, open Settings → Sync → Connect another device and scan the QR code with your camera: with Strata as your default browser, " +
+                    "the link opens here and connects automatically. You can also paste the link into the address bar.",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

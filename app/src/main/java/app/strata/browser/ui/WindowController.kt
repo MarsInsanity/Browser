@@ -398,6 +398,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         val current = focusedTabId()
         palette = null
         if (Urls.isExternalScheme(url)) { openInApp(url); return }
+        if (openPairing(url)) return
         when (where) {
             OpenIn.CURRENT -> {
                 val tab = store.current.tab(current)
@@ -418,6 +419,14 @@ class WindowController(val app: StrataApp, val windowId: String) {
         }
     }
 
+    /** A pasted or typed link from Zen's "Connect another device" code opens the pairing sign-in (a tab can't). */
+    private fun openPairing(url: String): Boolean {
+        if (!BrowserActivity.isPairingLink(url)) return false
+        syncPairingUrl = url
+        syncDialog = true
+        return true
+    }
+
     /** New-tab palette commit: reuse the empty Start Page tab when there is one. */
     fun openFromNewTab(input: String, where: OpenIn) {
         val sel = store.current.tab(selectedTabId())
@@ -425,6 +434,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             val url = Urls.fixup(input, searchTemplate())
             palette = null
             if (Urls.isExternalScheme(url)) { openInApp(url); return }
+            if (openPairing(url)) return
             store.updateTab(sel.id) { it.copy(url = url) }
             engine.session(sel.id).url = url
             engine.load(sel.id, url, activity)

@@ -11,7 +11,9 @@ import app.strata.browser.input.Shortcuts
 import app.strata.browser.model.TabKind
 import app.strata.browser.sync.SyncController
 import app.strata.browser.sync.SyncStatus
+import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.customtab.CustomTabConfig
 import app.strata.browser.ui.sync.DevicesList
 import app.strata.sync.BookmarkNode
 import app.strata.sync.BookmarkType
@@ -316,6 +318,23 @@ class SyncTest {
         assertFalse(c.syncDialog)
         assertNotNull(app.store.current.tab(tab.id))
         assertEquals(tab.id, c.selectedTabId(space.id))
+    }
+
+    @Test
+    fun aPairingLinkOpensTheSignInFromCustomTabsAndTheAddressBar() {
+        val link = "https://accounts.firefox.com/pair#channel_id=abc123&channel_key=a2V5LWtleQ&v=2"
+        // Scanners (Google Lens, the camera) may open the code's link as a Custom Tab.
+        val customTab = androidx.browser.customtabs.CustomTabsIntent.Builder().build().intent
+        assertFalse(CustomTabConfig.isCustomTab(customTab.setData(android.net.Uri.parse(link))))
+        assertTrue(CustomTabConfig.isCustomTab(android.content.Intent(customTab).setData(android.net.Uri.parse("https://example.com/"))))
+
+        // Pasted into the address bar.
+        val c = WindowController(app, "pairing-window")
+        val tabs = app.store.current.tabs.size
+        c.open(link, OpenIn.NEW_TAB)
+        assertTrue(c.syncDialog)
+        assertEquals(link, c.syncPairingUrl)
+        assertEquals(tabs, app.store.current.tabs.size)
     }
 
     @Test
