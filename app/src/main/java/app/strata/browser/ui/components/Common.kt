@@ -109,6 +109,8 @@ fun Modifier.browserClickable(
     state: String? = null,
     /** The current one of a set (tab, Space, page, choice), otherwise shown only by its fill. */
     selected: Boolean? = null,
+    /** Names [onContextMenu]'s accessibility action, for a long press that does something other than open a menu. */
+    menuLabel: String = "Show menu",
 ): Modifier = this
     .pointerHoverIcon(PointerIcon.Hand)
     // One node per control: its label, texts and icons are read together (a nested
@@ -121,7 +123,7 @@ fun Modifier.browserClickable(
         // TalkBack, Switch Access and Voice Access only offer a node's actions: without these the
         // row reads as not clickable, and menus that open on a long press can't be reached at all.
         onClick { onClick(); true }
-        if (onContextMenu != null) onLongClick("Show menu") { onContextMenu(Offset.Zero); true }
+        if (onContextMenu != null) onLongClick(menuLabel) { onContextMenu(Offset.Zero); true }
     }
     .then(if (keyboard) Modifier.keyboardClick(onClick, onContextMenu) else Modifier)
     .then(Modifier.tapGesture(onClick, onContextMenu, onMiddleClick, onDoubleClick, onDrag, onModifiedClick, onMenuDismiss))

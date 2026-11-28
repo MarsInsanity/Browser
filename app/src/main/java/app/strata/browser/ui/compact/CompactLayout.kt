@@ -240,7 +240,7 @@ private fun CompactToolbar(c: WindowController, swipe: TabSwipe, sheet: TabSheet
                             if (axis == 1) swipe.drag(c, total.x)
                         }
                     }
-                    .browserClickable({ c.editAddress() }, onContextMenu = { c.newTab() }),
+                    .browserClickable({ c.editAddress() }, onContextMenu = { c.newTab() }, menuLabel = "New Tab"),
             ) {
                 if (progress > 0f) Box(Modifier.fillMaxSize().fillMaxWidth(progress).background(colors.accent.copy(alpha = colors.loadingFill)))
                 // The neighbouring tab's address slides in alongside, as the page does.

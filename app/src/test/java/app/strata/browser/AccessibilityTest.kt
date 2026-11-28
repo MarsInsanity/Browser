@@ -395,6 +395,21 @@ class AccessibilityTest {
     }
 
     @Test
+    fun theCompactAddressLongPressActionSaysItOpensANewTab() {
+        org.robolectric.RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = WindowController(app, "a11y-compact-address")
+        val space = c.currentSpace().id
+        app.store.openTab(space, "https://example.org/", TabKind.TEMP, title = "Example page")
+        val before = app.store.current.tabsIn(space).size
+        compose.setContent { BrowserScreen(c) }
+        // Holding the compact address opens a new tab, not a menu: its action must say so.
+        val address = compose.onNode(SemanticsMatcher("long press labelled New Tab") { SemanticsActions.OnLongClick in it.config && it.config[SemanticsActions.OnLongClick].label == "New Tab" })
+        address.performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.waitForIdle()
+        assertEquals(before + 1, app.store.current.tabsIn(space).size)
+    }
+
+    @Test
     fun currentExpandedAndUnavailableStatesAreExposed() {
         val c = WindowController(app, "a11y-states")
         val space = c.currentSpace()
