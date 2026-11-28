@@ -470,6 +470,26 @@ class AccessibilityTest {
     }
 
     @Test
+    fun theCompactTabCountStaysInsideItsSquareAtLargeFontSizes() {
+        org.robolectric.RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = WindowController(app, "a11y-tab-count-scale")
+        val space = c.currentSpace().id
+        repeat(12) { app.store.openTab(space, "https://example.org/$it", TabKind.TEMP, title = "Example $it") }
+        val open = app.store.current.tabsIn(space).count { it.kind == TabKind.TEMP }
+        var px = 0f
+        compose.setContent {
+            val d = androidx.compose.ui.platform.LocalDensity.current
+            px = with(d) { 14.5.dp.toPx() }
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, fontScale = 2f)) {
+                BrowserScreen(c)
+            }
+        }
+        // Two sp digits at 200% were about 21dp wide on a 15dp square.
+        val digits = compose.onNodeWithText("$open", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue("count ${digits.width} x ${digits.height} px in a $px px square", digits.width <= px && digits.height <= px)
+    }
+
+    @Test
     fun slidersSayWhatTheySetAndTheirValue() {
         compose.setContent { SettingsRoot(app, Page.APPEARANCE) {} }
         val width = app.settings.state.value.sidebarWidthDp

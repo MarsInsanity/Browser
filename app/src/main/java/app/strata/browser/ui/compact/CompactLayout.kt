@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -292,8 +294,21 @@ private fun CompactToolbar(c: WindowController, swipe: TabSwipe, sheet: TabSheet
                     Modifier.size(44.dp).browserClickable({ c.tabViewer = true }, onContextMenu = { newMenu = true }, label = "Tabs", state = "$count open"),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.CropSquare, null, Modifier.size(22.dp))
-                    Text(if (count > 99) ":D" else "$count", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.offset(1.dp, (-1).dp))
+                    // The square and its count are sized in dp, like the icon it replaces: sp digits grew
+                    // with the font size and spilled over the outline (the button says the count).
+                    val digits = with(density) { 9.dp.toSp() }
+                    Box(
+                        Modifier.defaultMinSize(14.5.dp, 14.5.dp).border(1.8.dp, LocalContentColor.current, RoundedCornerShape(2.5.dp)).padding(horizontal = 2.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (count > 99) ":D" else "$count", maxLines = 1, softWrap = false,
+                            style = androidx.compose.ui.text.TextStyle(
+                                fontSize = digits, lineHeight = digits, fontWeight = FontWeight.Bold,
+                                lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both),
+                            ),
+                        )
+                    }
                 }
                 NewMenu(c, newMenu) { newMenu = false }
             }
