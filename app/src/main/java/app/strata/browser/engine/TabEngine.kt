@@ -752,6 +752,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
         s.modeSwitchedInChain = false
         s.externalAllowedChain = true
+        s.upgradedFrom = null // an address the user gave is never swapped for an older http:// one
         wv.loadUrl(url, extraHeaders())
     }
 
@@ -1188,6 +1189,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 s.modeSwitchedInChain = false
                 s.upgradedInChain.clear()
                 s.strippedInChain.clear()
+                s.upgradedFrom = null // set again below if this navigation is upgraded
             }
             when (scheme) {
                 "http", "https" -> {

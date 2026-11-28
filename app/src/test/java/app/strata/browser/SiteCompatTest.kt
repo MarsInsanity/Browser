@@ -720,6 +720,15 @@ class SiteCompatTest {
         assertNull(app.engine.session(tab.id).prompt)
         assertEquals("http://intranet.example/", shadowOf(wv).lastLoadedUrl)
 
+        // An upgrade that never loaded doesn't make a later typed https:// address fall back to http.
+        assertEquals(true, client.shouldOverrideUrlLoading(wv, request("http://nas.example/", redirect = false, gesture = true)))
+        app.engine.load(app.engine.session(tab.id), "https://nas.example/typed")
+        val typed = sslHandler()
+        @Suppress("DEPRECATION") client.onReceivedSslError(wv, typed, android.net.http.SslError(android.net.http.SslError.SSL_IDMISMATCH, cert, "https://nas.example/typed"))
+        assertEquals(false, shadowOf(typed).wasCancelCalled())
+        assertEquals("the certificate warning", true, app.engine.session(tab.id).prompt is PagePrompt.SslError)
+        app.engine.session(tab.id).prompt = null
+
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
         app.settings.update { it.copy(httpsUpgrade = false) }
