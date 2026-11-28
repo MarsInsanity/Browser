@@ -102,6 +102,7 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
     var tab by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<String?>(null) } // "bg0".."bg2", "accent"
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
     val dark = isDark(LocalAppSettings.current)
     val resolved = SpaceThemes.resolve(space.theme, dark = dark)
     // A Material You theme shows (and edits from) the colors it has right now.
@@ -278,11 +279,7 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                         Switch(space.settings.lockWithBiometrics, { v -> strata.store.updateSpaceSettings(space.id) { it.copy(lockWithBiometrics = v) } })
                     }
                     Spacer(Modifier.height(16.dp))
-                    TextButton(onClick = {
-                        app.strata.browser.engine.Profiles.clearData(space)
-                        strata.history.clearHistory(space.storageId)
-                        notify("Website data cleared for ${space.name}")
-                    }) { Text("Clear Website Data and History") }
+                    TextButton(onClick = { confirmClear = true }) { Text("Clear Website Data and History…") }
                 }
             }
             // On every tab, so it's easy to find.
@@ -300,6 +297,19 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+    if (confirmClear) {
+        ConfirmDialog(
+            "Clear website data and history in ${space.name}?",
+            "You'll be signed out of every site in this Space, and its history is deleted." + app.strata.browser.ui.components.sharedClearNote(strata.store.current, space),
+            confirm = "Clear", danger = true,
+            onConfirm = {
+                app.strata.browser.engine.Profiles.clearData(space)
+                strata.history.clearHistory(space.storageId)
+                notify("Website data cleared for ${space.name}")
+            },
+            onDismiss = { confirmClear = false },
+        )
     }
     if (confirmDelete) {
         app.strata.browser.ui.components.DeleteSpaceDialog(

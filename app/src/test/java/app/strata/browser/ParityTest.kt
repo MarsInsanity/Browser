@@ -11,9 +11,11 @@ import androidx.compose.ui.test.rightClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.data.PinLayout
+import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
 import app.strata.browser.ui.SidebarItem
+import app.strata.browser.ui.Utility
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.settings.Page
 import app.strata.browser.ui.settings.SettingsRoot
@@ -91,5 +93,64 @@ class ParityTest {
         assertEquals(7, s.archiveRetentionDays)
         assertEquals("brave", s.privateSearchEngine)
         assertTrue(s.gettingStartedShown)
+    }
+
+    @Test
+    fun clearingHistoryOrTheArchiveFromThePanelAsksFirst() {
+        val store = app.store
+        val space = store.createSpace("Clears", "🧹", store.current.spaces.first().theme)
+        val sub = store.createSpace("Clears Sub", "🧽", store.current.spaces.first().theme)
+        store.setSharedStorage(sub.id, space.id)
+        val c = WindowController(app, "parity-clears")
+        c.switchSpace(space.id)
+        app.history.recordVisit(space.storageId, "https://kept.test/", "Kept page")
+        app.history.archiveTab(Tab(spaceId = space.id, url = "https://archived.test/", title = "Archived page"), space.storageId)
+        app.history.awaitWrites()
+
+        c.utility = Utility.HISTORY
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithText("Clear History…").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("This also clears it for Clears Sub", substring = true).assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitForIdle()
+        app.history.awaitWrites()
+        assertEquals(1, app.history.recent(space.storageId).size)
+        compose.onNodeWithText("Clear History…").performScrollTo().performClick()
+        compose.onNodeWithText("Clear").performClick()
+        compose.waitForIdle()
+        app.history.awaitWrites()
+        assertEquals(0, app.history.recent(space.storageId).size)
+
+        compose.runOnUiThread { c.utility = Utility.ARCHIVE }
+        compose.waitForIdle()
+        compose.onNodeWithText("Clear Archive…").performScrollTo().performClick()
+        compose.waitForIdle()
+        app.history.awaitWrites()
+        assertEquals(1, app.history.archived(space.id).size)
+        compose.onNodeWithText("Clear").performClick()
+        compose.waitForIdle()
+        app.history.awaitWrites()
+        assertEquals(0, app.history.archived(space.id).size)
+    }
+
+    @Test
+    fun clearingWebsiteDataFromTheStudioAsksFirst() {
+        val store = app.store
+        val space = store.createSpace("Clears", "🧹", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-studio-clear")
+        c.switchSpace(space.id)
+        app.history.recordVisit(space.storageId, "https://kept.test/", "Kept page")
+        c.studioSpaceId = space.id
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithText("Privacy").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Clear Website Data and History…").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Clear website data and history in Clears?").assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitForIdle()
+        app.history.awaitWrites()
+        assertEquals(1, app.history.recent(space.storageId).size)
     }
 }

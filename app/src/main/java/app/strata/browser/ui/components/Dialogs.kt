@@ -87,6 +87,14 @@ fun ConfirmDialog(
     )
 }
 
+/** For a clear that reaches a whole Sub-Space group: the other Spaces it also clears, as a sentence (or ""). */
+fun sharedClearNote(state: app.strata.browser.model.SessionState, space: app.strata.browser.model.Space): String {
+    val names = state.orderedSpaces().filter { it.id != space.id && it.storageId == space.storageId }.map { it.name.ifBlank { "Space" } }
+    if (names.isEmpty()) return ""
+    val list = if (names.size == 1) names[0] else names.dropLast(1).joinToString(", ") + " and " + names.last()
+    return " This also clears it for $list, which share${if (names.size == 1) "s" else ""} sign-ins and history with it."
+}
+
 /** Asks before deleting a Space (from its menu, the Studio or Settings), then deletes it. */
 @Composable
 fun DeleteSpaceDialog(app: app.strata.browser.StrataApp, space: app.strata.browser.model.Space, onDeleted: () -> Unit = {}, onDismiss: () -> Unit) {

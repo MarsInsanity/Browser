@@ -53,8 +53,10 @@ import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.Utility
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.ChromeButton
+import app.strata.browser.ui.components.ConfirmDialog
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.sharedClearNote
 import app.strata.browser.ui.theme.LocalSpaceColors
 import app.strata.browser.util.Urls
 import kotlinx.coroutines.Dispatchers
@@ -145,6 +147,7 @@ private fun timeSection(t: Long): String {
 @Composable
 private fun ArchiveList(c: WindowController, query: String) {
     val space = c.currentSpace()
+    var confirmClear by remember { mutableStateOf(false) }
     val version by c.app.history.archiveVersion.collectAsState()
     val items by produceState(emptyList<ArchivedTab>(), space.id, query, version) {
         value = withContext(Dispatchers.IO) { c.app.history.archived(space.id, query.ifBlank { null }) }
@@ -168,15 +171,24 @@ private fun ArchiveList(c: WindowController, query: String) {
             }
         }
         item(key = "clear") {
-            Text("Clear Archive", color = Color(0xFFE9604B), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(16.dp).browserClickable({ c.app.history.clearArchive(space.id) }))
+            Text("Clear Archive…", color = Color(0xFFE9604B), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(16.dp).browserClickable({ confirmClear = true }))
         }
+    }
+    if (confirmClear) {
+        ConfirmDialog(
+            "Clear the Archive of ${space.name}?", "Every archived tab of this Space is deleted. This can't be undone.",
+            confirm = "Clear", danger = true,
+            onConfirm = { c.app.history.clearArchive(space.id) },
+            onDismiss = { confirmClear = false },
+        )
     }
 }
 
 @Composable
 private fun HistoryList(c: WindowController, query: String) {
     val space = c.currentSpace()
+    var confirmClear by remember { mutableStateOf(false) }
     val version by c.app.history.historyVersion.collectAsState()
     val items by produceState(emptyList<HistoryItem>(), space.storageId, query, version) {
         delay(if (query.isBlank()) 0 else 120)
@@ -203,8 +215,17 @@ private fun HistoryList(c: WindowController, query: String) {
         }
         item(key = "clear") {
             Text("Clear History…", color = Color(0xFFE9604B), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(16.dp).browserClickable({ c.app.history.clearHistory(space.storageId) }))
+                modifier = Modifier.padding(16.dp).browserClickable({ confirmClear = true }))
         }
+    }
+    if (confirmClear) {
+        ConfirmDialog(
+            "Clear history in ${space.name}?",
+            "Completed visits in this Space are deleted. This can't be undone." + sharedClearNote(c.store.current, space),
+            confirm = "Clear", danger = true,
+            onConfirm = { c.app.history.clearHistory(space.storageId) },
+            onDismiss = { confirmClear = false },
+        )
     }
 }
 
