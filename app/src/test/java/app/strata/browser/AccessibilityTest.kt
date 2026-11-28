@@ -29,6 +29,8 @@ import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.PagePromptDialog
 import app.strata.browser.ui.settings.Page
 import app.strata.browser.ui.settings.SettingsRoot
+import app.strata.browser.ui.theme.Palettes
+import app.strata.browser.ui.theme.SpaceThemes
 import app.strata.browser.ui.theme.StrataTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -110,5 +112,16 @@ class AccessibilityTest {
         }
         val dark = schemes.getValue(ThemeMode.DARK)
         org.junit.Assert.assertTrue("dark primary text", contrast(dark.primary, dark.surfaceContainerHigh) >= 4.5)
+    }
+
+    @Test
+    fun lightAccentsGiveWayOnLightSurfaces() {
+        val white = androidx.compose.ui.graphics.Color.White
+        val primary = androidx.compose.ui.graphics.Color(0xFF2B6CC4)
+        fun colors(id: String) = SpaceThemes.resolve(Palettes.themeFor(Palettes.byId(id)!!))
+        // Sunset's near-white accent would make the palette's caret and selection invisible.
+        for (id in listOf("sunset", "ocean", "orchid", "harbor")) assertEquals(id, primary, colors(id).accentOn(white, primary))
+        // Dark accents stay.
+        for (id in listOf("lagoon", "citrus", "lilac")) assertEquals(id, colors(id).accent, colors(id).accentOn(white, primary))
     }
 }

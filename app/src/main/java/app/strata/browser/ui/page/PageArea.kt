@@ -461,7 +461,7 @@ fun StartPage(c: WindowController, modifier: Modifier = Modifier) {
                         .padding(start = 22.dp, end = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.Search, null, tint = colors.accent.takeIf { colors.accent.luminanceSafe() > 0.2f } ?: scheme.primary)
+                    Icon(Icons.Rounded.Search, null, tint = colors.accentOn(scheme.surfaceContainerHigh, scheme.primary))
                     Spacer(Modifier.width(14.dp))
                     Text(if (compact) "Search or enter address" else "Search with $engine or enter an address", color = scheme.onSurfaceVariant, fontSize = 16.sp, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -490,8 +490,6 @@ fun StartPage(c: WindowController, modifier: Modifier = Modifier) {
         }
     }
 }
-
-private fun Color.luminanceSafe(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
 
 @Composable
 private fun TopSiteTile(c: WindowController, item: app.strata.browser.data.HistoryItem, compact: Boolean) {

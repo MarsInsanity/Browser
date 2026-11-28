@@ -104,7 +104,7 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
             Spacer(Modifier.width(8.dp))
             BasicTextField(
                 query, { query = it }, singleLine = true,
-                textStyle = TextStyle(color = colors.content, fontSize = 14.sp), cursorBrush = SolidColor(colors.accent),
+                textStyle = TextStyle(color = colors.content, fontSize = 14.sp), cursorBrush = SolidColor(colors.accentOn(colors.base, colors.content)),
                 modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
                     if (query.isEmpty()) Text("Search ${utility.name.lowercase().replaceFirstChar { it.uppercase() }}…", color = colors.contentSecondary, fontSize = 14.sp)

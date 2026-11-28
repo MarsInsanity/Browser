@@ -126,6 +126,17 @@ data class SpaceColors(
     val contentSecondary: Color get() = content.copy(alpha = 0.62f)
     val base: Color get() = background.first()
     val onAccent: Color get() = if (accent.luminance() > 0.5f) Color(0xFF172238) else Color.White
+
+    /**
+     * The accent where it stands out from [surface] by at least [min]:1 (WCAG), else [fallback]:
+     * for carets, selection marks and icons drawn on menus and sheets, where a light accent
+     * (Sunset, Ocean, Orchid, Harbor's butter) would vanish on a light surface.
+     */
+    fun accentOn(surface: Color, fallback: Color, min: Float = 3f): Color {
+        val a = accent.luminance()
+        val s = surface.luminance()
+        return if ((max(a, s) + 0.05f) / (min(a, s) + 0.05f) >= min) accent else fallback
+    }
 }
 
 object SpaceThemes {

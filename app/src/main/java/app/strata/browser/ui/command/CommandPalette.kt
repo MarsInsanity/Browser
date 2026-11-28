@@ -45,6 +45,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -435,7 +439,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
                             { field = it },
                             singleLine = true,
                             textStyle = TextStyle(fontSize = 19.sp, color = MaterialTheme.colorScheme.onSurface),
-                            cursorBrush = SolidColor(colors.accent),
+                            cursorBrush = SolidColor(colors.accentOn(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.primary)),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
                             keyboardActions = KeyboardActions(onGo = { submit(OpenIn.CURRENT) }),
                             modifier = Modifier
@@ -506,12 +510,18 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
 @Composable
 private fun PaletteRow(c: WindowController, item: PaletteItem, selected: Boolean, onClick: () -> Unit) {
     val colors = LocalSpaceColors.current
+    // The row Enter opens: a tint plus a bar that stands out from the sheet in every Space (a
+    // light accent's tint alone was invisible on the light surface).
+    val mark = colors.accentOn(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.primary)
     Row(
         Modifier
             .fillMaxWidth()
             .height(52.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) colors.accent.copy(alpha = 0.18f) else Color.Transparent)
+            .background(if (selected) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f) else Color.Transparent)
+            .drawBehind {
+                if (selected) drawRoundRect(mark, Offset(3.dp.toPx(), 12.dp.toPx()), Size(3.dp.toPx(), size.height - 24.dp.toPx()), CornerRadius(1.5.dp.toPx()))
+            }
             .browserClickable(onClick)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
