@@ -62,6 +62,11 @@ class SyncClient(
         }
         auth.signOut(account)
     }
+
+    companion object {
+        /** The history record GUID used for [url] when no other device's record for it is known (§5.5). */
+        fun historyGuidForUrl(url: String): String = Records.guidForUrl(url)
+    }
 }
 
 private class SyncPass(
@@ -458,7 +463,9 @@ private class SyncPass(
     }
 
     private suspend fun uploadHistory(key: KeyBundle) {
-        val guidByUrl = remoteHistory.associate { it.url to it.id }
+        // The GUID other devices use for a URL; one derived from the URL is only a record we wrote ourselves.
+        val guidByUrl = HashMap<String, String>()
+        for (r in remoteHistory) if (guidByUrl[r.url].let { it == null || it == Records.guidForUrl(r.url) }) guidByUrl[r.url] = r.id
         // Group local entries by GUID (several local rows for one URL become one record).
         val byGuid = LinkedHashMap<String, MutableList<LocalVisit>>()
         for (v in local.historyToUpload) {

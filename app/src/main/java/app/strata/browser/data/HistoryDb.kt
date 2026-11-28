@@ -10,7 +10,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.Json
 import java.util.concurrent.Executors
 
-data class HistoryItem(val id: Long, val url: String, val title: String, val visits: Int, val lastVisit: Long)
+data class HistoryItem(
+    val id: Long, val url: String, val title: String, val visits: Int, val lastVisit: Long,
+    /** The Firefox Sync record GUID other devices use for this page, once one has been seen. */
+    val syncGuid: String? = null,
+)
 
 data class ArchivedTab(
     val id: String,
@@ -28,7 +32,7 @@ data class SitePermission(val host: String, val key: String, val value: String)
  * History, Archive and per-site settings, partitioned by a Space's storage id so Sub-Spaces
  * share them and separate Spaces never see each other's data.
  */
-class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null, 3) {
+class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null, 4) {
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "strata-db").apply { priority = Thread.MIN_PRIORITY } }
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -49,7 +53,7 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 storage_id TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
                 visits INTEGER NOT NULL DEFAULT 1, last_visit INTEGER NOT NULL, typed INTEGER NOT NULL DEFAULT 0,
-                synced INTEGER NOT NULL DEFAULT 0, UNIQUE(storage_id, url))""",
+                synced INTEGER NOT NULL DEFAULT 0, sync_guid TEXT, UNIQUE(storage_id, url))""",
         )
         db.execSQL("CREATE INDEX history_recent ON history(storage_id, last_visit DESC)")
         db.execSQL(
@@ -78,6 +82,8 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         if (oldVersion < 3) {
             listOf("history", "visits", "archive", "site_settings", "downloads").forEach { db.execSQL("DROP TABLE IF EXISTS $it") }
             onCreate(db)
+        } else if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE history ADD COLUMN sync_guid TEXT")
         }
     }
 
@@ -166,12 +172,12 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
     /** Unsynced history rows with their recent visits, for the Firefox Sync history engine. */
     fun unsyncedHistory(storageId: String, limit: Int = 500): List<Pair<HistoryItem, List<Pair<Long, Int>>>> =
         readableDatabase.rawQuery(
-            "SELECT id, url, title, visits, last_visit FROM history WHERE storage_id=? AND synced=0 ORDER BY last_visit DESC LIMIT ?",
+            "SELECT id, url, title, visits, last_visit, sync_guid FROM history WHERE storage_id=? AND synced=0 ORDER BY last_visit DESC LIMIT ?",
             arrayOf(storageId, limit.toString()),
         ).use { c ->
             buildList {
                 while (c.moveToNext()) {
-                    val item = HistoryItem(c.getLong(0), c.getString(1), c.getString(2), c.getInt(3), c.getLong(4))
+                    val item = HistoryItem(c.getLong(0), c.getString(1), c.getString(2), c.getInt(3), c.getLong(4), c.getString(5))
                     val visits = readableDatabase.rawQuery(
                         "SELECT time, transition FROM visits WHERE history_id=? ORDER BY time DESC LIMIT 20", arrayOf(item.id.toString()),
                     ).use { v -> buildList { while (v.moveToNext()) add(v.getLong(0) to v.getInt(1)) } }
@@ -196,17 +202,22 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         }
     }
 
-    /** Merges a remote visit (from Firefox Sync) without marking it for re-upload. */
-    fun mergeRemoteVisit(storageId: String, url: String, title: String, time: Long) = writer.execute {
+    /**
+     * Merges a remote visit (from Firefox Sync) without marking it for re-upload. [guid] is the record's GUID: kept,
+     * so this page's visits from here go into that record rather than a second one for the same page.
+     */
+    fun mergeRemoteVisit(storageId: String, url: String, title: String, time: Long, guid: String? = null) = writer.execute {
         val db = writableDatabase
         val id: Long = db.rawQuery("SELECT id FROM history WHERE storage_id=? AND url=?", arrayOf(storageId, url)).use { c ->
             if (c.moveToFirst()) c.getLong(0) else -1L
         }
         if (id >= 0) {
             db.execSQL("UPDATE history SET last_visit=MAX(last_visit, ?), title=CASE WHEN title='' THEN ? ELSE title END WHERE id=?", arrayOf<Any>(time, title, id))
+            if (guid != null) db.execSQL("UPDATE history SET sync_guid=? WHERE id=?", arrayOf<Any>(guid, id))
         } else {
             db.insert("history", null, ContentValues().apply {
                 put("storage_id", storageId); put("url", url); put("title", title); put("last_visit", time); put("synced", 1)
+                if (guid != null) put("sync_guid", guid)
             })
         }
         _historyVersion.value++

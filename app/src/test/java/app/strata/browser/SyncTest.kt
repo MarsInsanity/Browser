@@ -17,7 +17,10 @@ import app.strata.sync.FxaAccount
 import app.strata.sync.ReceivedTab
 import app.strata.sync.RemoteClient
 import app.strata.sync.RemoteTab
+import app.strata.sync.RemoteVisit
 import app.strata.sync.ScopedKey
+import app.strata.sync.SyncClient
+import app.strata.sync.SyncResult
 import app.strata.sync.WebChannelBridge
 import app.strata.sync.ZenSpaces
 import kotlinx.coroutines.Job
@@ -416,5 +419,52 @@ class SyncTest {
         db.markSynced(read.associate { it.id to it.visits }) // the pass ends
         waitFor("b is synced") { unsynced().none { it.url == "https://b.example.com/" } }
         assertEquals("a's new visit still goes up", listOf("https://a.example.com/"), unsynced().map { it.url })
+    }
+
+    private fun waitFor(what: String, cond: () -> Boolean) {
+        val end = System.currentTimeMillis() + 5_000
+        while (!cond() && System.currentTimeMillis() < end) Thread.sleep(10)
+        assertTrue(what, cond())
+    }
+
+    private fun passResult(history: List<RemoteVisit> = emptyList()) =
+        SyncResult(signedInAccount(), emptyList(), null, history, emptyList(), null, emptyList())
+
+    @Test
+    fun visitsHereGoIntoTheHistoryRecordZenAlreadyHas() {
+        val db = app.history
+        val sid = app.store.current.orderedSpaces().first { !it.isPrivate }.storageId
+        val zen = "https://zen.example.com/"
+        val ours = "https://ours.example.com/"
+        fun row(url: String) = db.unsyncedHistory(sid).map { it.first }.firstOrNull { it.url == url }
+        // A pass brings Zen's record for one page and, for another, one Strata wrote (its GUID comes from the URL).
+        app.sync.applyHistory(sid, passResult(listOf(RemoteVisit(zen, "Zen", 1000, id = "zenGuid00001"), RemoteVisit(ours, "Ours", 1000, id = SyncClient.historyGuidForUrl(ours)))), emptyList())
+        // A later pass also sees a record Strata wrote for Zen's page: Zen's GUID stays.
+        app.sync.applyHistory(sid, passResult(listOf(RemoteVisit(zen, "Zen", 2000, id = SyncClient.historyGuidForUrl(zen)))), emptyList())
+        db.recordVisit(sid, zen, "Zen")
+        db.recordVisit(sid, ours, "Ours")
+        waitFor("both visited here") { row(zen) != null && row(ours) != null }
+        assertEquals("uploaded into Zen's record", "zenGuid00001", row(zen)!!.syncGuid)
+        assertEquals("derived from the URL again", null, row(ours)!!.syncGuid)
+    }
+
+    @Test
+    fun updatingTheHistoryDatabaseKeepsItsHistory() {
+        val db = android.database.sqlite.SQLiteDatabase.create(null)
+        db.execSQL(
+            """CREATE TABLE history(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                storage_id TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
+                visits INTEGER NOT NULL DEFAULT 1, last_visit INTEGER NOT NULL, typed INTEGER NOT NULL DEFAULT 0,
+                synced INTEGER NOT NULL DEFAULT 0, UNIQUE(storage_id, url))""",
+        )
+        db.execSQL("INSERT INTO history(storage_id, url, title, last_visit) VALUES('s', 'https://kept.example.com/', 'Kept', 1)")
+        app.history.onUpgrade(db, 3, 4)
+        db.rawQuery("SELECT url, sync_guid FROM history", null).use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("https://kept.example.com/", c.getString(0))
+            assertTrue(c.isNull(1))
+        }
+        db.close()
     }
 }

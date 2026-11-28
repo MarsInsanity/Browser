@@ -374,6 +374,25 @@ class SyncClientTest {
         }
     }
 
+    @Test fun visitsGoIntoTheRecordAnotherDeviceHasForTheUrl() = runBlocking {
+        fake.setupMetaAndKeys()
+        val url = "https://twice.example/"
+        // One record an older Strata wrote under the GUID derived from the URL, then Zen's own record for the page.
+        fake.putRecord("history", """{"id":"${Records.guidForUrl(url)}","histUri":"$url","title":"Twice","visits":[{"date":1764285000000000,"type":1}]}""")
+        fake.putRecord("history", """{"id":"zenTwice0001","histUri":"$url","title":"Twice","visits":[{"date":1764286000000000,"type":1}]}""")
+        val visit = LocalVisit(1, url, "Twice", listOf(1764287900000L to 1))
+        val result = client.sync(fake.account(), localData(history = listOf(visit), engines = setOf("history")))
+        assertEquals(listOf(1L), result.uploadedHistoryIds)
+        val dates = fake.decrypt("history", "zenTwice0001")["visits"]!!.jsonArray.map { it.jsonObject["date"]!!.jsonPrimitive.long }
+        assertEquals(listOf(1764287900000000L, 1764286000000000L), dates)
+
+        // Later passes don't download Zen's record again: the GUID the app kept (LocalVisit.guid) still finds it.
+        now += 60_000
+        val later = LocalVisit(2, url, "Twice", listOf(1764288500000L to 1), guid = "zenTwice0001")
+        client.sync(result.account, localData(history = listOf(later), engines = setOf("history")))
+        assertEquals(3, fake.decrypt("history", "zenTwice0001")["visits"]!!.jsonArray.size)
+    }
+
     @Test fun declinedAndMissingEnginesAreSkipped() = runBlocking {
         populateZenAccount()
         fake.putRaw("meta", "global", fake.metaGlobal(declined = listOf("passwords"),

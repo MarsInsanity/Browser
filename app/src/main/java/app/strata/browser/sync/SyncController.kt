@@ -16,6 +16,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.strata.browser.BuildConfig
 import app.strata.browser.StrataApp
+import app.strata.browser.data.HistoryItem
 import app.strata.browser.model.Space
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.sync.deleteSignInProfile
@@ -36,6 +37,7 @@ import app.strata.sync.RemoteClient
 import app.strata.sync.SyncClient
 import app.strata.sync.SyncException
 import app.strata.sync.SyncOptions
+import app.strata.sync.SyncResult
 import app.strata.sync.WebChannelBridge
 import app.strata.sync.ZenItem
 import app.strata.sync.ZenSpaces
@@ -289,7 +291,7 @@ class SyncController(private val app: StrataApp) {
             val local = LocalData(
                 deviceName = deviceName,
                 openTabs = localTabs(),
-                historyToUpload = unsynced.map { (item, visits) -> LocalVisit(item.id, item.url, item.title, visits) },
+                historyToUpload = unsynced.map { (item, visits) -> LocalVisit(item.id, item.url, item.title, visits, item.syncGuid) },
                 historySince = if (acct.sync.lastSyncedAtMs == 0L) System.currentTimeMillis() - 30L * 86_400_000 else null,
                 // No history Space (it was deleted): leave history alone until one is picked in Settings.
                 engines = _prefs.value.engines.let { if (historySpace == null) it - "history" else it },
@@ -306,11 +308,7 @@ class SyncController(private val app: StrataApp) {
             _clients.value = result.remoteClients.filter { !it.isStale }
             if (result.engineStatus["spaces"] != EngineStatus.UNCHANGED) result.zenSpaces?.let { keepZenSpaces(it) }
             if (result.engineStatus["bookmarks"] != EngineStatus.UNCHANGED) result.bookmarks?.let { keepBookmarks(it) }
-            historySpace?.let { sp ->
-                for (v in result.remoteHistory) app.history.mergeRemoteVisit(sp.storageId, v.url, v.title, v.lastVisitMs)
-                val readVisits = unsynced.associate { (item, _) -> item.id to item.visits }
-                app.history.markSynced(result.uploadedHistoryIds.associateWith { readVisits[it] ?: 0 })
-            }
+            historySpace?.let { applyHistory(it.storageId, result, unsynced.map { (item, _) -> item }) }
             for (cmd in result.clientCommands) {
                 if (cmd.command == "logout") { signOut(); return } // disconnected from another device
             }
@@ -336,6 +334,17 @@ class SyncController(private val app: StrataApp) {
         } finally {
             _status.value = _status.value.copy(running = false)
         }
+    }
+
+    /** Saves what a pass brought for the history Space's [storageId]; [uploaded] are the rows it was given to upload. */
+    internal fun applyHistory(storageId: String, result: SyncResult, uploaded: List<HistoryItem>) {
+        for (v in result.remoteHistory) {
+            // Another device's GUID for the page, so its visits from here update that record (not a derived one: we wrote it).
+            val guid = v.id.takeIf { it.isNotEmpty() && it != SyncClient.historyGuidForUrl(v.url) }
+            app.history.mergeRemoteVisit(storageId, v.url, v.title, v.lastVisitMs, guid)
+        }
+        val readVisits = uploaded.associate { it.id to it.visits }
+        app.history.markSynced(result.uploadedHistoryIds.associateWith { readVisits[it] ?: 0 })
     }
 
     /**
