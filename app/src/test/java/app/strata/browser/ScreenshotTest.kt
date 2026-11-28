@@ -262,9 +262,15 @@ class ScreenshotTest {
         com.github.takahirom.roborazzi.captureScreenRoboImage("screenshots/wide-windows.png")
         compose.onNodeWithText("The Verge").assertExists()
         compose.onAllNodesWithText("This window", substring = true).onFirst().assertExists()
-        // Forgetting a closed window removes it.
-        compose.onAllNodesWithContentDescription("Close window").onFirst().assertExists()
-        c.store.removeWindow("other"); c.store.removeWindow("closed")
+        // Forgetting a closed window removes it: the close button at the end of its row.
+        compose.onAllNodesWithContentDescription("Close window").assertCountEquals(2)
+        compose.onNode(androidx.compose.ui.test.hasText("Closed", substring = true)).performTouchInput {
+            click(centerRight - androidx.compose.ui.geometry.Offset(32f, 0f))
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertNull(c.store.current.window("closed"))
+        org.junit.Assert.assertNotNull(c.store.current.window("other"))
+        compose.onNodeWithText("RECENTLY CLOSED").assertDoesNotExist()
     }
 
     @Test
