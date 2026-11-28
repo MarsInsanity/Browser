@@ -132,15 +132,19 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     }
 
     fun unregisterHost(host: WindowHost) {
-        if (hosts[host.windowId] !== host) return
-        hosts.remove(host.windowId)
+        val owner = hosts[host.windowId] === host
+        if (owner) hosts.remove(host.windowId)
         for (s in sessions.values) {
             val wv = s.webView ?: continue
-            if (s.hostWindowId == host.windowId) {
+            val inThisActivity = (wv.context as? MutableContextWrapper)?.baseContext === host.activityContext
+            if (inThisActivity) {
+                // Never keep a destroyed Activity as a WebView's context (leaks, bad window tokens).
                 (wv.parent as? ViewGroup)?.removeView(wv)
+                if (s.hostWindowId == host.windowId) s.hostWindowId = null
+                wv.setBaseContext(app)
+            } else if (owner && s.hostWindowId == host.windowId && wv.parent == null) {
                 s.hostWindowId = null
             }
-            if ((wv.context as? MutableContextWrapper)?.baseContext === host.activityContext) wv.setBaseContext(app)
         }
     }
 
@@ -156,8 +160,13 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     // ---- Attaching ------------------------------------------------------------------------
 
-    fun attach(tabId: String, container: FrameLayout, host: WindowHost) {
+    fun attach(tabId: String, container: FrameLayout, host: WindowHost) =
+        androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { attachInternal(tabId, container, host) }
+
+    private fun attachInternal(tabId: String, container: FrameLayout, host: WindowHost) {
         val s = session(tabId)
+        // A crashed page waits for the Reload button instead of being recreated (and crashing again).
+        if (s.webView == null && s.error is PageError.Crashed) return
         val wv = s.webView ?: create(s, host)
         if (wv.parent !== container) {
             (wv.parent as? ViewGroup)?.removeView(wv)
@@ -472,6 +481,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     fun load(tabId: String, url: String) {
         val s = session(tabId)
         if (s.webView == null) {
+            s.error = null
             s.url = url
             app.store.updateTab(tabId) { it.copy(url = url) }
             val host = hosts.values.lastOrNull()
@@ -503,8 +513,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = s.webView
         if (wv == null || s.error is PageError.Crashed) {
             if (wv != null) destroyWebView(s)
+            // Clearing the error makes the page slot showing this tab attach a fresh WebView;
+            // a tab that isn't on screen simply loads the next time it is shown.
             s.error = null
-            hostFor(s)?.let { create(s, it) } ?: create(s, null)
             return
         }
         s.error = null
@@ -925,16 +936,21 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-            // All WebViews share one renderer: every loaded tab is gone. Never let this crash the app.
-            Log.w(TAG, "Renderer gone (crash=${detail.didCrash()})")
-            val affected = sessions.values.filter { it.webView === view || it.webView != null && !detail.didCrash() }
-            for (session in affected) {
-                val visible = session.hostWindowId != null
-                destroyWebView(session)
-                session.error = PageError.Crashed(outOfMemory = !detail.didCrash())
-                if (visible && !detail.didCrash()) main.postDelayed({ reload(session.tabId) }, 300)
+            // Each affected WebView gets its own callback. Returning true keeps the app alive.
+            Log.w(TAG, "Renderer gone for ${s.url} (crash=${detail.didCrash()})")
+            if (s.webView !== view) {
+                runCatching { (view.parent as? ViewGroup)?.removeView(view); view.destroy() }
+                return true
             }
-            if (s.webView === view) destroyWebView(s)
+            val visible = s.hostWindowId != null
+            saveState(s.tabId, view)
+            destroyWebView(s)
+            s.error = PageError.Crashed(outOfMemory = !detail.didCrash())
+            // A page killed for memory comes back once on its own; a page that crashes waits for Reload.
+            val now = SystemClock.uptimeMillis()
+            val recent = now - s.lastCrashAt < 60_000
+            s.lastCrashAt = now
+            if (visible && !detail.didCrash() && !recent) main.postDelayed({ if (s.error is PageError.Crashed) reload(s.tabId) }, 500)
             return true
         }
     }
@@ -1106,19 +1122,23 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         intent.addCategory(Intent.CATEGORY_BROWSABLE)
         intent.component = null
         intent.selector = null
-        val pm = app.packageManager
-        val resolves = intent.resolveActivity(pm) != null
-        if (!resolves) {
-            intent.getStringExtra("browser_fallback_url")?.takeIf { Urls.isHttp(it) }?.let { load(s, it) }
+        val fallback = intent.getStringExtra("browser_fallback_url")?.takeIf { Urls.isHttp(it) }
+        if (!gesture) {
+            fallback?.let { load(s, it) }
             return
         }
-        if (!gesture) return
+        // Package visibility hides most apps from resolveActivity on Android 11+, so just try.
+        val pm = app.packageManager
         val label = runCatching { intent.resolveActivityInfo(pm, 0)?.loadLabel(pm)?.toString() }.getOrNull() ?: "another app"
         s.prompt = PagePrompt.ExternalApp(url, label) { ok ->
             s.prompt = null
-            if (ok) runCatching {
+            if (!ok) return@ExternalApp
+            try {
                 val ctx = hostFor(s)?.activityContext ?: app
                 ctx.startActivity(intent.addFlags(if (ctx === app) Intent.FLAG_ACTIVITY_NEW_TASK else 0))
+            } catch (_: android.content.ActivityNotFoundException) {
+                fallback?.let { load(s, it) }
+            } catch (_: Throwable) {
             }
         }
     }

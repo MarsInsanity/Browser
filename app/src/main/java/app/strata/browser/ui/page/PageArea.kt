@@ -133,7 +133,15 @@ fun PageSlot(c: WindowController, tabId: String, focused: Boolean, modifier: Mod
             else -> key(tabId) {
                 AndroidView(
                     factory = { ctx -> FrameLayout(ctx) },
-                    update = { frame -> if (session.hostWindowId == null || session.hostWindowId == c.windowId || steal) c.engine.attach(tabId, frame, host) },
+                    update = { frame ->
+                        // Re-runs when the host window or the crash state changes (both are read here).
+                        val owner = session.hostWindowId
+                        val crashed = session.error is PageError.Crashed
+                        if (!crashed && (owner == null || owner == c.windowId || steal)) {
+                            c.engine.attach(tabId, frame, host)
+                            if (steal) steal = false
+                        }
+                    },
                     onRelease = { frame -> c.engine.detach(tabId, frame) },
                     modifier = Modifier.fillMaxSize(),
                 )

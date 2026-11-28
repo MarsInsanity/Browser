@@ -133,11 +133,16 @@ fun SyncDialog(c: WindowController) {
                                     }
                                     settings.javaScriptEnabled = true
                                     settings.domStorageEnabled = true
-                                    webViewClient = object : WebViewClient() {}
+                                    webViewClient = object : WebViewClient() {
+                                        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                                            error = "The sign-in page stopped. Try again."
+                                            return true
+                                        }
+                                    }
                                     val origin = Urls.originOf(flow.authorizeUrl) ?: "https://accounts.firefox.com"
                                     WebViewCompat.addDocumentStartJavaScript(this, WebChannelBridge.INJECTED_SCRIPT, setOf(origin))
                                     WebViewCompat.addWebMessageListener(this, WebChannelBridge.JS_OBJECT_NAME, setOf(origin)) { _, message, _, isMainFrame, reply ->
-                                        if (!isMainFrame) return@addWebMessageListener
+                                        if (!isMainFrame || message.type != androidx.webkit.WebMessageCompat.TYPE_STRING) return@addWebMessageListener
                                         val data = message.data ?: return@addWebMessageListener
                                         val result = bridge.onMessage(data)
                                         result.responseJson?.let { reply.postMessage(it) }
@@ -202,7 +207,7 @@ fun SyncSettings(app: StrataApp) {
             )
             Spacer(Modifier.height(12.dp))
             Button(onClick = {
-                context.startActivity(Intent(context, BrowserActivity::class.java).setAction(BrowserActivity.ACTION_SYNC_SIGNIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                context.startActivity(Intent(context, BrowserActivity::class.java).setAction(BrowserActivity.ACTION_SYNC_SIGNIN).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             }) { Text("Sign In") }
             Spacer(Modifier.height(10.dp))
             Text(
@@ -228,7 +233,7 @@ fun SyncSettings(app: StrataApp) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { app.sync.syncNow(manual = true) }, enabled = !status.running) { Text("Sync Now") }
             if (status.needsSignIn) OutlinedButton(onClick = {
-                context.startActivity(Intent(context, BrowserActivity::class.java).setAction(BrowserActivity.ACTION_SYNC_SIGNIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                context.startActivity(Intent(context, BrowserActivity::class.java).setAction(BrowserActivity.ACTION_SYNC_SIGNIN).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             }) { Text("Sign In Again") }
         }
     }

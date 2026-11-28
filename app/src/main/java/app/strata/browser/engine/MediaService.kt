@@ -54,25 +54,52 @@ class MediaService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_TOGGLE -> command("toggle")
-            ACTION_STOP -> { command("pause"); stopSelf(); return START_NOT_STICKY }
-        }
-        val id = intent?.getStringExtra(EXTRA_TAB)
-        if (id != null) tabId = id
+        intent?.getStringExtra(EXTRA_TAB)?.let { if (intent.action != ACTION_STOP) tabId = it }
         val app = application as StrataApp
         val s = tabId?.let { app.engine.peekSession(it) }
-        if (s == null || !s.media.has) {
-            stopSelf()
+        // Always enter the foreground first: a service started with startForegroundService() that
+        // stops before calling startForeground() crashes the app.
+        val enteredForeground = runCatching {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(s),
+                if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
+        }.isSuccess
+        trackedTab = tabId
+        running = true
+        when (intent?.action) {
+            ACTION_TOGGLE -> command("toggle")
+            ACTION_STOP -> {
+                val stopFor = intent.getStringExtra(EXTRA_TAB)
+                if (stopFor == null || stopFor == tabId) {
+                    if (stopFor == null) command("pause")
+                    shutdown()
+                    return START_NOT_STICKY
+                }
+            }
+        }
+        if (s == null || !s.media.has || !enteredForeground) {
+            shutdown()
             return START_NOT_STICKY
         }
-        val title = s.media.title.ifBlank { s.title.ifBlank { Urls.displayHost(s.url) } }
-        val playing = s.media.playing
+        if (!s.media.playing) ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+        return START_NOT_STICKY
+    }
+
+    private fun shutdown() {
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        running = false
+        trackedTab = null
+        stopSelf()
+    }
+
+    private fun buildNotification(s: TabSession?): Notification {
+        val title = s?.let { it.media.title.ifBlank { it.title.ifBlank { Urls.displayHost(it.url) } } } ?: "Strata"
+        val host = s?.let { Urls.displayHost(it.url) } ?: ""
+        val playing = s?.media?.playing == true
         session?.setMetadata(
             MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, Urls.displayHost(s.url))
-                .apply { s.favicon?.let { putBitmap(MediaMetadataCompat.METADATA_KEY_ART, it) } }
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, host)
+                .apply { s?.favicon?.let { putBitmap(MediaMetadataCompat.METADATA_KEY_ART, it) } }
                 .build(),
         )
         session?.setPlaybackState(
@@ -84,28 +111,25 @@ class MediaService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, BrowserActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         val toggle = PendingIntent.getService(this, 1, Intent(this, MediaService::class.java).setAction(ACTION_TOGGLE), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 2, Intent(this, MediaService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
-        val notification: Notification = NotificationCompat.Builder(this, CHANNEL)
+        return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
-            .setContentText(Urls.displayHost(s.url))
-            .setLargeIcon(s.favicon)
+            .setContentText(host)
+            .setLargeIcon(s?.favicon)
             .setContentIntent(open)
             .setDeleteIntent(stop)
             .setOngoing(playing)
+            .setSilent(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play, if (playing) "Pause" else "Play", toggle)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stop)
             .setStyle(MediaStyle().setMediaSession(session?.sessionToken).setShowActionsInCompactView(0, 1))
             .build()
-        runCatching {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification,
-                if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
-        }.onFailure { stopSelf() }
-        if (!playing) ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
-        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        running = false
+        trackedTab = null
         session?.release()
         session = null
         super.onDestroy()
@@ -118,17 +142,22 @@ class MediaService : Service() {
         private const val ACTION_TOGGLE = "app.strata.browser.media.TOGGLE"
         private const val ACTION_STOP = "app.strata.browser.media.STOP"
 
+        @Volatile private var running = false
+        @Volatile private var trackedTab: String? = null
+
         /** Called when a tab's media state changes; starts, updates or stops the service. */
         fun update(context: Context, session: TabSession, appInForeground: Boolean) {
             val intent = Intent(context, MediaService::class.java).putExtra(EXTRA_TAB, session.tabId)
-            if (session.media.playing) {
-                // Starting is only allowed while the app is visible; later updates go to the running service.
-                if (appInForeground) runCatching { ContextCompat.startForegroundService(context, intent) }
-                else runCatching { context.startService(intent) }
-            } else if (session.media.has) {
-                runCatching { context.startService(intent) }
-            } else {
-                context.stopService(Intent(context, MediaService::class.java))
+            when {
+                session.media.playing ->
+                    // Starting is only allowed while the app is visible; later updates go to the running service.
+                    if (appInForeground) runCatching { ContextCompat.startForegroundService(context, intent) }
+                    else if (running) runCatching { context.startService(intent) }
+                session.media.has -> if (running && (trackedTab == null || trackedTab == session.tabId)) runCatching { context.startService(intent) }
+                else -> if (running && trackedTab == session.tabId) {
+                    runCatching { context.startService(intent.setAction(ACTION_STOP)) }
+                        .onFailure { if (trackedTab == session.tabId) context.stopService(Intent(context, MediaService::class.java)) }
+                }
             }
         }
     }

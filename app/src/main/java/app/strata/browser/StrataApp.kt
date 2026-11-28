@@ -81,8 +81,8 @@ class StrataApp : Application() {
 
         main.post {
             UserAgents.init(this)
-            val live = store.current.spaces.filter { it.isPrivate }.map { it.storageId }.toSet()
-            Profiles.purgePrivate(live)
+            // Nothing private survives a restart: no WebView exists yet, so every private profile can go.
+            Profiles.purgePrivate(emptySet())
             // Private browsing never survives a restart.
             store.current.spaces.filter { it.isPrivate }.forEach { sp ->
                 store.removeTabs(store.current.tabsIn(sp.id).map { it.id }.toSet())

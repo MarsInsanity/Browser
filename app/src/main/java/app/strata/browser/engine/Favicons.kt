@@ -113,7 +113,7 @@ class Favicons(context: Context) {
         val host = Urls.host(url) ?: return
         val current = sizes[host] ?: get(url)?.width ?: 0
         if (bitmap.width < current) return
-        val scaled = if (bitmap.width > 192) Bitmap.createScaledBitmap(bitmap, 192, 192 * bitmap.height / bitmap.width.coerceAtLeast(1), true) else bitmap
+        val scaled = if (bitmap.width > 192) Bitmap.createScaledBitmap(bitmap, 192, (192 * bitmap.height / bitmap.width.coerceAtLeast(1)).coerceAtLeast(1), true) else bitmap
         memory.put(host, scaled)
         sizes[host] = scaled.width
         accents.remove(host)
