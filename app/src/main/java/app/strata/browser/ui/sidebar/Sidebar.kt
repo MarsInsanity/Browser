@@ -397,7 +397,7 @@ private fun PinTile(c: WindowController, tab: Tab, selected: Boolean, modifier: 
             .alpha(if (!selected && settings.dimUnloadedTabs && !session.loaded) 0.6f else 1f),
         contentAlignment = Alignment.Center,
     ) {
-        Favicon(tab.url, session.favicon, 22.dp, tint)
+        Favicon(tab.url, session.favicon, 22.dp, tint, fetch = !c.currentSpace().isPrivate)
         if (session.media.playing) {
             Icon(Icons.Rounded.VolumeUp, null, Modifier.align(Alignment.TopEnd).padding(4.dp).size(12.dp), tint = if (selected) Ink.ink else colors.content)
         }
@@ -485,7 +485,7 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                Favicon(tab.url, session.favicon, 18.dp, colors.accent, Modifier.alpha(if (dim) 0.5f else 1f))
+                Favicon(tab.url, session.favicon, 18.dp, colors.accent, Modifier.alpha(if (dim) 0.5f else 1f), fetch = tab.kind != TabKind.TEMP && !c.currentSpace().isPrivate)
                 if (session.media.playing || session.audioMuted) {
                     Box(
                         Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp).size(13.dp).clip(CircleShape).background(colors.accent)

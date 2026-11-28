@@ -36,13 +36,33 @@ class Favicons(context: Context) {
     /** Memory-only lookup, safe on the main thread. */
     fun memory(url: String?): Bitmap? = Urls.host(url)?.let { memory.get(it) }
 
-    /** Loads an icon from disk on a background thread; bumps [version] when one appears. */
-    fun ensureLoaded(url: String?) {
+    private val fetchedHosts = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Loads an icon from disk on a background thread; bumps [version] when one appears. With
+     * [allowNetwork], a site with no stored icon gets its touch icon or favicon fetched once.
+     */
+    fun ensureLoaded(url: String?, allowNetwork: Boolean = false) {
         val host = Urls.host(url) ?: return
         if (memory.get(host) != null || !inflight.add("disk:$host")) return
         io.execute {
             try {
-                if (get(url) != null) android.os.Handler(android.os.Looper.getMainLooper()).post { version.intValue++ }
+                if (get(url) != null) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post { version.intValue++ }
+                } else if (allowNetwork && Urls.isHttp(url) && fetchedHosts.add(host)) {
+                    val origin = Urls.originOf(url) ?: return@execute
+                    for (path in listOf("/apple-touch-icon.png", "/favicon.ico")) {
+                        val bmp = runCatching {
+                            client.newCall(Request.Builder().url(origin + path).build()).execute().use { resp ->
+                                if (!resp.isSuccessful) null else resp.body.bytes().let { b -> BitmapFactory.decodeByteArray(b, 0, b.size) }
+                            }
+                        }.getOrNull()
+                        if (bmp != null && bmp.width >= 16) {
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { put(url, bmp, persist = true) }
+                            break
+                        }
+                    }
+                }
             } finally {
                 inflight.remove("disk:$host")
             }
