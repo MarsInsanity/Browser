@@ -451,7 +451,8 @@ private class SyncPass(
         val serverTs = info["history"]
         if (serverTs != null) {
             val since = local.historySince?.let { ServerTs.fromMs(it) }
-            val newer = ServerTs.max(if (local.forceFullDownload) null else s.account.sync.engines["history"]?.lastSync, since)
+            val again = local.forceFullDownload || "history" in local.forceDownload
+            val newer = ServerTs.max(if (again) null else s.account.sync.engines["history"]?.lastSync, since)
             historyDownloadedTo = serverTs
             if (newer == null || ServerTs.isNewer(serverTs, newer)) {
                 val fetch = s.getCollection("history", newer = newer, sort = "newest", limit = options.maxHistoryDownload)

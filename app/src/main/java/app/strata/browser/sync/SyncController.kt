@@ -88,6 +88,8 @@ data class SyncPrefs(
     val importedFolders: Map<String, String> = emptyMap(),
     /** The "Zen Bookmarks" folder the bookmark import fills. */
     val bookmarksFolderId: String? = null,
+    /** The history Space that got Zen's recent history; another one (picked in Settings) gets it on its next pass. */
+    val historyDownloadedTo: String? = null,
 )
 
 /**
@@ -314,12 +316,13 @@ class SyncController(private val app: StrataApp) {
             _status.value = _status.value.copy(running = true, error = null)
             savedDownloads.join()
             val historySpace = historySpace()
+            val newHistorySpace = historySpace != null && historySpace.id != _prefs.value.historyDownloadedTo
             val unsynced = historySpace?.let { app.history.unsyncedHistory(it.storageId, 400) }.orEmpty()
             val local = LocalData(
                 deviceName = deviceName,
                 openTabs = localTabs(),
                 historyToUpload = unsynced.map { (item, visits) -> LocalVisit(item.id, item.url, item.title, visits, item.syncGuid) },
-                historySince = if (acct.sync.lastSyncedAtMs == 0L) System.currentTimeMillis() - 30L * 86_400_000 else null,
+                historySince = if (acct.sync.lastSyncedAtMs == 0L || newHistorySpace) System.currentTimeMillis() - 30L * 86_400_000 else null,
                 // No history Space (it was deleted): leave history alone until one is picked in Settings.
                 engines = _prefs.value.engines.let { if (historySpace == null) it - "history" else it },
                 clientInfo = ClientInfo(appPackage = app.packageName, device = Build.MODEL, version = BuildConfig.VERSION_NAME),
@@ -327,6 +330,7 @@ class SyncController(private val app: StrataApp) {
                 forceDownload = buildSet {
                     if (_zen.value == null) add(ZenSpaces.COLLECTION)
                     if (_bookmarks.value == null) add("bookmarks")
+                    if (newHistorySpace) add("history") // Zen's last 30 days, as on the first sync
                 },
             )
             val sync = SyncClient(http, auth, SyncOptions(ignoreBackoff = manual))
@@ -336,7 +340,10 @@ class SyncController(private val app: StrataApp) {
             _clients.value = result.remoteClients.filter { !it.isStale }
             if (result.engineStatus["spaces"] != EngineStatus.UNCHANGED) result.zenSpaces?.let { keepZenSpaces(it) }
             if (result.engineStatus["bookmarks"] != EngineStatus.UNCHANGED) result.bookmarks?.let { keepBookmarks(it) }
-            historySpace?.let { applyHistory(it.storageId, result, unsynced.map { (item, _) -> item }) }
+            historySpace?.let { sp ->
+                applyHistory(sp.storageId, result, unsynced.map { (item, _) -> item })
+                if (newHistorySpace && result.engineStatus["history"] == EngineStatus.SYNCED) updatePrefs { it.copy(historyDownloadedTo = sp.id) }
+            }
             for (cmd in result.clientCommands) {
                 if (cmd.command == "logout") { signOut(); return true } // disconnected from another device
             }

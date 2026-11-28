@@ -255,6 +255,11 @@ class SyncClientTest {
         assertEquals(first.zenSpaces, again.zenSpaces)
         // Only what was asked for: history is not downloaded again.
         assertEquals(emptyList<RemoteVisit>(), again.remoteHistory)
+
+        // History goes to another Space now: its recent history comes down again.
+        now += 60_000
+        val moved = client.sync(again.account, localData().copy(forceDownload = setOf("history"), historySince = now - 30L * 86_400_000))
+        assertEquals(listOf("https://zen-browser.app/"), moved.remoteHistory.map { it.url })
     }
 
     @Test fun aNetworkDropMidPassEndsItAsANetworkError() = runBlocking {

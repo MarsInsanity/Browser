@@ -170,7 +170,10 @@ data class LocalData(
     val clientInfo: ClientInfo = ClientInfo(),
     /** Re-download bookmarks/passwords/spaces even if the server says they did not change. */
     val forceFullDownload: Boolean = false,
-    /** Collections ("bookmarks", "passwords", "spaces") to download in full this pass even if unchanged, e.g. when the app lost its copy. */
+    /**
+     * Collections ("bookmarks", "passwords", "spaces") to download in full this pass even if unchanged, e.g. when the app
+     * lost its copy. "history" downloads it again from [historySince] (e.g. into a newly chosen history Space).
+     */
     val forceDownload: Set<String> = emptySet(),
     /** Experimental, only used when [SyncOptions.enableZenSpacesWrites] is true. Cleartexts from [ZenSpaces.buildUploadRecords]. */
     val zenSpacesToUpload: List<kotlinx.serialization.json.JsonObject> = emptyList(),
