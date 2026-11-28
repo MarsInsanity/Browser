@@ -19,6 +19,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.TransformOrigin
 
 /** The last non-null [value], so an overlay can keep its content while it animates away. */
@@ -59,5 +64,87 @@ fun OverlayTransition(
             )
         }
         content(scrim, sheet)
+    }
+}
+
+/**
+ * Behind an overlay: a tap (or a swipe) on what shows around it closes the overlay, and nothing
+ * underneath — the page included — sees the touch. Taps inside the overlay, which its own
+ * controls handle, don't count.
+ */
+fun androidx.compose.ui.Modifier.dismissBackdrop(onDismiss: () -> Unit): androidx.compose.ui.Modifier = composed {
+    val dismiss = androidx.compose.runtime.rememberUpdatedState(onDismiss)
+    pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            // A child (the overlay itself) handled it: leave it alone.
+            if (down.isConsumed) return@awaitEachGesture
+            down.consume()
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                val handled = change.isConsumed
+                change.consume()
+                if (!change.pressed) {
+                    if (!handled) dismiss.value()
+                    return@awaitEachGesture
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A sheet that can be dragged down to close (compact overlays). [offset] is how far it has been
+ * pulled down, in px; it follows the finger and either springs back or closes on release.
+ */
+@androidx.compose.runtime.Stable
+class SheetDrag(private val scope: kotlinx.coroutines.CoroutineScope) {
+    val offset = androidx.compose.animation.core.Animatable(0f)
+    var height = 1f
+
+    fun dragBy(dy: Float) {
+        val next = (offset.value + dy).coerceAtLeast(0f)
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { offset.snapTo(next) }
+    }
+
+    /** [velocityY] in px/s, positive downward. Returns true when the sheet should close. */
+    fun release(velocityY: Float, onClose: () -> Unit) {
+        val close = velocityY > 1100f || (velocityY > -600f && offset.value > height * 0.3f)
+        scope.launch {
+            if (close) {
+                offset.animateTo(height, androidx.compose.animation.core.tween(160), initialVelocity = velocityY)
+                onClose()
+                offset.snapTo(0f)
+            } else {
+                offset.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 500f), initialVelocity = velocityY)
+            }
+        }
+    }
+
+    /** Pulling a list inside the sheet down past its top drags the sheet; scrolling up lifts it back first. */
+    fun nestedScroll(onClose: () -> Unit) = object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+        override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+            if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && available.y < 0 && offset.value > 0f) {
+                val used = maxOf(available.y, -offset.value)
+                dragBy(used)
+                return androidx.compose.ui.geometry.Offset(0f, used)
+            }
+            return androidx.compose.ui.geometry.Offset.Zero
+        }
+
+        override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+            if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && available.y > 0) {
+                dragBy(available.y)
+                return androidx.compose.ui.geometry.Offset(0f, available.y)
+            }
+            return androidx.compose.ui.geometry.Offset.Zero
+        }
+
+        override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+            if (offset.value <= 0f) return androidx.compose.ui.unit.Velocity.Zero
+            release(available.y, onClose)
+            return available
+        }
     }
 }

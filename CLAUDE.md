@@ -90,7 +90,11 @@ Version = `0.1.<run number>`.
 - Motion: overlays use `OverlayTransition` (backdrop fades; sheets slide up in compact, spring from their
   anchor in wide; `rememberLast` keeps content while leaving). The compact tab swipe (`TabSwipe`) slides
   page + address with the neighbour's snapshot (`TabEngine.snapshot`, captured on detach in compact
-  windows). Sidebar docking and rows animate (`AnimatedVisibility`, `animateItem`).
+  windows). Sidebar docking and rows animate (`AnimatedVisibility`, `animateItem`). The compact tab
+  viewer is a `TabSheet` over the page that follows the finger (up from the toolbar, down from the
+  sheet or by pulling its list past the top). Compact overlays close by dragging down (`SheetDrag`)
+  and by a tap or swipe around them (`dismissBackdrop`, a sibling under the sheet, so the page never
+  gets the touch). Gesture handlers inside a moving sheet still see 1:1 deltas.
 - Window chrome spacing comes from `windowChromeInsets` (system bars + cutout, incl. desktop captions);
   floating windows (`WindowController.floatingWindow`, smaller than the screen both ways) also keep room
   for the window handle/resize bar HyperOS draws over the content without reporting insets. The

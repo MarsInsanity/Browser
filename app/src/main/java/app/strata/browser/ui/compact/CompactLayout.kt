@@ -1,5 +1,11 @@
 package app.strata.browser.ui.compact
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -70,26 +76,57 @@ import kotlin.math.roundToInt
 
 @Composable
 fun CompactLayout(c: WindowController) {
-    AnimatedContent(
-        targetState = c.tabViewer,
-        transitionSpec = { (fadeIn(tween(200)) + scaleIn(initialScale = 0.96f)) togetherWith fadeOut(tween(140)) },
-        label = "compact",
-    ) { viewer ->
-        if (viewer) TabViewer(c) else PageView(c)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val sheet = remember { TabSheet(scope, c.tabViewer) }
+    LaunchedEffect(c.tabViewer) { sheet.sync(c.tabViewer) }
+    Box(Modifier.fillMaxSize().onSizeChanged { sheet.height = it.height.toFloat().coerceAtLeast(1f) }) {
+        PageView(c, sheet)
+        // The tab viewer slides over the page (composed only while any of it shows).
+        val showing by remember { androidx.compose.runtime.derivedStateOf { sheet.progress.value > 0.001f } }
+        if (showing || c.tabViewer) {
+            Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = 0.35f * sheet.progress.value)) })
+            TabViewer(c, sheet)
+        }
     }
 }
 
 @Composable
-private fun TabViewer(c: WindowController) {
+private fun TabViewer(c: WindowController, sheet: TabSheet) {
     val colors = LocalSpaceColors.current
     val (top, bottom, keyboard) = app.strata.browser.ui.theme.windowChromeInsets(c.floatingWindow)
-    Box(Modifier.fillMaxSize().background(colors.backgroundBrush()).padding(top = top + 10.dp, bottom = bottom + keyboard + 6.dp, start = 6.dp, end = 6.dp)) {
-        Sidebar(c, Modifier.fillMaxSize(), showNav = false)
+    val density = LocalDensity.current
+    val scrolling = remember(sheet) { sheet.nestedScroll(c) }
+    val drag = androidx.compose.foundation.gestures.rememberDraggableState { dy -> sheet.dragBy(dy) }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val p = sheet.progress.value
+                translationY = (1f - p) * size.height
+                // Rounded top corners while it travels; square once it fills the window.
+                val r = with(density) { 28.dp.toPx() } * (1f - p * p)
+                shape = RoundedCornerShape(topStart = r, topEnd = r)
+                clip = true
+            }
+            .testTag("tab-sheet")
+            .background(colors.backgroundBrush())
+            // Lists scroll; pulled down past their top (or dragged anywhere else), the sheet follows.
+            .nestedScroll(scrolling)
+            .draggable(drag, androidx.compose.foundation.gestures.Orientation.Vertical, onDragStarted = { sheet.beginDrag() }, onDragStopped = { v -> sheet.release(c, v) })
+            .padding(top = top + 10.dp, bottom = bottom + keyboard + 6.dp, start = 6.dp, end = 6.dp),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            // Grab handle.
+            Box(Modifier.fillMaxWidth().height(14.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(colors.content.copy(alpha = 0.35f)))
+            }
+            Sidebar(c, Modifier.weight(1f).fillMaxWidth(), showNav = false)
+        }
     }
 }
 
 @Composable
-private fun PageView(c: WindowController) {
+private fun PageView(c: WindowController, sheet: TabSheet) {
     val colors = LocalSpaceColors.current
     val (top, bottom, keyboard) = app.strata.browser.ui.theme.windowChromeInsets(c.floatingWindow)
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -116,7 +153,7 @@ private fun PageView(c: WindowController) {
         // The toolbar rides on top of the keyboard while it is open.
         Column(Modifier.padding(bottom = bottom + keyboard)) {
             SplitCards(c)
-            CompactToolbar(c, swipe)
+            CompactToolbar(c, swipe, sheet)
         }
     }
 }
@@ -149,7 +186,7 @@ private fun SplitCards(c: WindowController) {
 }
 
 @Composable
-private fun CompactToolbar(c: WindowController, swipe: TabSwipe) {
+private fun CompactToolbar(c: WindowController, swipe: TabSwipe, sheet: TabSheet) {
     val colors = LocalSpaceColors.current
     val state by c.store.state.collectAsState()
     val s = c.focusedSession()
@@ -172,7 +209,8 @@ private fun CompactToolbar(c: WindowController, swipe: TabSwipe) {
                     .background(colors.content.copy(alpha = 0.12f))
                     .onSizeChanged { capsuleWidth = it.width.toFloat().coerceAtLeast(1f) }
                     .pointerInput(Unit) {
-                        // Sideways: swipe between tabs (page and address follow the finger). Up: tab viewer.
+                        // Sideways: swipe between tabs (page and address follow the finger). Up: the
+                        // tab viewer slides up with the finger.
                         val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
                         var total = androidx.compose.ui.geometry.Offset.Zero
                         var axis = 0 // 0 undecided, 1 sideways, 2 vertical
@@ -181,15 +219,21 @@ private fun CompactToolbar(c: WindowController, swipe: TabSwipe) {
                             onDragEnd = {
                                 when (axis) {
                                     1 -> swipe.release(c, tracker.calculateVelocity().x)
-                                    2 -> if (-total.y > 64.dp.toPx() && abs(total.y) > abs(total.x) * 1.2f) c.tabViewer = true
+                                    2 -> sheet.release(c, tracker.calculateVelocity().y)
                                 }
                             },
-                            onDragCancel = { if (axis == 1) swipe.release(c, 0f) },
+                            onDragCancel = {
+                                if (axis == 1) swipe.release(c, 0f)
+                                if (axis == 2) sheet.release(c, 0f)
+                            },
                         ) { change, amount ->
                             change.consume()
                             total += amount
                             tracker.addPosition(change.uptimeMillis, change.position)
-                            if (axis == 0 && total.getDistance() > 12.dp.toPx()) axis = if (abs(total.x) > abs(total.y) * 1.35f) 1 else 2
+                            if (axis == 0 && total.getDistance() > 12.dp.toPx()) {
+                                axis = if (abs(total.x) > abs(total.y) * 1.35f) 1 else 2
+                                if (axis == 2) { sheet.beginDrag(); sheet.dragBy(total.y) }
+                            } else if (axis == 2) sheet.dragBy(amount.y)
                             if (axis == 1) swipe.drag(c, total.x)
                         }
                     }

@@ -17,6 +17,9 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.swipe
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertTextContains
@@ -30,6 +33,8 @@ import app.strata.browser.data.ThemeMode
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.theme.Palettes
 import app.strata.browser.ui.BrowserScreen
+import app.strata.browser.ui.components.dismissBackdrop
+import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.WindowController
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -723,7 +728,7 @@ class ScreenshotTest {
         compose.setContent { BrowserScreen(c) }
         compose.waitForIdle()
         fun addressRight() = compose.onNodeWithContentDescription("Address").fetchSemanticsNode().boundsInRoot.right
-        fun pageCentre() = compose.onNodeWithText("Good morning").fetchSemanticsNode().boundsInRoot.center.x
+        fun pageCentre() = compose.onNodeWithContentDescription("Search or enter address").fetchSemanticsNode().boundsInRoot.center.x
         val startWidth = c.app.settings.current.sidebarWidthDp
         // Several resizes in a row: each must follow the pointer while dragging, not only the first
         // (later ones used to change nothing until the drag ended, then jump).
@@ -892,6 +897,133 @@ class ScreenshotTest {
         compose.onNodeWithText("Delete Space").performClick()
         compose.waitForIdle()
         org.junit.Assert.assertNull(c.store.current.space(work.id))
+    }
+
+    @Test
+    fun compactTabSheetFollowsTheFingerBothWays() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        fun sheetTop() = compose.onNodeWithTag("tab-sheet").fetchSemanticsNode().boundsInRoot.top
+        // The address capsule sits right of the Back button.
+        val back = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
+        val capsule = androidx.compose.ui.geometry.Offset(back.right + 120f, back.center.y)
+        // Up from the address bar, still holding: the sheet is part-way up, under the finger.
+        compose.onRoot().performTouchInput {
+            down(capsule)
+            repeat(15) { moveBy(androidx.compose.ui.geometry.Offset(0f, -20f), delayMillis = 40) }
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals("sheet follows the finger", 891f - 300f, sheetTop(), 24f)
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+        org.junit.Assert.assertTrue(c.tabViewer)
+        org.junit.Assert.assertEquals(0f, sheetTop(), 2f)
+        compose.onRoot().captureRoboImage("screenshots/compact-tab-sheet.png")
+        // Down from the top of the sheet, slowly and less than a quarter: springs back open.
+        compose.onRoot().performTouchInput { down(androidx.compose.ui.geometry.Offset(205f, 40f)) }
+        val tops = mutableListOf<Float>()
+        repeat(5) {
+            compose.onRoot().performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(0f, 30f), delayMillis = 100) }
+            compose.waitForIdle()
+            tops += sheetTop()
+        }
+        // 1:1 with the finger once past the touch slop (the test harness holds back the last move).
+        org.junit.Assert.assertEquals("$tops", 30f, tops[2] - tops[1], 2f)
+        org.junit.Assert.assertEquals("$tops", 30f, tops[3] - tops[2], 2f)
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+        org.junit.Assert.assertTrue(c.tabViewer)
+        org.junit.Assert.assertEquals(0f, sheetTop(), 2f)
+        // Further down: closes and slides away.
+        compose.onRoot().performTouchInput {
+            down(androidx.compose.ui.geometry.Offset(205f, 40f))
+            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(0f, 40f), delayMillis = 100) }
+            up()
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertFalse(c.tabViewer)
+        compose.onAllNodesWithTag("tab-sheet").assertCountEquals(0)
+        // The Tabs button slides it up; pulling the tab list down past its top closes it.
+        compose.onNodeWithContentDescription("Tabs").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(0f, sheetTop(), 2f)
+        compose.onRoot().performTouchInput {
+            down(androidx.compose.ui.geometry.Offset(205f, 520f))
+            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(0f, 40f), delayMillis = 100) }
+            up()
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertFalse(c.tabViewer)
+        // Back slides it down too.
+        compose.onNodeWithContentDescription("Tabs").performClick()
+        compose.waitForIdle()
+        compose.runOnUiThread { c.handleBack() }
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("tab-sheet").assertCountEquals(0)
+    }
+
+    @Test
+    fun aBackdropOverAnAndroidViewKeepsTapsFromIt() {
+        // How the palette's backdrop sits over the page's WebView.
+        var viewTouches = 0
+        var backdropTaps = 0
+        compose.setContent {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx -> android.view.View(ctx).apply { setOnTouchListener { _, _ -> viewTouches++; true } } },
+                    modifier = androidx.compose.ui.Modifier.fillMaxSize(),
+                )
+                androidx.compose.foundation.layout.Box(
+                    androidx.compose.ui.Modifier.fillMaxSize().dismissBackdrop { backdropTaps++ },
+                )
+            }
+        }
+        compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(200f, 120f)) }
+        compose.onRoot().performTouchInput { swipeUp() }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals("the view underneath got touches", 0, viewTouches)
+        // Both the tap and the swipe close it.
+        org.junit.Assert.assertEquals(2, backdropTaps)
+    }
+
+    @Test
+    fun compactPaletteDragsDownToCloseAndClosesOnAPageTap() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.runOnUiThread { c.editAddress() }
+        compose.waitForIdle()
+        fun sheet() = compose.onNodeWithTag("palette-sheet").fetchSemanticsNode().boundsInRoot
+        val start = sheet()
+        compose.onRoot().captureRoboImage("screenshots/compact-palette.png")
+        // A short pull follows the finger and springs back.
+        compose.onRoot().performTouchInput {
+            down(androidx.compose.ui.geometry.Offset(start.center.x, start.top + 30f))
+            repeat(4) { moveBy(androidx.compose.ui.geometry.Offset(0f, 20f), delayMillis = 100) }
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertTrue("follows: ${sheet().top - start.top}", sheet().top - start.top > 30f)
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+        org.junit.Assert.assertNotNull(c.palette)
+        org.junit.Assert.assertEquals(start.top, sheet().top, 2f)
+        // A long pull closes it.
+        compose.onRoot().performTouchInput {
+            down(androidx.compose.ui.geometry.Offset(start.center.x, start.top + 30f))
+            repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(0f, start.height / 6f), delayMillis = 100) }
+            up()
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertNull(c.palette)
+        // A tap on the page around it closes it too.
+        compose.runOnUiThread { c.editAddress() }
+        compose.waitForIdle()
+        compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(200f, 60f)) }
+        compose.waitForIdle()
+        org.junit.Assert.assertNull(c.palette)
     }
 
     @Test

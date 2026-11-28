@@ -1,5 +1,11 @@
 package app.strata.browser.ui.command
 
+import app.strata.browser.ui.components.dismissBackdrop
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -375,20 +381,37 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
         run(item, where)
     }
 
+    val dragScope = androidx.compose.runtime.rememberCoroutineScope()
+    val drag = remember { app.strata.browser.ui.components.SheetDrag(dragScope) }
+    val close = { c.palette = null }
+    val dragDown = remember(drag) { drag.nestedScroll(close) }
+    val dragState = androidx.compose.foundation.gestures.rememberDraggableState { dy -> drag.dragBy(dy) }
     BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.18f * scrim))
-            .browserClickable({ c.palette = null }),
+        Modifier.fillMaxSize(),
         contentAlignment = if (c.compact) Alignment.BottomCenter else Alignment.TopCenter,
     ) {
+        // Around the palette: a tap or swipe closes it, and the page underneath never gets it.
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(Color.Black.copy(alpha = 0.18f * scrim))
+                .dismissBackdrop(close),
+        )
         Surface(
             sheet
                 .padding(top = if (c.compact) 0.dp else (maxHeight * 0.08f), start = 16.dp, end = 16.dp, bottom = if (c.compact) 12.dp else 0.dp)
                 .imePadding()
                 .widthIn(max = 720.dp)
                 .fillMaxWidth()
-                .browserClickable({}),
+                // On a phone-sized window it can be dragged down to close (also by pulling the list down past its top).
+                .then(
+                    if (!c.compact) Modifier else Modifier
+                        .onSizeChanged { drag.height = it.height.toFloat().coerceAtLeast(1f) }
+                        .graphicsLayer { translationY = drag.offset.value }
+                        .nestedScroll(dragDown)
+                        .draggable(dragState, androidx.compose.foundation.gestures.Orientation.Vertical, onDragStopped = { v -> drag.release(v, close) }),
+                )
+                .testTag("palette-sheet"),
             shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surface,
             shadowElevation = 16.dp,
