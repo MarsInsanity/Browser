@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.strata.browser.StrataApp
+import app.strata.browser.ui.theme.SpaceThemes
 import app.strata.browser.util.Urls
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -312,7 +313,8 @@ fun Favicon(url: String?, bitmap: Bitmap?, size: Dp, tint: Color, modifier: Modi
             modifier.size(size).clip(RoundedCornerShape(corner)).background(tint.copy(alpha = 0.85f)),
             contentAlignment = Alignment.Center,
         ) {
-            Text(letter, maxLines = 1, softWrap = false, style = tileGlyphStyle(size * 0.55f, Color.White))
+            // White on dark tints, dark ink on light ones (Harbor, Sunset, Ocean, Orchid…).
+            Text(letter, maxLines = 1, softWrap = false, style = tileGlyphStyle(size * 0.55f, SpaceThemes.inkOn(tint)))
         }
     }
 }

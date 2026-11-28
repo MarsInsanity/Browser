@@ -243,4 +243,12 @@ class AccessibilityTest {
             assertEquals(androidx.compose.ui.graphics.Color.White, SpaceThemes.inkOn(androidx.compose.ui.graphics.Color(accent)))
         }
     }
+
+    @Test
+    fun letterTilesUseDarkInkOnLightTints() {
+        compose.setContent { Favicon("https://example.com/", null, 18.dp, androidx.compose.ui.graphics.Color(0xFFFFF7EB)) }
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText("E").fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF172238), layouts.single().layoutInput.style.color)
+    }
 }
