@@ -3,6 +3,7 @@ package app.strata.browser
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.data.HistoryDb
+import app.strata.browser.engine.BrowserWebView
 import app.strata.browser.engine.JsBridge
 import app.strata.browser.engine.TabSession
 import app.strata.browser.model.BlockingLevel
@@ -85,6 +86,43 @@ class PrivacyTest {
         val tab = app.store.openTab(space.id, "https://news.test/", TabKind.TEMP)
         app.engine.levelFor(tab.id, "https://" + "b".repeat(300) + ".example/")
         assertTrue(cache.keys.none { (it as String).contains("b".repeat(300)) })
+    }
+
+    @Test
+    fun aPageOpensAtMostOneLinkPerTapOrClick() {
+        val links = mutableListOf<String>()
+        val s = TabSession("link-gesture")
+        val wv = BrowserWebView(android.content.MutableContextWrapper(app), s.tabId)
+        s.webView = wv
+        fun tap() {
+            val now = android.os.SystemClock.uptimeMillis()
+            wv.dispatchTouchEvent(android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, 1f, 1f, 0))
+            wv.dispatchTouchEvent(android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_UP, 1f, 1f, 0))
+        }
+        val events = object : JsBridge.Events {
+            override fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int) {}
+            override fun onElementPicked(session: TabSession, selector: String, host: String) {}
+            override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {}
+            override fun onLinkAction(session: TabSession, action: String, url: String) { links += url }
+        }
+        val bridge = JsBridge(s, app.blocker, levelFor = { BlockingLevel.OFF }, zoomFor = { 100 }, events = events)
+        fun idle() = org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        // No input: nothing opens.
+        bridge.link("background", "https://a.example/")
+        idle()
+        assertTrue(links.isEmpty())
+        // One click opens one link, however many times a script asks.
+        tap()
+        repeat(5) { bridge.link("background", "https://a$it.example/") }
+        idle()
+        assertEquals(listOf("https://a0.example/"), links)
+        // The next click opens the next one.
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(50))
+        tap()
+        bridge.link("peek", "https://b.example/")
+        idle()
+        assertEquals(listOf("https://a0.example/", "https://b.example/"), links)
+        wv.destroy()
     }
 
     @Test

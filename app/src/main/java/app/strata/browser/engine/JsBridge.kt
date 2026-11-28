@@ -153,13 +153,21 @@ class JsBridge(
         main.post { events.onPrintRequest(session) }
     }
 
-    /** Modifier clicks on links (Alt/Shift = Peek, Ctrl = background tab, middle click). */
+    @Volatile private var linkedForInputAt = 0L
+
+    /**
+     * Modifier clicks on links (Alt/Shift = Peek, Ctrl = background tab, middle click). One link
+     * per tap or click, right after it: a script can't open tabs or Peeks by itself, or a burst
+     * of them from one touch.
+     */
     @JavascriptInterface
     fun link(action: String?, url: String?) {
         val wv = session.webView ?: return
-        if (android.os.SystemClock.uptimeMillis() - wv.lastInputAt > 2000) return
+        val at = wv.lastInputAt
+        if (at == 0L || at == linkedForInputAt || android.os.SystemClock.uptimeMillis() - at > 2000) return
         if (url == null || !(url.startsWith("http://") || url.startsWith("https://")) || url.length > 8192) return
         val a = action?.takeIf { it in setOf("peek", "background", "foreground") } ?: return
+        linkedForInputAt = at
         main.post { events.onLinkAction(session, a, url) }
     }
 
