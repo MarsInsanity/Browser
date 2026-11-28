@@ -1,6 +1,10 @@
 package app.strata.browser.ui.page
 
 import android.widget.FrameLayout
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.zIndex
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -201,20 +205,86 @@ fun SplitView(c: WindowController, group: SplitGroup, modifier: Modifier = Modif
         val total = constraints.maxWidth.toFloat()
         val weightsState = remember(group.id, group.tabIds) { mutableStateOf(group.weights.ifEmpty { List(group.tabIds.size) { 1f } }) }
         var weights by weightsState
+        // Rearranging (as in Zen): drag a pane by the grip on top; the others make room.
+        val latest by androidx.compose.runtime.rememberUpdatedState(group)
+        val dragFromState = remember(group.id) { androidx.compose.runtime.mutableIntStateOf(-1) }
+        val dragXState = remember(group.id) { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        var dragFrom by dragFromState
+        var dragX by dragXState
+        val count = group.tabIds.size
+        val slot = (total / count).coerceAtLeast(1f)
+        val dragTo = if (dragFrom < 0) -1 else (dragFrom + kotlin.math.round(dragX / slot).toInt()).coerceIn(0, count - 1)
         Row(Modifier.fillMaxSize()) {
             group.tabIds.forEachIndexed { i, id ->
                 val isFocused = id == focused
-                Box(
+                val dragged = i == dragFrom
+                val shift by androidx.compose.animation.core.animateFloatAsState(
+                    when {
+                        dragFrom < 0 || dragged -> 0f
+                        i in (dragFrom + 1)..dragTo -> -slot
+                        i in dragTo until dragFrom -> slot
+                        else -> 0f
+                    },
+                    androidx.compose.animation.core.tween(160), label = "pane-room",
+                )
+                Column(
                     Modifier
                         .weight(weights.getOrElse(i) { 1f }.coerceAtLeast(0.15f))
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(10.dp))
-                        .then(if (isFocused && group.tabIds.size > 1) Modifier.border(2.dp, colors.accent.copy(alpha = 0.9f), RoundedCornerShape(10.dp)) else Modifier),
+                        .zIndex(if (dragged) 1f else 0f)
+                        .graphicsLayer {
+                            translationX = when {
+                                dragged -> dragX
+                                dragFrom >= 0 -> shift
+                                else -> 0f
+                            }
+                            if (dragged) { scaleX = 0.97f; scaleY = 0.97f; alpha = 0.95f }
+                        },
                 ) {
-                    PageSlot(c, id, focused = isFocused, Modifier.fillMaxSize())
-                    if (!isFocused) {
-                        // A tap anywhere on an unfocused card focuses it.
-                        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.04f)).browserClickable({ c.store.focusInSplit(group.id, id) }))
+                    if (count > 1) {
+                        // The pane's grip: a slim strip above the page, so it covers none of it.
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(14.dp)
+                                .pointerHoverIcon(PointerIcon(android.view.PointerIcon.TYPE_GRAB))
+                                .semantics { contentDescription = "Move pane" }
+                                .pointerInput(group.id, i, total, dragFromState, dragXState) {
+                                    detectDragGestures(
+                                        onDragStart = { dragFrom = i; dragX = 0f },
+                                        onDragEnd = {
+                                            val g = latest
+                                            val from = dragFrom
+                                            val to = (from + kotlin.math.round(dragX / slot).toInt()).coerceIn(0, g.tabIds.lastIndex)
+                                            if (from >= 0 && to != from) {
+                                                c.store.setSplitOrder(g.id, g.tabIds.toMutableList().apply { add(to, removeAt(from)) })
+                                            }
+                                            dragFrom = -1
+                                            dragX = 0f
+                                        },
+                                        onDragCancel = { dragFrom = -1; dragX = 0f },
+                                    ) { change, amount ->
+                                        change.consume()
+                                        dragX += amount.x
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(Modifier.width(32.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(colors.content.copy(alpha = if (dragged || isFocused) 0.55f else 0.3f)))
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .then(if (isFocused && group.tabIds.size > 1) Modifier.border(2.dp, colors.accent.copy(alpha = 0.9f), RoundedCornerShape(10.dp)) else Modifier),
+                    ) {
+                        PageSlot(c, id, focused = isFocused, Modifier.fillMaxSize())
+                        if (!isFocused) {
+                            // A tap anywhere on an unfocused card focuses it.
+                            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.04f)).browserClickable({ c.store.focusInSplit(group.id, id) }))
+                        }
                     }
                 }
                 if (i < group.tabIds.lastIndex) {

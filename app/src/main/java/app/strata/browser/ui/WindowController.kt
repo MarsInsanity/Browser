@@ -726,7 +726,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         val to = (idx + delta).coerceIn(0, ids.lastIndex)
         if (idx == to) return
         ids.removeAt(idx); ids.add(to, focused)
-        store.update { st -> st.copy(splits = st.splits.map { if (it.id == group.id) it.copy(tabIds = ids, weights = List(ids.size) { 1f }) else it }) }
+        store.setSplitOrder(group.id, ids)
     }
 
     fun separateSplit() {

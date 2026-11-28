@@ -134,6 +134,10 @@ Version = `0.1.<run number>`.
   Right-clicking a picked tab opens `PickedTabsMenu`; Esc clears; Ctrl+W closes the picked tabs.
 - With `onDrag` + `onContextMenu` + `onMenuDismiss`, a touch hold opens the menu at once (finger still
   down); moving on calls `onMenuDismiss` and drags. Without `onMenuDismiss` the menu opens on lifting.
+- `browserClickable` drag deltas are window coordinates from where the finger went down, so an element
+  that moves with its own drag (dragged rows, Spaces, split tabs) tracks the finger 1:1.
+- Split View rearranges like Zen: drag a pane's grip strip (top of each pane) or its tab inside the
+  sidebar's split group; `BrowserStore.setSplitOrder` keeps each pane's width with its tab.
 - `browserClickable` ignores events a child consumed. Sheets close on a backdrop tap, so this is what
   keeps taps inside a sheet (or inside an embedded WebView) from closing it — don't loosen it.
 - Identity (`engine/UserAgents`) must look exactly like Google Chrome: brand list from Chromium's

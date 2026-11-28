@@ -1182,6 +1182,57 @@ class ScreenshotTest {
     }
 
     @Test
+    fun splitViewPanesRearrangeByDraggingTheirGrip() {
+        val c = seeded()
+        val a = c.store.current.tabs.first { it.title.startsWith("Jetpack Compose") }
+        val group = c.store.current.split(a.splitGroupId)!!
+        compose.runOnUiThread { c.select(a.id) }
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val grips = compose.onAllNodesWithContentDescription("Move pane").fetchSemanticsNodes().map { it.boundsInRoot }
+        org.junit.Assert.assertEquals(2, grips.size)
+        compose.onRoot().captureRoboImage("screenshots/wide-split-grips.png")
+        // Drag the left pane past the right one.
+        val from = grips[0].center
+        compose.onRoot().performMouseInput {
+            moveTo(from)
+            press()
+            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset((grips[1].center.x - from.x) / 10f, 0f)) }
+            release()
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(group.tabIds.reversed(), c.store.current.split(group.id)!!.tabIds)
+    }
+
+    @Test
+    fun splitViewTabsRearrangeInTheSidebar() {
+        val c = seeded()
+        val a = c.store.current.tabs.first { it.title.startsWith("Jetpack Compose") }
+        val group = c.store.current.split(a.splitGroupId)!!
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val first = c.store.current.tab(group.tabIds[0])!!
+        val second = c.store.current.tab(group.tabIds[1])!!
+        compose.onAllNodesWithText(first.displayTitle).onFirst().performScrollTo()
+        compose.waitForIdle()
+        val top = compose.onAllNodesWithContentDescription(first.displayTitle).onFirst().fetchSemanticsNode().boundsInRoot
+        val below = compose.onAllNodesWithContentDescription(second.displayTitle).onFirst().fetchSemanticsNode().boundsInRoot
+        val travel = below.center.y - top.center.y + 6f
+        compose.onRoot().performMouseInput {
+            moveTo(top.center)
+            press()
+            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(0f, travel / 10f)) }
+        }
+        compose.waitForIdle()
+        // Mid-drag the row sits exactly under the pointer (it once moved at a fraction of its speed).
+        val mid = compose.onAllNodesWithContentDescription(first.displayTitle).onFirst().fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertEquals(top.top + travel, mid.top, 3f)
+        compose.onRoot().performMouseInput { release() }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(group.tabIds.reversed(), c.store.current.split(group.id)!!.tabIds)
+    }
+
+    @Test
     fun compactPage() {
         RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
         val c = seeded()

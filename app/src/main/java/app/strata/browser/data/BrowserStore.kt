@@ -477,6 +477,16 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         s.copy(splits = s.splits.filter { it.id != groupId }, tabs = s.tabs.map { if (it.splitGroupId == groupId) it.copy(splitGroupId = null) else it })
     }
 
+    /** Puts a Split View group's tabs (its panes, left to right) in [ids] order; each keeps its width. */
+    fun setSplitOrder(groupId: String, ids: List<String>) = update { s ->
+        s.copy(splits = s.splits.map { g ->
+            if (g.id != groupId || g.tabIds.toSet() != ids.toSet() || g.tabIds == ids) g else {
+                val widths = g.tabIds.zip(g.weights.ifEmpty { List(g.tabIds.size) { 1f } }).toMap()
+                g.copy(tabIds = ids, weights = ids.map { widths[it] ?: 1f })
+            }
+        })
+    }
+
     fun setSplitWeights(groupId: String, weights: List<Float>) = update { s ->
         s.copy(splits = s.splits.map { if (it.id == groupId && it.tabIds.size == weights.size) it.copy(weights = weights) else it })
     }

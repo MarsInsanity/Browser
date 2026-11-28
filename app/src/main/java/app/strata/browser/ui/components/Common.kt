@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
@@ -92,11 +93,14 @@ fun Modifier.browserClickable(
         val drag = rememberUpdatedState(onDrag)
         val modified = rememberUpdatedState(onModifiedClick)
         val dismissMenu = rememberUpdatedState(onMenuDismiss)
+        // Where this element is on screen: drag deltas are measured in window coordinates, so an
+        // element that moves with the drag (a dragged row or Space) still follows the finger 1:1.
+        val coords = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
         val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-        Modifier.pointerInput(onContextMenu != null, onMiddleClick != null, onDoubleClick != null, onDrag != null) {
+        Modifier.onGloballyPositioned { coords[0] = it }.pointerInput(onContextMenu != null, onMiddleClick != null, onDoubleClick != null, onDrag != null) {
             // A touch hold that registered (ready to drag, or about to open the menu) is felt, so
             // it's clear when moving will drag rather than scroll the list.
-            gesture(click, menu, middle, double, drag, modified, dismissMenu) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) }
+            gesture(click, menu, middle, double, drag, modified, dismissMenu, coords) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) }
         }
     }
 
@@ -108,6 +112,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
     dragRef: androidx.compose.runtime.State<DragHandler?>,
     modifiedRef: androidx.compose.runtime.State<((androidx.compose.ui.input.pointer.PointerKeyboardModifiers) -> Boolean)?>,
     dismissMenuRef: androidx.compose.runtime.State<(() -> Unit)?>,
+    coordsRef: Array<androidx.compose.ui.layout.LayoutCoordinates?>,
     onLongPressed: () -> Unit,
 ) {
         val onClick: () -> Unit = { clickRef.value() }
@@ -123,6 +128,8 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
             val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Main)
             val event = currentEvent
             val mods = event.keyboardModifiers
+            fun inWindow(p: Offset): Offset = coordsRef[0]?.takeIf { it.isAttached }?.localToWindow(p) ?: p
+            val downInWindow = inWindow(down.position)
             if (event.buttons.isSecondaryPressed) {
                 down.consume()
                 onContextMenu?.invoke(down.position)
@@ -156,12 +163,17 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
 
             suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.dragLoop(handler: DragHandler, from: Offset) {
                 handler.onStart(from)
+                // From where the finger went down (so the slop travelled before the drag began counts),
+                // in window coordinates (so the element moving under the finger doesn't eat the motion).
+                var last = downInWindow
                 while (true) {
                     val e = awaitPointerEvent()
                     val ch = e.changes.firstOrNull { it.id == down.id }
                     if (ch == null) { handler.onEnd(cancelled = true); return }
                     if (!ch.pressed) { ch.consume(); handler.onEnd(cancelled = false); return }
-                    val delta = ch.position - ch.previousPosition
+                    val now = inWindow(ch.position)
+                    val delta = now - last
+                    last = now
                     if (delta != Offset.Zero) handler.onMove(delta)
                     ch.consume()
                 }

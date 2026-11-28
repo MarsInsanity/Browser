@@ -775,8 +775,50 @@ private fun SplitRowItem(c: WindowController, item: SidebarItem.SplitRow, select
             Text("Separate", fontSize = 12.sp, color = colors.contentSecondary,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).browserClickable({ c.store.dissolveSplit(item.groupId) }).padding(horizontal = 6.dp, vertical = 2.dp))
         }
-        for (tab in item.tabs) {
-            TabRowItem(c, tab, 0, tab.id == selected || (groupSelected && tab.id == focused), inSplit = true, focusedInSplit = false)
+        // Drag a tab up or down within the group to rearrange its panes (as in Zen).
+        val rowPx = with(LocalDensity.current) { (m.rowHeight + m.rowGap).toPx() }
+        val draggingState = remember(item.groupId) { mutableStateOf<String?>(null) }
+        val dragYState = remember(item.groupId) { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        var dragging by draggingState
+        var dragY by dragYState
+        val latestTabs by androidx.compose.runtime.rememberUpdatedState(item.tabs)
+        fun targetOf(id: String): Pair<Int, Int> {
+            val from = latestTabs.indexOfFirst { it.id == id }
+            return from to (from + (dragY / rowPx).roundToInt()).coerceIn(0, latestTabs.lastIndex)
+        }
+        val (dragFrom, dragTo) = dragging?.let { targetOf(it) } ?: (-1 to -1)
+        for ((i, tab) in item.tabs.withIndex()) key(tab.id) {
+            val handler = remember(tab.id, item.groupId) {
+                object : app.strata.browser.ui.components.DragHandler {
+                    override fun onStart(position: androidx.compose.ui.geometry.Offset) { dragging = tab.id; dragY = 0f }
+                    override fun onMove(delta: androidx.compose.ui.geometry.Offset) { dragY += delta.y }
+                    override fun onEnd(cancelled: Boolean) {
+                        val (from, to) = targetOf(tab.id)
+                        if (!cancelled && from >= 0 && to != from) {
+                            c.store.setSplitOrder(item.groupId, latestTabs.map { it.id }.toMutableList().apply { add(to, removeAt(from)) })
+                        }
+                        dragging = null
+                        dragY = 0f
+                    }
+                }
+            }
+            val isDragged = tab.id == dragging
+            val shift by animateFloatAsState(
+                when {
+                    dragFrom < 0 || isDragged -> 0f
+                    i in (dragFrom + 1)..dragTo -> -rowPx
+                    i in dragTo until dragFrom -> rowPx
+                    else -> 0f
+                },
+                tween(160), label = "split-row-room",
+            )
+            Box(
+                Modifier
+                    .zIndex(if (isDragged) 1f else 0f)
+                    .graphicsLayer { translationY = if (isDragged) dragY else if (dragging != null) shift else 0f },
+            ) {
+                TabRowItem(c, tab, 0, tab.id == selected || (groupSelected && tab.id == focused), inSplit = true, focusedInSplit = false, drag = handler)
+            }
         }
     }
 }
