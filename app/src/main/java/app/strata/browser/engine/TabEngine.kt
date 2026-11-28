@@ -649,7 +649,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val level = s.levelCache
         if (level == BlockingLevel.OFF) return null
         val type = requestType(request, url)
-        val verdict = app.blocker.match(level, url, page.ifEmpty { url }, type) ?: return null
+        val verdict = verdictFor(level, url, page.ifEmpty { url }, type) ?: return null
         return blockedResponse(verdict, type)?.also { countBlocked(s) }
     }
 
@@ -712,7 +712,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val level = levelIn(app.store.current.space(spaceId), page)
         if (level == BlockingLevel.OFF) return null
         val type = requestType(request, url)
-        val verdict = app.blocker.match(level, url, page, type) ?: return null
+        val verdict = verdictFor(level, url, page, type) ?: return null
         return blockedResponse(verdict, type)?.also { app.blocker.countBlocked() }
     }
 
@@ -743,7 +743,11 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             accept.startsWith("text/css") -> return AdblockNative.TYPE_STYLESHEET
             accept.startsWith("image/") -> return AdblockNative.TYPE_IMAGE
             accept.startsWith("text/html") || accept.startsWith("application/xhtml") -> return AdblockNative.TYPE_SUBDOCUMENT
+            accept.startsWith("application/json") || accept.startsWith("text/event-stream") ||
+                accept.substringBefore(',').substringBefore(';').trim().let { it.startsWith("application/") && it.endsWith("+json") } -> return AdblockNative.TYPE_XHR
         }
+        // Only fetch and XHR (sendBeacon included) send other methods; form posts into frames ask for HTML.
+        if (!request.method.equals("GET", ignoreCase = true) && !request.method.equals("HEAD", ignoreCase = true)) return AdblockNative.TYPE_XHR
         val path = url.substringBefore('?').substringBefore('#').lowercase()
         val ext = path.substringAfterLast('/').substringAfterLast('.', "")
         return when (ext) {
@@ -754,8 +758,21 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             "mp4", "webm", "m3u8", "mp3", "m4a", "ogg", "ts", "m4s", "mpd", "aac" -> AdblockNative.TYPE_MEDIA
             "json" -> AdblockNative.TYPE_XHR
             "html", "htm" -> AdblockNative.TYPE_SUBDOCUMENT
-            else -> AdblockNative.TYPE_OTHER
+            else -> if (accept.isEmpty() || accept.startsWith("*/*")) TYPE_AMBIGUOUS else AdblockNative.TYPE_OTHER
         }
+    }
+
+    /**
+     * The lists' verdict on a subresource. A [TYPE_AMBIGUOUS] one (a GET for anything from an
+     * address that doesn't tell: fetch/XHR, or a script served from .php or an extensionless URL)
+     * is matched as both XHR and script, so exceptions scoped to either apply: it is let through if
+     * either is, and otherwise blocked (or redirected) as before.
+     */
+    private fun verdictFor(level: BlockingLevel, url: String, page: String, type: Int): String? {
+        if (type != TYPE_AMBIGUOUS) return app.blocker.match(level, url, page, type)
+        val xhr = app.blocker.match(level, url, page, AdblockNative.TYPE_XHR) ?: return null
+        val script = app.blocker.match(level, url, page, AdblockNative.TYPE_SCRIPT) ?: return null
+        return if (script[0] == 'R') script else xhr
     }
 
     // ---- Sign-in compatibility ------------------------------------------------------------
@@ -1670,6 +1687,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         private const val HISTORY_STEP_ENTRIES = 3
         private const val RESTORED_ENTRIES = 4
         private const val BLOCKED_BADGE_DELAY_MS = 250L
+        /** A subresource whose request doesn't tell XHR/fetch from script (see verdictFor). */
+        private const val TYPE_AMBIGUOUS = -1
         /** Stands in for a blocked page that was requested anyway (the Blocked notice covers it). */
         private val BLOCKED_PAGE = "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><title>Blocked</title>".toByteArray()
 
