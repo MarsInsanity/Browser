@@ -34,16 +34,29 @@ object UserAgents {
     @Volatile private var stableAndroid: String? = null
     @Volatile private var stableDesktop: String? = null
     @Volatile var followStable: Boolean = true
-    private var initialized = false
+    @Volatile private var initialized = false
 
+    /**
+     * Loads the WebView version and the cached Chrome versions before any identity is applied.
+     * Called from several threads (and before every WebView is configured): the first call loads,
+     * the others wait for it, so no page ever gets the placeholder version.
+     */
+    @Synchronized
     fun init(context: Context) {
         if (initialized) return
-        initialized = true
-        val ua = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()
-        ua?.let { Regex("Chrome/([\\d.]+)").find(it)?.groupValues?.get(1)?.let { v -> webviewFull = v } }
+        // The WebView package's version needs no Chromium start-up (which waits for the main thread,
+        // possibly blocked here); the default user agent is only read on the main thread.
+        val version = runCatching { androidx.webkit.WebViewCompat.getCurrentWebViewPackage(context)?.versionName }.getOrNull()
+            ?.let { Regex("^\\d+\\.\\d+\\.\\d+\\.\\d+").find(it)?.value }
+            ?: if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()
+                    ?.let { Regex("Chrome/([\\d.]+)").find(it)?.groupValues?.get(1) }
+            } else null
+        version?.let { webviewFull = it }
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         stableAndroid = prefs.getString("stable_android", null)
         stableDesktop = prefs.getString("stable_desktop", null)
+        initialized = version != null || android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
     }
 
     private fun newest(a: String, b: String?): String = if (b != null && compare(b, a) > 0) b else a

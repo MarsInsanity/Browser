@@ -354,6 +354,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface", "RequiresFeature")
     private fun configure(wv: BrowserWebView, s: TabSession, space: Space?, host: WindowHost?) {
+        UserAgents.init(app) // never apply the identity before the versions are known
         val prefs = app.settings.current
         val isPrivate = space?.isPrivate == true
         with(wv.settings) {
