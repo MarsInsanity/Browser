@@ -565,9 +565,19 @@ class SyncController(private val app: StrataApp) {
         val req = PeriodicWorkRequestBuilder<SyncWorker>(30, TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build())
             .build()
-        // UPDATE, not KEEP: a job scheduled by an older version takes the current constraints (and keeps its schedule).
-        runCatching { WorkManager.getInstance(app).enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.UPDATE, req) }
+        runCatching {
+            WorkManager.getInstance(app).enqueueUniquePeriodicWork(WORK, periodicPolicy, req)
+            prefsFile.edit().putInt(JOB_SPEC, JOB_SPEC_VERSION).apply()
+        }
     }
+
+    /**
+     * UPDATE once, so a job scheduled by an older version takes the current constraints (keeping its schedule), then
+     * KEEP. UPDATE on every start reschedules the waiting job each time, and in a process the job itself started (this
+     * runs in StrataApp.onCreate) WorkManager can then refuse the run that woke it as out of date.
+     */
+    internal val periodicPolicy: ExistingPeriodicWorkPolicy
+        get() = if (prefsFile.getInt(JOB_SPEC, 0) < JOB_SPEC_VERSION) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP
 
     /** Remembers (across restarts) that the sign-in stopped working, or works again, and schedules the job to match. */
     private fun needsSignIn(needed: Boolean) {
@@ -736,6 +746,8 @@ class SyncController(private val app: StrataApp) {
         private const val FOREGROUND_POLL_MS = 3 * 60_000L
         private const val UNSEEN_RECEIVED = "unseen_received_tabs"
         private const val NEEDS_SIGN_IN = "needs_sign_in"
+        private const val JOB_SPEC = "job_spec"
+        private const val JOB_SPEC_VERSION = 2 // 2: waits for the battery not to be low
         private const val RECEIVED_CHANNEL = "received-tabs"
         private const val SIGN_IN_AGAIN = "Sign in again to keep syncing."
     }

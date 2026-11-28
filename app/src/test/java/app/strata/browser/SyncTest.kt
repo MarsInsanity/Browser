@@ -255,6 +255,40 @@ class SyncTest {
     }
 
     @Test
+    fun theBackgroundJobIsUpdatedOnceNotRescheduledOnEveryStart() {
+        // A WorkManager for this test only (Robolectric has none), reset afterwards so other tests still see none. Off the
+        // main thread, like WorkManager's own (its database refuses the main thread).
+        var failure: Throwable? = null
+        val direct = java.util.concurrent.Executor { it.run() }
+        Thread {
+            try {
+                androidx.work.WorkManager.initialize(app, androidx.work.Configuration.Builder().setExecutor(direct).setTaskExecutor(direct).build())
+                fun job() = androidx.work.WorkManager.getInstance(app).getWorkInfosForUniqueWork("firefox-sync").get().single()
+                val sync = SyncController(app)
+                sync.state<FxaAccount?>("_account").value = signedInAccount()
+                assertEquals("the first time, a job from an older version takes the new constraints", androidx.work.ExistingPeriodicWorkPolicy.UPDATE, sync.periodicPolicy)
+                sync.scheduleBackground()
+                val scheduled = job()
+                // Every start (StrataApp.onCreate, also when the job itself started the process) schedules it again.
+                repeat(2) {
+                    val restarted = SyncController(app)
+                    restarted.state<FxaAccount?>("_account").value = signedInAccount()
+                    restarted.scheduleBackground()
+                }
+                assertEquals(scheduled.id, job().id)
+                assertEquals("the waiting job isn't replaced, which would cancel a run that is starting", scheduled.generation, job().generation)
+            } catch (t: Throwable) {
+                failure = t
+            } finally {
+                for (name in listOf("sDelegatedInstance", "sDefaultInstance")) {
+                    androidx.work.impl.WorkManagerImpl::class.java.getDeclaredField(name).apply { isAccessible = true }.set(null, null)
+                }
+            }
+        }.apply { start(); join(10_000) }
+        failure?.let { throw it }
+    }
+
+    @Test
     fun leavingStrataSyncsOnlyWhenZenWouldSeeOldTabs() {
         val sync = SyncController(app)
         assertFalse("signed out", runBlocking { sync.leavingNeedsSync() })
