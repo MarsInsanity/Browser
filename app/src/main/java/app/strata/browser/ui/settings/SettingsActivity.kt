@@ -583,8 +583,9 @@ private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: 
         Choice("Settings for", spaces.map { it.id to it.name }, space.id) { spaceId = it }
     }
     Section("Keep") {
-        Choice("History", listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever"), space.settings.retentionDays) { v ->
-            app.store.updateSpaceSettings(space.id) { it.copy(retentionDays = v) }
+        // A Sub-Space group shares its history, so it shares this too.
+        Choice("History", listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever"), app.store.groupPrimary(space, session).settings.retentionDays) { v ->
+            app.store.updateGroupSettings(space.id) { it.copy(retentionDays = v) }
         }
     }
     val perms = remember(space.storageId, version) { app.history.allSiteSettings(space.storageId) }

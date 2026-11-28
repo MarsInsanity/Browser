@@ -259,7 +259,10 @@ open class StrataApp : Application() {
                 store.cleanupInactive(hours * 3600_000L, visible + (store.current.tabs.map { it.id }.toSet() - ids))
                 before.filter { store.current.tab(it) == null }.forEach { engine.close(it) }
             }
-            val days = space.settings.retentionDays
+        }
+        // History is kept per storage id, so a Sub-Space group has one retention: its primary's.
+        for (space in store.current.spaces.filter { !it.isPrivate }.distinctBy { it.storageId }) {
+            val days = store.groupPrimary(space).settings.retentionDays
             if (days > 0) {
                 history.clearHistoryOlderThan(space.storageId, System.currentTimeMillis() - days * 86_400_000L)
             }

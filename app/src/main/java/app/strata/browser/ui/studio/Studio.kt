@@ -246,7 +246,8 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                     Label("Keep history")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever").forEach { (d, label) ->
-                            FilterChip(space.settings.retentionDays == d, { strata.store.updateSpaceSettings(space.id) { it.copy(retentionDays = d) } }, label = { Text(label) })
+                            // Shared by a Sub-Space group, as its history is.
+                            FilterChip(strata.store.groupPrimary(space).settings.retentionDays == d, { strata.store.updateGroupSettings(space.id) { it.copy(retentionDays = d) } }, label = { Text(label) })
                         }
                     }
                 }
@@ -285,11 +286,7 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                             Text("Locks again when Strata goes to the background.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         // The whole Sub-Space group locks together (one profile, one history).
-                        Switch(strata.lockRequired(space), { v ->
-                            strata.store.current.spaces.filter { it.storageId == space.storageId }.forEach { sp ->
-                                strata.store.updateSpaceSettings(sp.id) { it.copy(lockWithBiometrics = v) }
-                            }
-                        })
+                        Switch(strata.lockRequired(space), { v -> strata.store.updateGroupSettings(space.id) { it.copy(lockWithBiometrics = v) } })
                     }
                     val group = strata.store.current.orderedSpaces().filter { it.id != space.id && it.storageId == space.storageId }
                     if (group.isNotEmpty()) {

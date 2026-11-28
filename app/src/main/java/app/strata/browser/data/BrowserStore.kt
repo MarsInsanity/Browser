@@ -153,6 +153,15 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
 
     fun setSpaceBlocking(id: String, level: BlockingLevel?) = updateSpaceSettings(id) { it.copy(blocking = level) }
 
+    /** For a group setting (one shared profile and history): every Space sharing [id]'s storage. */
+    fun updateGroupSettings(id: String, transform: (SpaceSettings) -> SpaceSettings) = update { s ->
+        val storage = s.space(id)?.storageId ?: return@update s
+        s.copy(spaces = s.spaces.map { if (it.storageId == storage) it.copy(settings = transform(it.settings)) else it })
+    }
+
+    /** The Space whose group settings a Sub-Space follows: its primary, or itself. */
+    fun groupPrimary(space: Space, s: SessionState = current): Space = s.spaces.firstOrNull { it.id == space.storageId } ?: space
+
     fun deleteSpace(id: String) {
         if (current.spaces.size <= 1) return
         update { s ->

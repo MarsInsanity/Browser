@@ -369,4 +369,26 @@ class ParityTest {
         compose.onNodeWithText("Share with Office").assertExists()
         compose.onNode(androidx.compose.ui.test.hasText("Share with Office").and(androidx.compose.ui.test.isEnabled())).assertDoesNotExist()
     }
+
+    @Test
+    fun aSubSpaceGroupKeepsHistoryAsLongAsItsPrimarySays() {
+        val store = app.store
+        val primary = store.createSpace("Personal", "🏠", store.current.spaces.first().theme)
+        val sub = store.createSpace("Shopping", "🛍", store.current.spaces.first().theme, shareStorageWith = primary.id)
+        // Set apart by an older build: the primary keeps history forever, its Sub-Space a day.
+        store.updateSpaceSettings(sub.id) { it.copy(retentionDays = 1) }
+        app.history.recordVisit(primary.storageId, "https://old.test/", "Old page")
+        app.history.awaitWrites()
+        app.history.writableDatabase.execSQL("UPDATE history SET last_visit=? WHERE storage_id=?", arrayOf<Any>(System.currentTimeMillis() - 3 * 86_400_000L, primary.storageId))
+        app.runMaintenance()
+        app.history.awaitWrites()
+        assertEquals("the Sub-Space's setting didn't delete the group's history", 1, app.history.recent(primary.storageId).size)
+        // Set from either member, it applies to the group.
+        store.updateGroupSettings(sub.id) { it.copy(retentionDays = 1) }
+        assertEquals(1, store.groupPrimary(sub).settings.retentionDays)
+        assertEquals(1, store.current.space(primary.id)!!.settings.retentionDays)
+        app.runMaintenance()
+        app.history.awaitWrites()
+        assertEquals(0, app.history.recent(primary.storageId).size)
+    }
 }
