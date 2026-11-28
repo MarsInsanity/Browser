@@ -770,6 +770,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
             cm.setCookie(s.url, "$name=; Max-Age=0; Path=/")
         }
         cm.flush()
+        // Client certificates picked for sites are asked for again.
+        runCatching { android.webkit.WebView.clearClientCertPreferences(null) }
         app.engine.evaluate(s.tabId, "try{localStorage.clear();sessionStorage.clear();indexedDB.databases&&indexedDB.databases().then(d=>d.forEach(x=>indexedDB.deleteDatabase(x.name)))}catch(e){}")
         notice = Notice("Cookies cleared for $host")
         engine.reload(s.tabId)

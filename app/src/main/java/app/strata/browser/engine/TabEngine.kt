@@ -1328,6 +1328,29 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             }
         }
 
+        /**
+         * A site asks for a TLS client certificate (work-profile device certificates, certificate
+         * sign-in, national e-ID): let the user pick one from Android's KeyChain, as Chrome does.
+         * The default cancels, and the server then fails with no hint of why.
+         */
+        override fun onReceivedClientCertRequest(view: WebView, request: android.webkit.ClientCertRequest) {
+            val activity = hostFor(s)?.activityContext as? android.app.Activity ?: return request.cancel()
+            val space = spaceOf(s.tabId)?.takeIf { !it.isPrivate }
+            val remembered = space?.let { app.history.siteSettings(it.storageId, request.host)["clientCert"] }
+            runCatching {
+                android.security.KeyChain.choosePrivateKeyAlias(activity, { alias ->
+                    if (alias == null) return@choosePrivateKeyAlias request.cancel()
+                    if (space != null) main.post { app.history.setSiteSetting(space.storageId, request.host, "clientCert", alias) }
+                    // KeyChain reads block: off the main thread (this callback runs on a binder thread).
+                    Thread {
+                        val key = runCatching { android.security.KeyChain.getPrivateKey(app, alias) }.getOrNull()
+                        val chain = runCatching { android.security.KeyChain.getCertificateChain(app, alias) }.getOrNull()
+                        if (key != null && chain != null) request.proceed(key, chain) else request.cancel()
+                    }.start()
+                }, request.keyTypes, request.principals, request.host, request.port, remembered)
+            }.onFailure { request.cancel() }
+        }
+
         override fun onFormResubmission(view: WebView, dontResend: Message, resend: Message) {
             // Reloading a page that came from a form (an order, a payment, a post) sends the form
             // again: ask, as Chrome does. Reloads the browser starts itself never resend.

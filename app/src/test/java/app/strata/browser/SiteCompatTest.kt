@@ -767,4 +767,28 @@ class SiteCompatTest {
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
     }
+
+    @Test
+    fun sitesAskingForAClientCertificateGetAndroidsPicker() {
+        val controller = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        val activity = controller.get()
+        val tab = app.store.openTab(activity.controller.currentSpace().id, "https://portal.corp.example/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(activity), activity)
+        val wv = app.engine.session(tab.id).webView!!
+        var cancelled = false
+        val request = object : android.webkit.ClientCertRequest() {
+            override fun getKeyTypes() = arrayOf("RSA")
+            override fun getPrincipals(): Array<java.security.Principal>? = null
+            override fun getHost() = "portal.corp.example"
+            override fun getPort() = 443
+            override fun proceed(privateKey: java.security.PrivateKey?, chain: Array<out java.security.cert.X509Certificate>?) {}
+            override fun ignore() {}
+            override fun cancel() { cancelled = true }
+        }
+        shadowOf(wv).webViewClient.onReceivedClientCertRequest(wv, request)
+        assertEquals("the system certificate picker", "com.android.keychain.CHOOSER", shadowOf(activity).nextStartedActivity?.action)
+        assertEquals("waiting for the user's choice", false, cancelled)
+        app.engine.close(tab.id)
+        controller.pause().stop().destroy()
+    }
 }
