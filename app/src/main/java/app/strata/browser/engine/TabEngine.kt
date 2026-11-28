@@ -542,11 +542,21 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      * one is replaced when the blocking level or the blocker changes.
      *
      * Returns true when [url]'s own origin got scriptlets it didn't have: a navigation already
-     * under way (a redirect) would start its document without them.
+     * under way (a redirect) would start its document without them. [navigation] is false when
+     * [url] is only a history entry that may be shown later.
      */
-    private fun prepareScriptlets(s: TabSession, url: String?): Boolean {
+    private fun prepareScriptlets(s: TabSession, url: String?, navigation: Boolean = true): Boolean {
         if (!docStartSupported || url == null || !Urls.isHttp(url)) return false
         val wv = s.webView ?: return false
+        if (levelFor(s.tabId, url) == BlockingLevel.OFF) {
+            if (!navigation) return false
+            // Registrations apply to every frame of their origin: on a page with blocking off, the
+            // ones made for earlier pages (youtube.com, ...) must not run in its embedded frames.
+            // Pages with blocking on register theirs again.
+            for (entry in s.scriptlets.values) entry.second?.let { runCatching { it.remove() } }
+            s.scriptlets.clear()
+            return false
+        }
         val own = Urls.originOf(url)
         var added = false
         for (origin in scriptletOrigins(url)) {
@@ -580,7 +590,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val seen = HashSet<String>()
         for (i in indices) {
             val url = list.getItemAtIndex(i)?.url ?: continue
-            if (seen.add(Urls.originOf(url) ?: continue)) prepareScriptlets(s, url)
+            if (seen.add(Urls.originOf(url) ?: continue)) prepareScriptlets(s, url, navigation = false)
         }
     }
 
@@ -889,7 +899,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     fun goToHistoryIndex(tabId: String, index: Int) {
         val wv = sessions[tabId]?.webView ?: return
         val list = wv.copyBackForwardList()
-        prepareHistory(session(tabId), list, listOf(index))
+        list.getItemAtIndex(index)?.url?.let { prepareScriptlets(session(tabId), it) }
         wv.goBackOrForward(index - list.currentIndex)
     }
 

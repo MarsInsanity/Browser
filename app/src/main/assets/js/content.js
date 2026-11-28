@@ -124,9 +124,13 @@
   }
 
   // ---- Cosmetic filtering ---------------------------------------------------------------------
+  // Whether blocking is on is decided by the top-level page (its per-site switch), as for the
+  // page's network requests; the rules themselves are the frame's own.
+  const topUrl = isTop ? location.href
+    : (location.ancestorOrigins && location.ancestorOrigins.length ? location.ancestorOrigins[location.ancestorOrigins.length - 1] + '/' : '');
   let res = null;
   try {
-    const raw = B.cosmetic(location.href);
+    const raw = B.cosmetic(location.href, topUrl);
     if (raw) res = JSON.parse(raw);
   } catch (e) { res = null; }
 

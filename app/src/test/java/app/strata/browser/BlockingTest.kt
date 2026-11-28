@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.adblock.FilterLists
 import app.strata.browser.engine.ContextInfo
+import app.strata.browser.engine.JsBridge
 import app.strata.browser.engine.PageError
 import app.strata.browser.engine.TabEngine
 import app.strata.browser.engine.TabSession
@@ -128,6 +129,27 @@ class BlockingTest {
         count.invoke(app.engine, s)
         org.robolectric.shadows.ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS)
         assertEquals(8, s.blocked)
+    }
+
+    @Test
+    fun framesFollowTheTopPagesBlockingSwitch() {
+        // A player or checkout frame on a site with blocking off gets no cosmetics or scriptlets,
+        // and a frame from a site with blocking off is still filtered on other sites.
+        val asked = mutableListOf<String>()
+        val s = TabSession("bridge-levels").apply { pageUrlForBlocking = "https://news.test/story" }
+        val events = object : JsBridge.Events {
+            override fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int) {}
+            override fun onElementPicked(session: TabSession, selector: String, host: String) {}
+            override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {}
+        }
+        val bridge = JsBridge(s, app.blocker, levelFor = { asked += it; BlockingLevel.OFF }, zoomFor = { 100 }, events = events)
+        org.junit.Assert.assertNull(bridge.cosmetic("https://www.youtube.com/embed/x", "https://news.test/"))
+        assertEquals("https://news.test/", asked.last())
+        // No ancestor origins (or a junk value): the tab's page decides.
+        bridge.cosmetic("https://www.youtube.com/embed/x", "")
+        assertEquals("https://news.test/story", asked.last())
+        bridge.cosmetic("https://www.youtube.com/embed/x", "javascript:x")
+        assertEquals("https://news.test/story", asked.last())
     }
 
     @Test
