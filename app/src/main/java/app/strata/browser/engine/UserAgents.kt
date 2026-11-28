@@ -82,10 +82,17 @@ object UserAgents {
         else "Mozilla/5.0 (Android ${Build.VERSION.RELEASE}; Mobile; rv:$v.0) Gecko/$v.0 Firefox/$v.0"
     }
 
-    /** Firefox ships every four weeks; 133 was released on 2024-11-26. */
+    /**
+     * A Firefox version that has certainly shipped (a never-released version is a classic sign of a
+     * spoofed UA). Firefox ships about every four weeks, 147 on 2026-01-13, but its summer and
+     * year-end cycles run longer: count four-week cycles two weeks late, lose one a year, and stay
+     * one release behind.
+     */
     fun firefoxVersion(now: Long = System.currentTimeMillis()): Int {
-        val base = 1_732_579_200_000L // 2024-11-26T00:00:00Z
-        return 133 + ((now - base) / (28L * 86_400_000)).toInt().coerceAtLeast(0)
+        val base = 1_768_262_400_000L // 2026-01-13T00:00:00Z, Firefox 147
+        val days = (now - base) / 86_400_000L
+        if (days < 0) return 146
+        return 147 + ((days - 14) / 28).toInt().coerceAtLeast(0) - (days / 365).toInt() - 1
     }
 
     data class Brand(val brand: String, val version: String)

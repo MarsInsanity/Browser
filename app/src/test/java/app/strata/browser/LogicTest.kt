@@ -362,8 +362,9 @@ class LogicTest {
         )
         assertTrue(ua.compare("159.0.8154.33", "157.0.7000.1") > 0)
         assertTrue(ua.compare("158.0.1.2", "158.0.1.10") < 0)
-        // 2026-11-28 → Firefox 159 on the four-week cadence.
-        assertEquals(159, ua.firefoxVersion(1_795_824_000_000L))
+        // Always a released Firefox, a little behind: 2026-11-28 → 156; the day 147 shipped → 146.
+        assertEquals(156, ua.firefoxVersion(1_795_824_000_000L))
+        assertEquals(146, ua.firefoxVersion(1_768_262_400_000L))
     }
 
     @Test
