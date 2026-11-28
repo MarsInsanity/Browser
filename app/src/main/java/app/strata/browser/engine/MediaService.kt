@@ -5,9 +5,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -38,6 +41,21 @@ class MediaService : Service() {
     private var pausedAt = 0L
     private var inForeground = false
     private val demote = Runnable { refresh() }
+
+    /** Headphones unplugged or Bluetooth gone: pause, as media apps do, rather than carry on through the speaker. */
+    private val noisy = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) (application as StrataApp).engine.pauseAudibleMedia(tabId)
+        }
+    }
+    private var listeningForNoisy = false
+
+    private fun listenForNoisy(on: Boolean) {
+        if (on == listeningForNoisy) return
+        listeningForNoisy = on
+        if (on) ContextCompat.registerReceiver(this, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED)
+        else runCatching { unregisterReceiver(noisy) }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -109,6 +127,7 @@ class MediaService : Service() {
         val playing = s.media.playing && !s.audioMuted
         val now = SystemClock.uptimeMillis()
         if (playing) pausedAt = 0 else if (pausedAt == 0L) pausedAt = now
+        listenForNoisy(playing)
         val hold = playing || now - pausedAt < PAUSE_HOLD_MS
         val notification = buildNotification(s, playing)
         if ((hold || promotePending) && enterForeground(notification)) {
@@ -141,6 +160,7 @@ class MediaService : Service() {
         // A service started with startForegroundService() that stops before calling startForeground() crashes the app.
         if (promotePending) enterForeground(buildNotification(null, false))
         main.removeCallbacks(demote)
+        listenForNoisy(false)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID) // a detached one stays otherwise
         inForeground = false
@@ -198,6 +218,7 @@ class MediaService : Service() {
 
     override fun onDestroy() {
         main.removeCallbacks(demote)
+        listenForNoisy(false)
         if (instance === this) instance = null
         // Stopped by the system while paused: the buttons name the tab and bring the service back.
         // With nothing left to resume, they would be dead controls.

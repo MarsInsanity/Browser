@@ -283,4 +283,20 @@ class MediaTest {
         controller.destroy()
         app.engine.unregisterHost(host)
     }
+
+    @Test
+    fun unpluggingHeadphonesPausesPlayback() {
+        val container = android.widget.FrameLayout(app)
+        val host = host(android.widget.FrameLayout(app))
+        app.engine.registerHost(host)
+        val s = loadedTab(host, container)
+        report(s, has = true, playing = true)
+        val controller = org.robolectric.Robolectric.buildService(MediaService::class.java).create().startCommand(0, 1)
+        app.sendBroadcast(android.content.Intent(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        ShadowLooper.idleMainLooper()
+        val script = org.robolectric.Shadows.shadowOf(s.webView!!).lastEvaluatedJavascript
+        assertTrue(script, script.endsWith("('pause', '')"))
+        controller.destroy()
+        app.engine.unregisterHost(host)
+    }
 }
