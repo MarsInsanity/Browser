@@ -79,6 +79,7 @@ class StrataApp : Application() {
                 store.flush()
                 engine.persistStates()
                 blocker.persistStats()
+                sync.onBackground()
             }
 
             override fun onStart(owner: LifecycleOwner) {

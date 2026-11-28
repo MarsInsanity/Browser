@@ -37,7 +37,9 @@ import app.strata.sync.ZenItem
 import app.strata.sync.ZenSpaces
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -288,10 +290,25 @@ class SyncController(private val app: StrataApp) {
         }
     }
 
+    private var foregroundPolls: Job? = null
+
     fun onForeground() {
+        // Nothing can push sent tabs to us, so keep looking for them while Strata is in front.
+        foregroundPolls?.cancel()
+        foregroundPolls = scope.launch {
+            while (true) {
+                delay(FOREGROUND_POLL_MS)
+                if (_account.value != null) pollIfIdle()
+            }
+        }
         if (_account.value == null) return
         val last = _status.value.lastSyncMs
         if (System.currentTimeMillis() - last > 10 * 60_000) syncNow() else scope.launch { pollIfIdle() }
+    }
+
+    fun onBackground() {
+        foregroundPolls?.cancel()
+        foregroundPolls = null
     }
 
     /** Polls for sent tabs unless a pass is running (it polls when it ends). */
@@ -427,5 +444,6 @@ class SyncController(private val app: StrataApp) {
     companion object {
         private const val TAG = "StrataSync"
         private const val WORK = "firefox-sync"
+        private const val FOREGROUND_POLL_MS = 3 * 60_000L
     }
 }

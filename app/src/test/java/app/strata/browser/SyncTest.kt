@@ -16,6 +16,7 @@ import app.strata.sync.RemoteClient
 import app.strata.sync.RemoteTab
 import app.strata.sync.ScopedKey
 import app.strata.sync.ZenSpaces
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -103,5 +104,20 @@ class SyncTest {
                 assertEquals(bookmarks, restarted.bookmarks.first { it != null })
             }
         }
+    }
+
+    @Test
+    fun sentTabsArePolledForWhileStrataIsInFront() {
+        val sync = SyncController(app)
+        fun polls() = SyncController::class.java.getDeclaredField("foregroundPolls").apply { isAccessible = true }.get(sync) as Job?
+        sync.onForeground()
+        assertTrue("a foreground session keeps polling", polls()?.isActive == true)
+        val first = polls()
+        sync.onForeground()
+        assertTrue("one loop at a time", first!!.isCancelled && polls()?.isActive == true)
+        val second = polls()!!
+        sync.onBackground()
+        assertTrue(second.isCancelled)
+        assertEquals(null, polls())
     }
 }
