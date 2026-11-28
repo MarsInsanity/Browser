@@ -108,7 +108,10 @@ fun BrowserScreen(c: WindowController) {
             // A Custom Tab sheet draws its own rounded card over the calling app: no window backdrop.
             val sheet = c.customTab?.partial == true && !c.customTabExpanded
             BoxWithConstraints(Modifier.fillMaxSize().then(if (sheet) Modifier else Modifier.background(colors.backgroundBrush()))) {
-                val compact = settings.compactLayout || maxWidth < 600.dp
+                // In picture-in-picture the window is tiny but still the same window: keep its layout,
+                // or the playing page is re-attached into the compact layout and reloads as a mobile site.
+                val layout = remember { BooleanArray(1) }
+                val compact = if (c.inPictureInPicture) layout[0] else (settings.compactLayout || maxWidth < 600.dp).also { layout[0] = it }
                 SideEffect { c.compact = compact }
                 // Resized between phone and wide sizes (e.g. floating window ↔ full screen): once it
                 // settles, pages switch between mobile and desktop sites.
@@ -415,20 +418,37 @@ private fun LockedOverlay(c: WindowController) {
 /** Fullscreen video (and other custom views) cover the whole window. */
 @Composable
 private fun FullscreenLayer(c: WindowController) {
-    val id = c.focusedTabId() ?: return
-    val session = c.engine.session(id)
-    val view = session.fullscreenView
+    // Follows the store: after a tab switch the layer shows the new tab's page, not the last one's.
+    val state by c.store.state.collectAsState()
+    val view = c.fullscreenSession(state)?.fullscreenView
     LaunchedEffect(view) { c.activity?.setFullscreenMode(view != null) }
+    // Another tab came forward (a link from another app, Ctrl+Tab, a popup): the page that was
+    // fullscreen leaves it, as in Chrome. Otherwise its video stays in a view no window shows.
+    val focusedId = c.focusedTabId(state)
+    val lastFocused = remember { arrayOfNulls<String>(1) }
+    // Only a video this window showed: another window with the same tab selected keeps its fullscreen.
+    val lastShown = remember { arrayOfNulls<android.view.View>(1) }
+    val shownBefore = lastShown[0]
+    SideEffect { lastShown[0] = view }
+    LaunchedEffect(focusedId) {
+        val previous = lastFocused[0]
+        lastFocused[0] = focusedId
+        if (previous != null && previous != focusedId) {
+            c.engine.peekSession(previous)?.takeIf { it.fullscreenView != null && it.fullscreenView === shownBefore }?.let { c.exitFullscreen(it) }
+        }
+    }
     if (view == null) return
-    AndroidView(
-        factory = { ctx ->
-            FrameLayout(ctx).apply {
-                setBackgroundColor(android.graphics.Color.BLACK)
-                (view.parent as? ViewGroup)?.removeView(view)
-                addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            }
-        },
-        onRelease = { frame -> frame.removeAllViews() },
-        modifier = Modifier.fillMaxSize(),
-    )
+    androidx.compose.runtime.key(view) {
+        AndroidView(
+            factory = { ctx ->
+                FrameLayout(ctx).apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                }
+            },
+            onRelease = { frame -> frame.removeAllViews() },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
 }

@@ -379,7 +379,10 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         }
         when (intent.action) {
             ACTION_SHOW_TAB -> intent.getStringExtra(EXTRA_TAB)?.let { id ->
-                app.store.current.tab(id)?.let { t -> controller.switchSpace(t.spaceId); controller.select(id) }
+                // Shown in another open window (the media notification of a tab playing there): go there.
+                val shownIn = app.engine.peekSession(id)?.hostWindowId?.takeIf { it != windowId && app.engine.host(it) != null }
+                if (shownIn != null) switchToWindow(shownIn)
+                else app.store.current.tab(id)?.let { t -> controller.switchSpace(t.spaceId); controller.select(id) }
             }
             Intent.ACTION_VIEW -> intent.dataString?.takeIf { it.startsWith("http") || it.startsWith("file") || it.startsWith("content") }?.let { openExternalLink(it) }
             Intent.ACTION_WEB_SEARCH -> intent.getStringExtra("query")?.let { controller.open(it, OpenIn.NEW_TAB) }
@@ -604,7 +607,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (!::controller.isInitialized) return
-        val s = controller.focusedSession() ?: return
+        val s = controller.fullscreenSession() ?: return
         if (s.fullscreenView != null && s.media.playing && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
             runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
         }
@@ -620,6 +623,8 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     private fun updateWindowShape() {
         if (!::controller.isInitialized) return
+        // A picture-in-picture window is a few hundred dp wide: it is not a phone-sized window.
+        if (controller.inPictureInPicture) return
         controller.floatingWindow = controller.customTab == null && isFloatingWindow()
         // Known before the first composition, so a restored page loads in the right mode first time.
         controller.compact = app.settings.current.compactLayout || resources.configuration.screenWidthDp < 600
@@ -627,6 +632,13 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        updateWindowShape()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (!::controller.isInitialized) return
+        controller.inPictureInPicture = isInPictureInPictureMode
         updateWindowShape()
     }
 
@@ -793,6 +805,8 @@ private class MediaHolder(context: Context) : android.widget.FrameLayout(context
     override fun onTouchEvent(event: android.view.MotionEvent) = false
     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent) = false
     override fun dispatchKeyEvent(event: KeyEvent) = false
+    // A parked WebView still accepts text and link drops: a drag from another app must not land in a hidden page.
+    override fun dispatchDragEvent(event: android.view.DragEvent) = false
 }
 
 /** An in-app browser view (Custom Tab) for a link another app opened; lives in that app's task. */

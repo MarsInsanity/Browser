@@ -27,7 +27,7 @@ class JsBridge(
         fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int)
         fun onElementPicked(session: TabSession, selector: String, host: String)
         fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String)
-        fun onMediaChanged(session: TabSession) {}
+        fun onMediaChanged(session: TabSession, prev: MediaState) {}
         fun onContextMenuRequest(session: TabSession, link: String?, linkText: String?, image: String?, selection: String?, editable: Boolean) {}
         fun onLinkAction(session: TabSession, action: String, url: String) {}
     }
@@ -52,22 +52,52 @@ class JsBridge(
         return blocker.hiddenSelectors(level, classes.orEmpty().take(MAX_INPUT), ids.orEmpty().take(MAX_INPUT), exceptions.orEmpty().take(MAX_INPUT))
     }
 
+    /** Each frame's last media report, by frame id (main thread only). The session shows them merged. */
+    private val mediaFrames = LinkedHashMap<String, MediaState>()
+
+    /** The frame that last started playing (main thread only): Play goes to it. */
+    var mediaFrame: String? = null
+        private set
+
     @JavascriptInterface
     fun media(json: String?) {
         val o = runCatching { JSONObject(json ?: return) }.getOrNull() ?: return
+        val frame = o.optString("frame").takeIf { FRAME_ID.matches(it) } ?: return
+        val gone = o.optBoolean("gone")
         val state = MediaState(
             has = o.optBoolean("has"), playing = o.optBoolean("playing"), muted = o.optBoolean("muted", true),
             video = o.optBoolean("video"), title = o.optString("title").take(200),
         )
         main.post {
-            // Frames report independently; keep "playing" if any frame plays.
+            // Frames report independently: one frame's report never replaces another's.
+            val before = mediaFrames[frame]
+            if (gone || !state.has) mediaFrames.remove(frame)
+            else if (frame in mediaFrames || mediaFrames.size < MAX_FRAMES) mediaFrames[frame] = state
+            if (state.playing && before?.playing != true && frame in mediaFrames) mediaFrame = frame
+            if (mediaFrame != null && mediaFrame !in mediaFrames) mediaFrame = mediaFrames.entries.lastOrNull { it.value.playing }?.key
             val prev = session.media
-            val next = if (!o.optBoolean("top") && !state.has && prev.has) prev else state
+            val next = mergedMedia()
             if (next != prev) {
                 session.media = next
-                events.onMediaChanged(session)
+                events.onMediaChanged(session, prev)
             }
         }
+    }
+
+    /** A new document: the frames that reported before are gone (main thread). */
+    fun resetMedia() {
+        mediaFrames.clear()
+        mediaFrame = null
+    }
+
+    private fun mergedMedia(): MediaState {
+        val all = mediaFrames.values
+        if (all.isEmpty()) return MediaState()
+        val playing = all.filter { it.playing }
+        return MediaState(
+            has = true, playing = playing.isNotEmpty(), muted = all.all { it.muted }, video = playing.any { it.video },
+            title = (playing + all).firstOrNull { it.title.isNotBlank() }?.title.orEmpty(),
+        )
     }
 
     @JavascriptInterface
@@ -129,6 +159,8 @@ class JsBridge(
 
     companion object {
         private const val MAX_INPUT = 200_000
+        private const val MAX_FRAMES = 32
+        private val FRAME_ID = Regex("[a-z0-9]{1,16}")
         private val random = SecureRandom()
 
         /** Random identifier used for the bridge name and nonces. */

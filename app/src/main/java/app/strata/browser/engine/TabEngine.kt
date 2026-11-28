@@ -171,11 +171,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         for (s in sessions.values) {
             val wv = s.webView ?: continue
             val inThisActivity = (wv.context as? MutableContextWrapper)?.baseContext === host.activityContext
-            if (inThisActivity) {
+            val parkedHere = host.mediaHolder != null && wv.parent === host.mediaHolder
+            if (inThisActivity || parkedHere) {
                 // Never keep a destroyed Activity as a WebView's context (leaks, bad window tokens).
                 (wv.parent as? ViewGroup)?.removeView(wv)
                 if (s.hostWindowId == host.windowId) s.hostWindowId = null
                 wv.setBaseContext(app)
+                // Closing one window doesn't stop background playback while another is open.
+                if (parkedHere && keepsPlaying(s)) holdForMedia(s, wv, null)
             } else if (owner && s.hostWindowId == host.windowId && wv.parent == null) {
                 s.hostWindowId = null
             }
@@ -230,16 +233,21 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 WebSettingsCompat.setOffscreenPreRaster(wv.settings, false)
             }
             if (keepsPlaying(s)) holdForMedia(s, wv, host)
-            else if (!s.media.playing) wv.onPause()
+            else if (!s.media.playing || s.audioMuted) wv.onPause()
         }
     }
 
     // ---- Background playback --------------------------------------------------------------
 
-    /** Media plays (or played moments ago: the next video may be about to start) and may continue hidden. */
-    private fun keepsPlaying(s: TabSession): Boolean =
-        app.settings.current.backgroundPlayback &&
-            (s.media.playing || (s.media.has && SystemClock.uptimeMillis() - s.lastPlayingAt < MEDIA_GRACE_MS))
+    /**
+     * Media plays with sound (or did moments ago: the next video may be about to start). A muted
+     * autoplay loop or a tab the user muted doesn't count: nothing to hear, nothing to keep alive.
+     */
+    private fun playsAudibly(s: TabSession): Boolean =
+        !s.audioMuted && (s.media.playing || (s.media.has && SystemClock.uptimeMillis() - s.lastPlayingAt < MEDIA_GRACE_MS))
+
+    /** Audible media that may continue while the page is hidden. */
+    private fun keepsPlaying(s: TabSession): Boolean = app.settings.current.backgroundPlayback && playsAudibly(s)
 
     /**
      * A page taken out of the window is hidden, and Chromium pauses hidden video: a playing tab
@@ -247,8 +255,11 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      */
     private fun holdForMedia(s: TabSession, wv: BrowserWebView, preferred: WindowHost?) {
         if (wv.parent != null) return
-        val holder = (preferred ?: hosts.values.lastOrNull())?.mediaHolder ?: return
+        val target = preferred ?: hosts.values.lastOrNull { it.mediaHolder != null } ?: return
+        val holder = target.mediaHolder ?: return
         wv.clearFocus()
+        // The holder's window is the WebView's window now: never keep another (soon destroyed) Activity as its context.
+        wv.setBaseContext(target.activityContext)
         holder.addView(wv, FrameLayout.LayoutParams(wv.width.coerceAtLeast(1), wv.height.coerceAtLeast(1)))
     }
 
@@ -258,11 +269,45 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     }
 
     /** Media stopped: once the grace period has passed, the page goes back to normal hidden behaviour. */
-    private fun onMediaStateChanged(s: TabSession) {
+    private fun onMediaStateChanged(s: TabSession, prev: MediaState) {
         val wv = s.webView ?: return
-        if (s.media.playing) s.lastPlayingAt = SystemClock.uptimeMillis()
+        // The grace period counts from when playback stops: the next track starts a moment later.
+        if (s.media.playing || prev.playing) s.lastPlayingAt = SystemClock.uptimeMillis()
+        if (s.media.playing && !prev.playing) s.playStartedAt = SystemClock.uptimeMillis()
         wv.syncMediaVisibility()
-        if (s.media.playing) return
+        if (s.media.playing && !s.audioMuted) return
+        scheduleMediaRelease(s)
+    }
+
+    /**
+     * The tab the media notification and headset buttons are for: the one that most recently
+     * started playing with sound, else [current] while it still has (paused) media. A private
+     * tab's paused media keeps it only through the grace period.
+     */
+    fun mediaOwner(current: String?): TabSession? {
+        val withMedia = sessions.values.filter { it.webView != null && it.media.has }
+        withMedia.filter { it.media.playing && !it.audioMuted }.maxByOrNull { it.playStartedAt }?.let { return it }
+        return withMedia.firstOrNull { it.tabId == current }?.takeIf {
+            spaceOf(it.tabId)?.isPrivate != true || SystemClock.uptimeMillis() - it.lastPlayingAt < MEDIA_GRACE_MS
+        }
+    }
+
+    /** Whether a tab (or Peek page) belongs to a private Space. */
+    fun isPrivate(tabId: String): Boolean = spaceOf(tabId)?.isPrivate == true
+
+    /** The notification's Stop: pauses [tabId] and anything else that can be heard. */
+    fun pauseAudibleMedia(tabId: String?) {
+        val ids = sessions.values.filter { it.webView != null && it.media.playing }.map { it.tabId } + listOfNotNull(tabId)
+        ids.distinct().forEach { mediaCommand(it, "pause") }
+    }
+
+    private fun syncMediaService(appInForeground: Boolean = isAppInForeground()) = MediaService.sync(app, this, appInForeground)
+
+    private fun isAppInForeground() =
+        androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+
+    /** Unless something plays again by then, the page goes back to normal hidden behaviour after the grace period. */
+    private fun scheduleMediaRelease(s: TabSession) {
         main.postDelayed({
             val v = s.webView ?: return@postDelayed
             if (keepsPlaying(s)) return@postDelayed
@@ -285,7 +330,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val candidates = loadedOrder.filter { id ->
             val s = sessions[id] ?: return@filter false
             val tab = app.store.current.tab(id)
-            s.hostWindowId == null && !s.media.playing && s.fullscreenView == null && tab?.keepLoaded != true && tab != null
+            s.hostWindowId == null && !playsAudibly(s) && s.fullscreenView == null && tab?.keepLoaded != true && tab != null
         }
         var excess = loadedOrder.size - limit
         for (id in candidates) {
@@ -481,11 +526,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             hostFor(session)?.onElementPicked(session, selector, host)
         }
 
-        override fun onMediaChanged(session: TabSession) {
-            val foreground = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
-            onMediaStateChanged(session)
-            if (spaceOf(session.tabId)?.isPrivate == true && !session.media.playing) return
-            MediaService.update(app, session, foreground)
+        override fun onMediaChanged(session: TabSession, prev: MediaState) {
+            onMediaStateChanged(session, prev)
+            syncMediaService()
         }
 
         override fun onContextMenuRequest(session: TabSession, link: String?, linkText: String?, image: String?, selection: String?, editable: Boolean) {
@@ -925,19 +968,28 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.evaluateJavascript(script) { callback?.invoke(it) }
     }
 
+    /** play, pause, toggle, mute or unmute the tab's media, in every frame (see content.js). */
     fun mediaCommand(tabId: String, cmd: String) {
         val s = sessions[tabId]
         val wv = s?.webView
-        if (s != null && wv != null && cmd == "toggle" && !s.media.playing && app.settings.current.backgroundPlayback) {
+        // Frames act on their own: decide "toggle" here, and send Play to the frame that played last.
+        val action = if (cmd == "toggle") (if (s?.media?.playing == true) "pause" else "play") else cmd
+        val target = if (action == "play") (wv?.getTag(BRIDGE_TAG) as? JsBridge)?.mediaFrame.orEmpty() else ""
+        val script = "window['${JsBridge.NAME}media'] && window['${JsBridge.NAME}media']('$action', '$target')"
+        if (s != null && wv != null && action == "play" && app.settings.current.backgroundPlayback) {
             // Play from the notification while hidden: make the page visible first, or Chromium
             // pauses the video again straight away.
             s.lastPlayingAt = SystemClock.uptimeMillis()
             holdForMedia(s, wv, null)
+            // A hidden tab was paused, and WebView keeps a paused page hidden whatever the window says.
+            wv.onResume()
             wv.syncMediaVisibility()
-            main.postDelayed({ evaluate(tabId, "window['${JsBridge.NAME}media'] && window['${JsBridge.NAME}media']('$cmd')") }, 120)
+            main.postDelayed({ evaluate(tabId, script) }, 120)
+            // If nothing starts playing, the page doesn't stay parked and visible.
+            scheduleMediaRelease(s)
             return
         }
-        evaluate(tabId, "window['${JsBridge.NAME}media'] && window['${JsBridge.NAME}media']('$cmd')")
+        evaluate(tabId, script)
     }
 
     /** Mutes a tab's audio. Remembered for the session, so a tab muted while unloaded stays muted when it loads. */
@@ -947,6 +999,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = s.webView ?: return
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) WebViewCompat.setAudioMuted(wv, muted)
         else mediaCommand(tabId, if (muted) "mute" else "unmute")
+        // A muted tab no longer counts as playing (background visibility, unloading, notification).
+        if (s.media.has) bridgeEvents.onMediaChanged(s, s.media)
     }
 
     fun setZoom(tabId: String, percent: Int) {
@@ -995,6 +1049,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      */
     private fun updateDesktopMode(s: TabSession, host: WindowHost) {
         val wv = s.webView ?: return
+        // Never reload a page that plays or shows a fullscreen video (e.g. while it is in picture-in-picture):
+        // the mode is applied the next time the tab is shown or the window resized.
+        if (s.fullscreenView != null || s.media.playing) return
         val desktop = desktopFor(s, host)
         if (desktop == s.desktop) return
         s.desktop = desktop
@@ -1069,10 +1126,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         s.hostWindowId = null
         s.loading = false
         s.progress = 0
-        if (s.media.has) {
-            s.media = MediaState()
-            MediaService.update(app, s, appInForeground = false)
-        }
+        // Always: the notification may still be for this tab after a navigation cleared its media.
+        s.media = MediaState()
+        syncMediaService(appInForeground = false)
         s.scriptlets.clear()
         s.fullscreenView = null
         loadedOrder.remove(s.tabId)
@@ -1343,7 +1399,11 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 s.compatIdentity = false
                 UserAgents.apply(view, s.desktop, hostFor(s)?.isCompact == true, false)
             }
+            val media = s.media
+            (view.getTag(BRIDGE_TAG) as? JsBridge)?.resetMedia()
             s.resetForNavigation(url)
+            // The old document's media is gone with it: release the page and update the notification.
+            if (media.has) bridgeEvents.onMediaChanged(s, media)
             s.levelCache = levelFor(s.tabId, url)
             s.loading = true
             s.find = null
@@ -1660,7 +1720,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     override fun onTrimMemory(level: Int) {
         val hidden = loadedOrder.filter { id ->
             val s = sessions[id]
-            s != null && s.hostWindowId == null && !s.media.playing && app.store.current.tab(id)?.keepLoaded != true
+            s != null && s.hostWindowId == null && !playsAudibly(s) && app.store.current.tab(id)?.keepLoaded != true
         }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) snapshots.clear()
         when {
@@ -1695,7 +1755,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         fun runOnce(code: String, name: String = JsBridge.NAME): String =
             "(function(){if(window['${name}sl'])return;Object.defineProperty(window,'${name}sl',{value:1});var scriptletGlobals={};\n$code\n})();"
 
-        private const val MEDIA_GRACE_MS = 30_000L
+        internal const val MEDIA_GRACE_MS = 30_000L
         private const val BLOCKER_WAIT_MS = 4000L
         private const val MAX_SCRIPTLET_ORIGINS = 24
         private const val MAX_SCRIPTLET_ENTRIES = 96

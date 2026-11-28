@@ -211,8 +211,9 @@ class StrataApp : Application() {
 
     /** Archives inactive current tabs and applies retention, per Space. */
     fun runMaintenance() {
+        // Shown somewhere, or playing in the background (an overnight sleep-sound video, a radio stream).
         val visible = store.current.windows.flatMap { it.selectedTabs.values }.toSet() +
-            store.current.tabs.filter { engine.peekSession(it.id)?.hostWindowId != null }.map { it.id }
+            store.current.tabs.filter { engine.peekSession(it.id)?.let { s -> s.hostWindowId != null || s.media.playing } == true }.map { it.id }
         for (space in store.current.spaces) {
             if (space.isPrivate) continue
             val hours = space.settings.cleanupHours

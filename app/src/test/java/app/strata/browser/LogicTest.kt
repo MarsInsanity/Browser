@@ -203,15 +203,18 @@ class LogicTest {
         val space = app.store.current.orderedSpaces().first { !it.isPrivate }
         val playing = app.store.openTab(space.id, "https://m.youtube.com/watch?v=1", TabKind.TEMP)
         val quiet = app.store.openTab(space.id, "https://example.com/", TabKind.TEMP)
+        val muted = app.store.openTab(space.id, "https://example.org/", TabKind.TEMP)
         val container = android.widget.FrameLayout(app)
-        for ((tab, media) in listOf(playing to MediaState(has = true, playing = true), quiet to MediaState())) {
+        for ((tab, media) in listOf(playing to MediaState(has = true, playing = true, muted = false), quiet to MediaState(), muted to MediaState(has = true, playing = true, muted = false))) {
             app.engine.attach(tab.id, container, host)
             val s = app.engine.session(tab.id)
             s.media = media
+            if (tab == muted) s.audioMuted = true
             app.engine.detach(tab.id, container)
         }
         assertTrue("a playing tab waits in the media holder", app.engine.session(playing.id).webView?.parent === holder)
         assertNull("other tabs leave the window", app.engine.session(quiet.id).webView?.parent)
+        assertNull("a tab muted by the user has nothing to keep playing", app.engine.session(muted.id).webView?.parent)
         app.engine.unregisterHost(host)
     }
 

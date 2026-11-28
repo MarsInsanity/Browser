@@ -646,6 +646,32 @@
     });
   }
 
+  // ---- Media elements ---------------------------------------------------------------------
+  const isMedia = (t) => !!t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO');
+  // Playing with sound: what keeps a page visible, the notification and Now Playing are for.
+  const audible = (m) => !m.paused && !m.ended && !m.muted && m.volume > 0;
+  // A player removed from the page while it plays (an SPA route change, a closed video modal)
+  // pauses where no document listener hears it. Elements that played get listeners of their own
+  // and are remembered while they play out of the document.
+  const played = new Set();
+  const onPlayedElementEvent = [];
+  document.addEventListener('play', (e) => {
+    const m = e.target;
+    if (!isMedia(m) || played.has(m)) return;
+    played.add(m);
+    for (const ev of ['pause', 'ended', 'emptied', 'volumechange']) {
+      m.addEventListener(ev, () => { if (!m.isConnected) for (const fn of onPlayedElementEvent) fn(m); });
+    }
+  }, true);
+  const mediaElements = () => {
+    const out = Array.from(document.querySelectorAll('video, audio'));
+    for (const m of played) {
+      if (m.isConnected) continue;
+      if (m.paused) played.delete(m); else out.push(m);
+    }
+    return out;
+  };
+
   // ---- Background playback ----------------------------------------------------------------
   // Sites (YouTube's mobile site among them) pause media as soon as the page is hidden: another
   // tab or Space is shown, or the app goes to the background. While something plays, the page
@@ -654,15 +680,16 @@
   try { bgPlay = !!B.bgPlay(); } catch (e) {}
   if (bgPlay) {
     try {
+      // Only media with sound counts: a muted autoplay loop (feeds, hero videos) is let go.
       let playing = false;
-      const isMedia = (t) => t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO');
       const recompute = () => {
         playing = false;
-        for (const m of document.querySelectorAll('video, audio')) if (!m.paused && !m.ended) { playing = true; break; }
+        for (const m of mediaElements()) if (audible(m)) { playing = true; break; }
       };
-      document.addEventListener('playing', (e) => { if (isMedia(e.target)) playing = true; }, true);
-      document.addEventListener('play', (e) => { if (isMedia(e.target)) playing = true; }, true);
-      ['pause', 'ended', 'emptied'].forEach((ev) => document.addEventListener(ev, (e) => { if (isMedia(e.target)) recompute(); }, true));
+      onPlayedElementEvent.push(recompute);
+      document.addEventListener('playing', (e) => { if (isMedia(e.target) && audible(e.target)) playing = true; }, true);
+      document.addEventListener('play', (e) => { if (isMedia(e.target) && audible(e.target)) playing = true; }, true);
+      ['pause', 'ended', 'emptied', 'volumechange'].forEach((ev) => document.addEventListener(ev, (e) => { if (isMedia(e.target)) recompute(); }, true));
 
       const D = Document.prototype;
       const real = {};
@@ -700,41 +727,88 @@
   }
 
   // ---- Media (sidebar controls, Keep Loaded heuristics) -----------------------------------
+  // Every frame reports for itself (the native side merges the reports by frame).
+  const frameId = Math.random().toString(36).slice(2, 12) || 'f';
+  let mediaReported = false;
   let mediaTimer = 0;
   const reportMedia = () => {
     mediaTimer = 0;
-    const els = document.querySelectorAll('video, audio');
+    const els = mediaElements();
     let playing = false, muted = true, has = false, isVideo = false, title = '';
     for (const m of els) {
       if (!m.currentSrc && !m.src) continue;
       has = true;
-      if (!m.paused && !m.ended) { playing = true; isVideo = isVideo || m.tagName === 'VIDEO'; }
-      if (!m.muted && m.volume > 0) muted = false;
+      // "playing" means playing with sound: a muted autoplay loop is not.
+      if (audible(m)) { playing = true; muted = false; isVideo = isVideo || m.tagName === 'VIDEO'; }
     }
     if (navigator.mediaSession && navigator.mediaSession.metadata) {
       const md = navigator.mediaSession.metadata;
       title = [md.title, md.artist].filter(Boolean).join(' — ');
     }
-    try { B.media(JSON.stringify({ has, playing, muted, video: isVideo, title, top: isTop })); } catch (e) {}
+    if (has) mediaReported = true;
+    try { B.media(JSON.stringify({ has, playing, muted, video: isVideo, title, top: isTop, frame: frameId })); } catch (e) {}
   };
+  // A frame that goes away (an iframe removed, a navigation) takes its media with it.
+  window.addEventListener('pagehide', () => {
+    if (!mediaReported) return;
+    try { B.media(JSON.stringify({ frame: frameId, gone: true })); } catch (e) {}
+  }, true);
+  window.addEventListener('pageshow', (e) => { if (e.persisted && mediaReported) reportMedia(); }, true);
+  // The element that last played with sound: what Play resumes.
+  let lastAudible = null;
   const onMedia = (e) => {
-    const t = e.target;
-    if (!t || (t.tagName !== 'VIDEO' && t.tagName !== 'AUDIO')) return;
+    if (!isMedia(e.target)) return;
+    if (audible(e.target)) lastAudible = e.target;
     if (!mediaTimer) mediaTimer = setTimeout(reportMedia, 150);
   };
   ['play', 'pause', 'ended', 'volumechange', 'emptied'].forEach((ev) => document.addEventListener(ev, onMedia, true));
+  onPlayedElementEvent.push(() => { if (!mediaTimer) mediaTimer = setTimeout(reportMedia, 150); });
 
-  window['__BRIDGE__media'] = function (cmd) {
-    const els = Array.from(document.querySelectorAll('video, audio')).filter((m) => m.currentSrc || m.src);
-    const active = els.find((m) => !m.paused) || els[0];
-    if (!active) return;
-    if (cmd === 'toggle') { if (active.paused) active.play(); else active.pause(); }
-    else if (cmd === 'pause') els.forEach((m) => m.pause());
-    else if (cmd === 'mute') els.forEach((m) => { m.muted = true; });
+  // Commands from the notification, headset buttons and Now Playing. evaluateJavascript reaches
+  // only the top document, so every frame passes them on to its own frames. Play acts only in
+  // `target`, the frame that last played (any frame if unknown), so frames never act at odds.
+  const CMD = '__BRIDGE__cmd';
+  let pausedByCommand = [];
+  const play = (m) => { try { const p = m.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {} };
+  const command = (cmd, target) => {
+    const els = mediaElements().filter((m) => m.currentSrc || m.src);
+    const sounding = els.filter(audible);
+    if (cmd === 'toggle') cmd = sounding.length ? 'pause' : 'play';
+    if (cmd === 'pause') {
+      // Only what can be heard: a muted hero or feed video before the player is left alone.
+      if (sounding.length) pausedByCommand = sounding;
+      sounding.forEach((m) => m.pause());
+    } else if (cmd === 'play') {
+      if (!sounding.length && (!target || target === frameId)) {
+        let resume = pausedByCommand.filter((m) => m.paused);
+        if (!resume.length && lastAudible && lastAudible.paused) resume = [lastAudible];
+        if (!resume.length && (target === frameId || isTop)) {
+          const first = els.find((m) => !m.muted && m.volume > 0) || els[0];
+          if (first) resume = [first];
+        }
+        resume.forEach(play);
+      }
+      pausedByCommand = [];
+    } else if (cmd === 'mute') els.forEach((m) => { m.muted = true; });
     else if (cmd === 'unmute') els.forEach((m) => { m.muted = false; });
-    else if (cmd === 'pip' && document.pictureInPictureEnabled && active.tagName === 'VIDEO') active.requestPictureInPicture();
-    setTimeout(reportMedia, 50);
+    else if (cmd === 'pip' && isTop) {
+      const v = els.find((m) => m.tagName === 'VIDEO' && !m.paused) || els.find((m) => m.tagName === 'VIDEO');
+      if (v && document.pictureInPictureEnabled) v.requestPictureInPicture().catch(() => {});
+    }
+    for (let i = 0; i < window.frames.length; i++) {
+      try { window.frames[i].postMessage({ [CMD]: cmd, target }, '*'); } catch (e) {}
+    }
+    if (els.length) setTimeout(reportMedia, 50);
   };
+  window['__BRIDGE__media'] = function (cmd, target) { command(String(cmd), typeof target === 'string' ? target : ''); };
+  if (!isTop) {
+    window.addEventListener('message', (e) => {
+      const d = e.data;
+      if (e.source !== window.parent || !d || typeof d !== 'object' || typeof d[CMD] !== 'string') return;
+      e.stopImmediatePropagation();
+      if (['play', 'pause', 'mute', 'unmute'].includes(d[CMD])) command(d[CMD], typeof d.target === 'string' ? d.target : '');
+    }, true);
+  }
 
   if (!isTop) return;
 

@@ -82,7 +82,9 @@ Version = `0.1.<run number>`.
   A crashed page is never recreated automatically more than once a minute (`onRenderProcessGone`).
 - Every WebView needs `onRenderProcessGone` returning true (Reader and sign-in WebViews included),
   otherwise a renderer OOM kill takes the whole app down.
-- `MediaService` must call `startForeground` before it can stop; only the tracked tab may stop it.
+- `MediaService` shows `TabEngine.mediaOwner` (the newest tab playing with sound: `MediaState.playing` means
+  audible, a muted autoplay loop doesn't count) via `MediaService.sync`, keeps the foreground through the 30 s
+  grace after a pause, and must call `startForeground` before it can stop.
 - Background playback: Chromium pauses video in hidden pages, so while media plays `BrowserWebView`
   keeps telling WebView its window is visible (`syncMediaVisibility`) and `TabEngine.detach` parks a
   playing tab in the window's `mediaHolder` instead of removing it. Don't call `onPause()` on those.
