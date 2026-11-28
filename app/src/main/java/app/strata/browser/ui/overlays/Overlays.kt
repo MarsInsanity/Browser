@@ -178,7 +178,9 @@ private fun LinkMenuItems(c: WindowController, session: TabSession, info: Contex
             MenuEntry("Open in ${sp.name}", Icons.Rounded.SwapHoriz, onClick = done { c.open(link, OpenIn.NEW_TAB, sp).also { c.switchSpace(sp.id) } })
         }
         MenuEntry("Open in Private Browsing", Icons.Rounded.VisibilityOff, onClick = done {
-            val p = c.app.privateSpace(); c.togglePrivate(); c.openNew(link, p)
+            val p = c.app.privateSpace()
+            if (!c.isPrivate()) c.togglePrivate(openStartPage = false)
+            c.openNew(link, p)
         })
         HorizontalDivider()
         MenuEntry("Copy Link", Icons.Rounded.Link, onClick = done { c.copy(link, "Link copied") })

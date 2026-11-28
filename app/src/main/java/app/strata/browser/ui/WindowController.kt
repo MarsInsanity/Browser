@@ -675,7 +675,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     fun isPrivate(): Boolean = currentSpace().isPrivate
 
-    fun togglePrivate() {
+    fun togglePrivate(openStartPage: Boolean = true) {
         val w = window()
         if (isPrivate()) {
             val back = w.beforePrivateSpaceId?.takeIf { store.current.space(it) != null }
@@ -684,7 +684,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         } else {
             val sp = app.privateSpace()
             store.updateWindow(windowId) { it.copy(beforePrivateSpaceId = currentSpace().id, spaceId = sp.id) }
-            if (store.current.tabsIn(sp.id).isEmpty()) newTab()
+            if (openStartPage && store.current.tabsIn(sp.id).isEmpty()) newTab()
         }
     }
 
