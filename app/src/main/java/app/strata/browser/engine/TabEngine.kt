@@ -793,7 +793,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val space = spaceOf(s.tabId)
         val urlHost = Urls.host(s.url)
         if (urlHost != null && space != null) {
-            app.history.siteSettings(space.storageId, urlHost)["desktop"]?.let { return it == "on" }
+            // One choice for a site's mobile and desktop hosts; older choices were kept per exact host.
+            val site = desktopSiteKey(s.url)?.let { app.history.siteSettings(space.storageId, it)["desktop"] }
+                ?: app.history.siteSettings(space.storageId, urlHost)["desktop"]
+            site?.let { return it == "on" }
         }
         space?.settings?.desktopMode?.let { return it }
         return when (app.settings.current.desktopMode) {
@@ -815,6 +818,11 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         s.desktop = desktop
         UserAgents.apply(wv, desktop, host.isCompact, s.compatIdentity)
         if (s.loading || !Urls.isHttp(s.url)) return
+        reloadForMode(s, wv, desktop, automatic = true)
+    }
+
+    /** Reloads a page in the mode just applied. [automatic]: the user didn't ask (never resends a form). */
+    private fun reloadForMode(s: TabSession, wv: BrowserWebView, desktop: Boolean, automatic: Boolean) {
         val current = wv.url ?: return
         // Mobile sites often live on their own host (en.m.wikipedia.org, m.youtube.com): go back
         // to the address that was opened, or drop the mobile label, so desktop really is desktop.
@@ -822,7 +830,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         var target = original?.takeIf { Urls.isHttp(it) && Urls.sameSite(it, current) } ?: current
         if (desktop) target = desktopAddress(target)
         if (target != current) load(s, target) else {
-            s.automaticReload = true
+            s.automaticReload = automatic
             wv.reload()
         }
     }
@@ -837,10 +845,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = s.webView ?: return
         s.desktop = !s.desktop
         val space = spaceOf(tabId)
-        val host = Urls.host(s.url)
+        val host = desktopSiteKey(s.url)
         if (space != null && host != null) app.history.setSiteSetting(space.storageId, host, "desktop", if (s.desktop) "on" else "off")
         UserAgents.apply(wv, s.desktop, hostFor(s)?.isCompact == true, s.compatIdentity)
-        wv.reload()
+        if (Urls.isHttp(s.url)) reloadForMode(s, wv, s.desktop, automatic = false) else wv.reload()
     }
 
     // ---- Unload / close -------------------------------------------------------------------
@@ -1493,6 +1501,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             if (stripped == host || !stripped.contains('.')) return url
             return uri.buildUpon().encodedAuthority(stripped + if (uri.port != -1) ":${uri.port}" else "").build().toString()
         }
+
+        /** Where a site's Desktop/Mobile choice is kept: m.youtube.com, www.youtube.com and youtube.com share one. */
+        fun desktopSiteKey(url: String?): String? = Urls.host(url?.let { desktopAddress(it) })?.removePrefix("www.")
 
         private const val MEDIA_GRACE_MS = 30_000L
         private const val BLOCKER_WAIT_MS = 4000L

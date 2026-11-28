@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.data.DesktopMode
 import app.strata.browser.engine.ContextInfo
 import app.strata.browser.engine.PagePrompt
+import app.strata.browser.engine.TabEngine
 import app.strata.browser.engine.TabSession
 import app.strata.browser.engine.WindowHost
 import app.strata.browser.model.TabKind
@@ -239,6 +240,32 @@ class SiteCompatTest {
         client.shouldOverrideUrlLoading(wv, request("https://idp.example/go", redirect = false, gesture = true))
         client.shouldOverrideUrlLoading(wv, request(callback, redirect = true, gesture = false))
         assertEquals(callback, (s.prompt as PagePrompt.ExternalApp).url)
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun requestingTheDesktopSiteLeavesTheMobileHost() {
+        val e = TabEngine
+        assertEquals("youtube.com", e.desktopSiteKey("https://m.youtube.com/watch?v=1"))
+        assertEquals("youtube.com", e.desktopSiteKey("https://www.youtube.com/"))
+        assertEquals("en.wikipedia.org", e.desktopSiteKey("https://en.m.wikipedia.org/wiki/DHL"))
+
+        app.settings.update { it.copy(desktopMode = DesktopMode.AUTO) }
+        val host = object : TestHost("toggle-window") { override val isCompact = true }
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://en.m.wikipedia.org/wiki/DHL", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val s = app.engine.session(tab.id)
+        val wv = s.webView!!
+        wv.loadUrl("https://en.m.wikipedia.org/wiki/DHL")
+        s.url = "https://en.m.wikipedia.org/wiki/DHL"
+        org.junit.Assert.assertFalse(s.desktop)
+        app.engine.toggleDesktop(tab.id)
+        assertEquals(true, s.desktop)
+        assertEquals("the desktop host, not a reload of the mobile one", "https://en.wikipedia.org/wiki/DHL", shadowOf(wv).lastLoadedUrl)
+        assertEquals("on", app.history.siteSettings(space.storageId, "en.wikipedia.org")["desktop"])
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
     }
