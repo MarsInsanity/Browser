@@ -45,7 +45,8 @@ import kotlin.math.roundToInt
 
 enum class DropZone { BEFORE, INTO, AFTER }
 
-data class DragInfo(val item: SidebarItem, val startTop: Float, val touchY: Float, val dy: Float, val dx: Float = 0f) {
+/** [fromPin]: a pin dragged out of the pins (dropped in the list, it is unpinned there). */
+data class DragInfo(val item: SidebarItem, val startTop: Float, val touchY: Float, val dy: Float, val dx: Float = 0f, val fromPin: Boolean = false) {
     val pointerY: Float get() = startTop + touchY + dy
 }
 
@@ -59,18 +60,21 @@ class SidebarDragState(private val c: WindowController, private val list: LazyLi
     var target by mutableStateOf<DropTarget?>(null)
         private set
     var items: List<SidebarItem> = emptyList()
+    /** The list's top in the window: pins (inside the first list item) start their drags from it. */
+    var listTop = 0f
 
     /**
      * [pinnable] keeps the dragged row composed while auto-scroll carries it out of view; otherwise
      * the list disposes it, and its gesture with it, before the drop.
      */
-    fun handler(item: SidebarItem, pinnable: androidx.compose.ui.layout.PinnableContainer? = null): DragHandler = object : DragHandler {
+    fun handler(item: SidebarItem, pinnable: androidx.compose.ui.layout.PinnableContainer? = null, pinTopInWindow: (() -> Float)? = null): DragHandler = object : DragHandler {
         private var pinned: androidx.compose.ui.layout.PinnableContainer.PinnedHandle? = null
 
         override fun onStart(position: Offset) {
-            val info = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == item.key } ?: return
+            val top = if (pinTopInWindow != null) pinTopInWindow() - listTop
+            else list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == item.key }?.offset?.toFloat() ?: return
             pinned = pinnable?.pin()
-            drag = DragInfo(item, info.offset.toFloat(), position.y, 0f)
+            drag = DragInfo(item, top, position.y, 0f, fromPin = pinTopInWindow != null)
             updateTarget()
         }
 
@@ -78,7 +82,7 @@ class SidebarDragState(private val c: WindowController, private val list: LazyLi
             val d = drag?.let { it.copy(dy = it.dy + delta.y, dx = it.dx + delta.x) } ?: return
             drag = d
             // Dragging a tab out of the sidebar onto the page offers Split View.
-            c.splitDropHint = d.item is SidebarItem.TabRow && !c.compact && kotlin.math.abs(d.dx) > splitThresholdPx
+            c.splitDropHint = d.item is SidebarItem.TabRow && !d.fromPin && !c.compact && kotlin.math.abs(d.dx) > splitThresholdPx
             if (c.splitDropHint) target = null else updateTarget()
         }
 
@@ -106,7 +110,7 @@ class SidebarDragState(private val c: WindowController, private val list: LazyLi
         val d = drag ?: return
         val y = d.pointerY
         // Above the list once it's scrolled to the top: the pins (drag a tab up and out to pin it).
-        if (y < 0 && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 && d.item is SidebarItem.TabRow) {
+        if (y < 0 && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 && d.item is SidebarItem.TabRow && !d.fromPin) {
             list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "pins" }?.let { pins ->
                 target = DropTarget("pins", DropZone.INTO, pins.offset, pins.size)
                 return
@@ -114,6 +118,8 @@ class SidebarDragState(private val c: WindowController, private val list: LazyLi
         }
         val info = list.layoutInfo.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size }
         if (info == null || info.key == d.item.key) { target = null; return }
+        // A pin let go over the pins stays a pin.
+        if (d.fromPin && info.key == "pins") { target = null; return }
         val rel = (y - info.offset) / info.size.coerceAtLeast(1)
         val key = info.key as String
         val folderTarget = key.startsWith("f:") && d.item !is SidebarItem.SplitRow
@@ -157,6 +163,8 @@ class SidebarDragState(private val c: WindowController, private val list: LazyLi
             is SidebarItem.TabRow -> {
                 val id = item.tab.id
                 if (item.tab.splitGroupId != null) store.removeFromSplit(id)
+                // A pin dropped among the tabs is unpinned there (saved or temporary, by section:
+                // placeTab sets the kind); dropped on a tab it shares a new folder as tabs do.
                 when {
                     t.key == "pins" -> c.pin(id)
                     t.key == "header" -> store.placeTab(id, saved = true, folderId = null, anchorId = null, after = false)

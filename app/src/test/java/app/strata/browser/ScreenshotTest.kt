@@ -3,6 +3,7 @@ package app.strata.browser
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollToNode
@@ -386,6 +387,53 @@ class ScreenshotTest {
         }
         compose.waitForIdle()
         org.junit.Assert.assertEquals(app.strata.browser.model.TabKind.PIN, c.store.current.tab(tab.id)!!.kind)
+    }
+
+    @Test
+    fun draggingAPinIntoTheTabListUnpinsIt() {
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        fun tab(title: String) = c.store.current.tabs.first { it.title == title }
+        fun bounds(label: String) = compose.onAllNodesWithContentDescription(label).onFirst().fetchSemanticsNode().boundsInRoot
+        // With a mouse: Figma onto the lower half of a temporary tab is a tab after it.
+        val figma = bounds("Figma")
+        val verge = bounds("Coroutines | Kotlin Documentation")
+        compose.onRoot().performMouseInput {
+            moveTo(figma.center); press()
+            val to = androidx.compose.ui.geometry.Offset(verge.center.x, verge.top + verge.height * 0.8f)
+            repeat(20) { moveBy((to - figma.center) / 20f); advanceEventTime(16) }
+            release()
+        }
+        compose.waitForIdle()
+        val moved = tab("Figma")
+        org.junit.Assert.assertEquals(TabKind.TEMP, moved.kind)
+        org.junit.Assert.assertNull(moved.homeUrl)
+        val order = c.orderedTabs().map { it.title }
+        org.junit.Assert.assertEquals("$order", order.indexOf("Coroutines | Kotlin Documentation") + 1, order.indexOf("Figma"))
+        org.junit.Assert.assertFalse(c.pins(c.currentSpace().id, c.store.current).any { it.title == "Figma" })
+        // Let go over the pins again: it stays a pin.
+        val hn = bounds("Hacker News")
+        compose.onRoot().performMouseInput {
+            moveTo(hn.center); press()
+            repeat(6) { moveBy(androidx.compose.ui.geometry.Offset(6f, 3f)); advanceEventTime(16) }
+            release()
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(TabKind.PIN, tab("Hacker News").kind)
+        // By touch (hold, then move): GitHub into the saved tabs becomes a saved tab there.
+        val github = bounds("GitHub")
+        val saved = bounds("Android — Wikipedia")
+        compose.onRoot().performTouchInput {
+            down(github.center)
+            advanceEventTime(600)
+            val to = androidx.compose.ui.geometry.Offset(saved.center.x, saved.top + saved.height * 0.8f)
+            repeat(20) { moveBy((to - github.center) / 20f, delayMillis = 16) }
+            up()
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(TabKind.SAVED, tab("GitHub").kind)
+        org.junit.Assert.assertEquals("https://github.com", tab("GitHub").homeUrl)
     }
 
     @Test
@@ -1149,7 +1197,7 @@ class ScreenshotTest {
     }
 
     @Test
-    fun mediaBarsStackAndStayUntilTheirTabsClose() {
+    fun mediaBarsSwipeAndStayUntilTheirTabsClose() {
         val c = seeded()
         val titles = listOf("The Verge", "Coroutines | Kotlin Documentation", "Android — Wikipedia")
         val tabs = titles.map { t -> c.store.current.tabs.first { it.title == t } }
@@ -1160,25 +1208,58 @@ class ScreenshotTest {
         c.engine.nowPlaying = tabs.map { it.id }
         compose.setContent { BrowserScreen(c) }
         compose.waitForIdle()
-        // Two show, the third folds behind "Show 1 more".
+        // One bar at a time, the newest; dots say where it is.
         compose.onNodeWithText("Video 1").assertExists()
+        compose.onAllNodesWithText("Video 2").assertCountEquals(0)
+        compose.onNodeWithContentDescription("Media 1 of 3").assertExists()
+        val bars = compose.onNodeWithTag("media-bars")
+        val height = bars.fetchSemanticsNode().boundsInRoot.height
+        compose.onRoot().captureRoboImage("screenshots/wide-media-bars.png")
+        // Swipe to the next one.
+        bars.performTouchInput { swipeLeft(startX = right - 10f, endX = left + 10f, durationMillis = 200) }
+        compose.waitForIdle()
         compose.onNodeWithText("Video 2").assertExists()
-        compose.onAllNodesWithText("Video 3").assertCountEquals(0)
-        compose.onNodeWithText("Show 1 more").performClick()
+        compose.onNodeWithContentDescription("Media 2 of 3").assertExists()
+        org.junit.Assert.assertEquals("still one bar high", height, bars.fetchSemanticsNode().boundsInRoot.height, 1f)
+        bars.performTouchInput { swipeLeft(startX = right - 10f, endX = left + 10f, durationMillis = 200) }
         compose.waitForIdle()
         compose.onNodeWithText("Video 3").assertExists()
-        compose.onRoot().captureRoboImage("screenshots/wide-media-bars.png")
-        // Each bar closes on its own.
+        // Each bar closes on its own: the one before takes its place.
         compose.onAllNodesWithContentDescription("Close media bar").onFirst().performClick()
         compose.waitForIdle()
-        compose.onAllNodesWithText("Video 1").assertCountEquals(0)
-        org.junit.Assert.assertEquals(tabs.drop(1).map { it.id }, c.engine.nowPlaying)
-        // Closing a tab removes its bar.
+        org.junit.Assert.assertEquals(listOf(tabs[0].id, tabs[1].id), c.engine.nowPlaying)
+        compose.onAllNodesWithText("Video 3").assertCountEquals(0)
+        compose.onNodeWithContentDescription("Media 2 of 2").assertExists()
+        compose.onNodeWithText("Video 2").assertExists()
+        // Closing a tab removes its bar; with one left there are no dots.
         compose.runOnUiThread { c.close(tabs[1].id) }
         compose.waitForIdle()
         compose.onAllNodesWithText("Video 2").assertCountEquals(0)
-        compose.onNodeWithText("Video 3").assertExists()
-        org.junit.Assert.assertEquals(listOf(tabs[2].id), c.engine.nowPlaying)
+        compose.onNodeWithText("Video 1").assertExists()
+        compose.onAllNodesWithContentDescription("Media 1 of 1").assertCountEquals(0)
+        org.junit.Assert.assertEquals(listOf(tabs[0].id), c.engine.nowPlaying)
+        // A tab that starts playing comes first and is shown.
+        compose.runOnUiThread { c.engine.nowPlaying = listOf(tabs[2].id, tabs[0].id) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Media 1 of 2").assertExists()
+    }
+
+    @Test
+    fun compactTabSheetShowsOneMediaBar() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = seeded()
+        val tabs = c.store.current.tabs.filter { it.spaceId == c.currentSpace().id }.take(3)
+        tabs.forEachIndexed { i, tab ->
+            c.engine.session(tab.id).media = app.strata.browser.engine.MediaState(has = true, playing = true, muted = false, title = "Video ${i + 1}")
+        }
+        c.engine.nowPlaying = tabs.map { it.id }
+        c.tabViewer = true
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Video 1").assertExists()
+        compose.onAllNodesWithText("Video 2").assertCountEquals(0)
+        compose.onNodeWithContentDescription("Media 1 of 3").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/compact-media-bar.png")
     }
 
     @Test
@@ -1287,5 +1368,47 @@ class ScreenshotTest {
         val c = seeded()
         compose.setContent { BrowserScreen(c) }
         compose.onRoot().captureRoboImage("screenshots/compact-page.png")
+    }
+
+    @Test
+    fun aCommittedAddressSwipeNeverShowsTheOldTabAgain() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = seeded()
+        val tabs = c.orderedTabs()
+        val tab = tabs[tabs.size - 2]
+        compose.runOnUiThread { c.select(tab.id) }
+        c.engine.session(tab.id).url = tab.url
+        val host = app.strata.browser.util.Urls.displayHost(tab.url)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val next = c.neighbourTab(1)!!
+        c.engine.session(next.id).url = next.url
+        val nextHost = app.strata.browser.util.Urls.displayHost(next.url)
+        val capsule = compose.onNodeWithText(host).fetchSemanticsNode().boundsInRoot
+        val centre = capsule.left.toInt()
+        // Address texts drawn inside the capsule (a text slid out of it has no width left).
+        fun shownLefts(t: String) = compose.onAllNodesWithText(t).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.width > 1f }.map { it.left.toInt() }
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(androidx.compose.ui.geometry.Offset(capsule.right - 4f, capsule.center.y))
+            repeat(12) { moveBy(androidx.compose.ui.geometry.Offset(-25f, 0f), delayMillis = 16) }
+        }
+        repeat(3) { compose.mainClock.advanceTimeByFrame() }
+        compose.onRoot().performTouchInput { up() }
+        val frames = mutableListOf<String>()
+        repeat(40) { i ->
+            compose.mainClock.advanceTimeByFrame()
+            // Each frame, the posted work a device would run between frames (store updates reaching composables).
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val old = shownLefts(host)
+            frames += "f$i old=$old new=${shownLefts(nextHost)} selected=${c.selectedTabId() == next.id}"
+            if (c.selectedTabId() == next.id) {
+                org.junit.Assert.assertTrue("the old address came back after the swipe:\n${frames.joinToString("\n")}", old.none { kotlin.math.abs(it - centre) < 40 })
+            }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(next.id, c.selectedTabId())
+        org.junit.Assert.assertTrue("${frames.last()}", shownLefts(nextHost).any { kotlin.math.abs(it - centre) < 30 })
     }
 }

@@ -25,6 +25,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -54,6 +57,10 @@ import kotlin.math.sign
  */
 @Stable
 class TabSwipe(private val scope: CoroutineScope) {
+    private companion object {
+        const val SETTLE_TIMEOUT_MS = 600L
+    }
+
     val offset = Animatable(0f)
     val shake = Animatable(0f)
     val handoffAlpha = Animatable(0f)
@@ -64,6 +71,13 @@ class TabSwipe(private val scope: CoroutineScope) {
     /** The revealed tab's picture, kept over the page for a moment while its WebView attaches. */
     var handoff by mutableStateOf<Bitmap?>(null)
         private set
+    /**
+     * The tab the page area and the address field show, as composed (reported from composition).
+     * They hear of a selection a frame or more after it's made: until both show the new tab, a
+     * committed swipe stays slid out, so the old page and address never snap back into view.
+     */
+    var pageShows by mutableStateOf<String?>(null)
+    var addressShows by mutableStateOf<String?>(null)
 
     fun drag(c: WindowController, dx: Float) {
         val next = c.neighbourTab(if (dx < 0) 1 else -1)
@@ -83,6 +97,8 @@ class TabSwipe(private val scope: CoroutineScope) {
                 handoff = c.engine.snapshot(next.id)
                 handoffAlpha.snapTo(1f)
                 c.select(next.id)
+                withTimeoutOrNull(SETTLE_TIMEOUT_MS) { snapshotFlow { pageShows == next.id && addressShows == next.id }.first { it } }
+                // One frame: the neighbour goes and the page and address (now the new tab's) come back.
                 target = null
                 offset.snapTo(0f)
                 if (handoff != null) {

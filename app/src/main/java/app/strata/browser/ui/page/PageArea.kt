@@ -105,10 +105,15 @@ import kotlin.math.abs
 
 /** The selected tab (or its Split View) for this window. */
 @Composable
-fun PageArea(c: WindowController, modifier: Modifier = Modifier) {
+fun PageArea(c: WindowController, modifier: Modifier = Modifier, onShown: ((String?) -> Unit)? = null) {
     val state by c.store.state.collectAsState()
     val space = c.currentSpace(state)
     val tab = state.tab(c.selectedTabId(space.id, state))
+    // The tab (or focused split card) drawn here, as composed: the compact tab swipe waits for it.
+    if (onShown != null) {
+        val shown = c.focusedTabId(state)
+        androidx.compose.runtime.SideEffect { onShown(shown) }
+    }
     Box(modifier) {
         when {
             tab == null -> StartPage(c, Modifier.fillMaxSize())

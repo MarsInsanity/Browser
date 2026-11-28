@@ -1,5 +1,10 @@
 package app.strata.browser.ui.sidebar
 
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -441,8 +446,16 @@ fun SpaceList(c: WindowController, state: SessionState, space: Space) {
     dragState.items = items
     val dragging = dragState.drag?.item?.key
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 12.dp)) {
-            item(key = "pins") { if (pins.isNotEmpty()) PinsGrid(c, pins, selected) else if (dragging != null) PinsDropHint() }
+        LazyColumn(
+            Modifier.fillMaxSize().onGloballyPositioned { dragState.listTop = it.positionInWindow().y },
+            state = listState, contentPadding = PaddingValues(bottom = 12.dp),
+        ) {
+            item(key = "pins") {
+                // Kept composed while a pin is dragged far down the list (its gesture lives in its tile).
+                val pinnable = androidx.compose.ui.layout.LocalPinnableContainer.current
+                if (pins.isNotEmpty()) PinsGrid(c, pins, selected, dragState, pinnable, dragging)
+                else if (dragging != null) PinsDropHint()
+            }
             item(key = "header") { SpaceHeader(c, space, collapsed) }
             items(items, key = { it.key }) { item ->
                 val pinnable = androidx.compose.ui.layout.LocalPinnableContainer.current
@@ -481,7 +494,10 @@ private fun PinsDropHint() {
 }
 
 @Composable
-private fun PinsGrid(c: WindowController, pins: List<Tab>, selected: String?) {
+private fun PinsGrid(
+    c: WindowController, pins: List<Tab>, selected: String?, dragState: SidebarDragState? = null,
+    pinnable: androidx.compose.ui.layout.PinnableContainer? = null, dragging: String? = null,
+) {
     val settings = LocalAppSettings.current
     val m = LocalMetrics.current
     val maxCols = if (settings.pinLayout == PinLayout.LIST) 1 else (4f / settings.tabScale).roundToInt().coerceIn(1, 6)
@@ -495,7 +511,7 @@ private fun PinsGrid(c: WindowController, pins: List<Tab>, selected: String?) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp * settings.spacing)) {
                 for (k in 0 until count) {
                     val tab = pins[i++]
-                    PinTile(c, tab, tab.id == selected, Modifier.weight(1f))
+                    PinTile(c, tab, tab.id == selected, Modifier.weight(1f).alpha(if (dragging == "t:${tab.id}") 0.42f else 1f), dragState, pinnable)
                 }
                 // Balanced rows keep one tile width; only "stretch" lets a short row fill the width.
                 val slots = base + if (extra > 0) 1 else 0
@@ -507,8 +523,14 @@ private fun PinsGrid(c: WindowController, pins: List<Tab>, selected: String?) {
 }
 
 @Composable
-private fun PinTile(c: WindowController, tab: Tab, selected: Boolean, modifier: Modifier) {
+private fun PinTile(
+    c: WindowController, tab: Tab, selected: Boolean, modifier: Modifier,
+    dragState: SidebarDragState? = null, pinnable: androidx.compose.ui.layout.PinnableContainer? = null,
+) {
     val colors = LocalSpaceColors.current
+    // Drag a pin into the tab list to unpin it there.
+    val top = remember { floatArrayOf(0f) }
+    val drag = remember(dragState, tab) { dragState?.handler(SidebarItem.TabRow(tab, 0), pinnable, pinTopInWindow = { top[0] }) }
     val settings = LocalAppSettings.current
     val m = LocalMetrics.current
     val session = c.engine.session(tab.id)
@@ -535,12 +557,15 @@ private fun PinTile(c: WindowController, tab: Tab, selected: Boolean, modifier: 
             .then(if (selected && settings.accentOutlineSelected) Modifier.border(1.dp, colors.accent, shape) else Modifier)
             .hoverable(hover)
             .then(if (tab.id in c.multiSelection) Modifier.background(colors.accent.copy(alpha = 0.22f)).border(1.5.dp, colors.accent, shape) else Modifier)
+            .onGloballyPositioned { top[0] = it.positionInWindow().y }
             .browserClickable(
                 { c.select(tab.id) },
                 onContextMenu = { if (tab.id !in c.multiSelection) c.clearMultiSelection(); menu = true },
                 onMiddleClick = { c.close(tab.id) },
                 label = tab.displayTitle,
                 onModifiedClick = { mods -> c.modifiedClick(tab.id, mods) },
+                onDrag = drag,
+                onMenuDismiss = if (drag != null) ({ menu = false }) else null,
             )
             .alpha(if (!selected && settings.dimUnloadedTabs && !session.loaded) 0.6f else 1f),
         contentAlignment = Alignment.Center,
@@ -902,8 +927,8 @@ private fun NewTabRow(c: WindowController) {
 private fun NowPlaying(c: WindowController, state: SessionState) {
     if (!LocalAppSettings.current.showNowPlaying) return
     val colors = LocalSpaceColors.current
-    // A bar per tab that played with sound, newest first; each stays until its tab is closed or the
-    // bar is dismissed.
+    // The tabs that played with sound, newest first; each stays until its tab is closed or its bar
+    // is dismissed.
     val ids = c.engine.nowPlaying
     val tabs = ids.mapNotNull { id -> state.tab(id)?.takeIf { !it.hidden } }
     val gone = ids.filter { state.tab(it) == null }
@@ -912,21 +937,42 @@ private fun NowPlaying(c: WindowController, state: SessionState) {
         LaunchedEffect(gone) { gone.forEach { id -> if (c.store.current.tab(id) == null) c.engine.forgetNowPlaying(id) } }
     }
     if (tabs.isEmpty()) return
-    var expanded by remember { mutableStateOf(false) }
-    // More than two: the rest fold behind a "Show N more" row.
-    val shown = if (expanded || tabs.size <= 2) tabs else tabs.take(2)
-    Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (tab in shown) key(tab.id) { MediaBar(c, tab) }
-        if (tabs.size > 2) {
-            Text(
-                if (expanded) "Show fewer" else "Show ${tabs.size - 2} more",
-                fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.contentSecondary,
-                modifier = Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(10.dp))
-                    .browserClickable({ expanded = !expanded }).padding(horizontal = 10.dp, vertical = 4.dp),
-            )
+    // One bar at a time (vertical room is short, above all in compact layouts): swipe sideways
+    // between the tabs that played, newest first.
+    val pager = rememberPagerState { tabs.size }
+    val newest = tabs.first().id
+    // A tab that starts playing comes to the front: show it.
+    LaunchedEffect(newest) { if (pager.currentPage != 0) pager.animateScrollToPage(0) }
+    Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth()) {
+        HorizontalPager(
+            pager,
+            Modifier.fillMaxWidth().testTag("media-bars"),
+            pageSpacing = 8.dp,
+            key = { tabs.getOrNull(it)?.id ?: "gone-$it" },
+        ) { page -> tabs.getOrNull(page)?.let { MediaBar(c, it) } }
+        if (tabs.size > 1) {
+            val current = pager.currentPage.coerceIn(0, tabs.size - 1)
+            val label = "Media ${current + 1} of ${tabs.size}"
+            Row(
+                Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp).height(8.dp)
+                    .semantics { contentDescription = label },
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (tabs.size <= MAX_MEDIA_DOTS) {
+                    repeat(tabs.size) { i ->
+                        val on = i == current
+                        Box(Modifier.size(if (on) 7.dp else 5.dp).clip(CircleShape).background(colors.content.copy(alpha = if (on) 0.75f else 0.25f)))
+                    }
+                } else {
+                    Text("${current + 1} / ${tabs.size}", fontSize = 10.sp, color = colors.contentSecondary)
+                }
+            }
         }
     }
 }
+
+private const val MAX_MEDIA_DOTS = 8
 
 @Composable
 private fun MediaBar(c: WindowController, tab: Tab) {

@@ -83,6 +83,11 @@ Version = `0.1.<run number>`.
   A crashed page is never recreated automatically more than once a minute (`onRenderProcessGone`).
 - Every WebView needs `onRenderProcessGone` returning true (Reader and sign-in WebViews included),
   otherwise a renderer OOM kill takes the whole app down.
+- Media bars: `TabEngine.nowPlaying` (newest first) shown as one swipeable bar (`NowPlaying`, a pager with
+  dots) in the sidebar and the compact tab sheet; a tab that starts playing comes to the front.
+- Crash reports (`util/CrashReports`): uncaught exceptions are written to `filesDir/crashes`, and Android's
+  `ApplicationExitInfo` adds native crashes, ANRs and low-memory kills; Settings > About lists them with
+  Copy. Local only, never sent. Ask for one when a crash can't be reproduced.
 - `MediaService` shows `TabEngine.mediaOwner` (the newest tab playing with sound: `MediaState.playing` means
   audible, a muted autoplay loop doesn't count) via `MediaService.sync`, keeps the foreground through the 30 s
   grace after a pause, and must call `startForeground` before it can stop.
@@ -95,7 +100,9 @@ Version = `0.1.<run number>`.
 - Motion: overlays use `OverlayTransition` (backdrop fades; sheets slide up in compact, spring from their
   anchor in wide; `rememberLast` keeps content while leaving). The compact tab swipe (`TabSwipe`) slides
   page + address with the neighbour's snapshot (`TabEngine.snapshot`, captured on detach in compact
-  windows). Sidebar docking and rows animate (`AnimatedVisibility`, `animateItem`). The compact tab
+  windows). Composables hear of a selection a frame or more after `select`: a committed swipe stays slid
+  out until the page and the address report the new tab (`pageShows`/`addressShows`), then resets in
+  one frame; the compact address reads the collected state, not `store.current`. Sidebar docking and rows animate (`AnimatedVisibility`, `animateItem`). The compact tab
   viewer is a `TabSheet` over the page that follows the finger (up from the toolbar, down from the
   sheet or by pulling its list past the top). Compact overlays close by dragging down (`SheetDrag`)
   and by a tap or swipe around them (`dismissBackdrop`, a sibling under the sheet, so the page never
@@ -129,6 +136,8 @@ Version = `0.1.<run number>`.
 - A `pointerInput` gesture must be keyed on every state object it writes or reads (not just on
   stable ids): the sidebar resize handle was keyed on `left` only, kept writing the width state from
   before the last resize, and every resize after the first showed only its start and end.
+- Pins drag like tab rows (`SidebarDragState.handler(…, pinTopInWindow)`): dropped in the list a pin is
+  unpinned there (`placeTab` sets SAVED/TEMP by section); let go over the pins it stays a pin.
 - Multiple selection (`WindowController.multiSelection`): Ctrl/Cmd-click toggles, Shift-click picks
   a range in `visibleTabOrder`; `browserClickable(onModifiedClick)` passes the keyboard modifiers.
   Right-clicking a picked tab opens `PickedTabsMenu`; Esc clears; Ctrl+W closes the picked tabs.

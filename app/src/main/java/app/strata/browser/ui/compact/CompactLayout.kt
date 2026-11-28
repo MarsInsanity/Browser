@@ -138,7 +138,7 @@ private fun PageView(c: WindowController, sheet: TabSheet) {
             Modifier.weight(1f).fillMaxWidth().clipToBounds()
                 .onSizeChanged { swipe.pageWidth = it.width.toFloat().coerceAtLeast(1f) },
         ) {
-            PageArea(c, Modifier.fillMaxSize().graphicsLayer { translationX = swipe.offset.value })
+            PageArea(c, Modifier.fillMaxSize().graphicsLayer { translationX = swipe.offset.value }, onShown = { swipe.pageShows = it })
             swipe.target?.let { next ->
                 NeighbourPage(
                     c, next,
@@ -189,7 +189,11 @@ private fun SplitCards(c: WindowController) {
 private fun CompactToolbar(c: WindowController, swipe: TabSwipe, sheet: TabSheet) {
     val colors = LocalSpaceColors.current
     val state by c.store.state.collectAsState()
-    val s = c.focusedSession()
+    // From the state this composable has seen (not the newest store value), so the address changes
+    // in the same frame as everything else drawn from it; the tab swipe waits for it (TabSwipe).
+    val focusedId = c.focusedTabId(state)
+    val s = focusedId?.let { c.engine.session(it) }
+    androidx.compose.runtime.SideEffect { swipe.addressShows = focusedId }
     val density = LocalDensity.current
     var capsuleWidth by remember { mutableFloatStateOf(1f) }
     CompositionLocalProvider(LocalContentColor provides colors.content) {

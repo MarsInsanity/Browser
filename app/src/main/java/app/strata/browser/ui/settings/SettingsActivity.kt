@@ -1,5 +1,8 @@
 package app.strata.browser.ui.settings
 
+import app.strata.browser.util.CrashReports
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.AlertDialog
 import android.app.role.RoleManager
 import android.content.Intent
 import android.net.Uri
@@ -784,7 +787,55 @@ private fun About(app: StrataApp) {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.webview"))) }
         }
     }
+    CrashReportsSection(app)
     Note("Design and features follow Crest (MPL-2.0). Ad blocking uses Brave's adblock-rust (MPL-2.0) with EasyList, EasyPrivacy and uBlock Origin lists and resources (GPL-3.0). Reader uses Mozilla Readability (Apache-2.0). Developer tools use Eruda (MIT).")
+}
+
+/** Crash reports kept on the device (see CrashReports): copy one into a bug report. */
+@Composable
+private fun CrashReportsSection(app: StrataApp) {
+    val context = LocalContext.current
+    var version by remember { mutableStateOf(0) }
+    var reports by remember { mutableStateOf<List<CrashReports.Report>?>(null) }
+    LaunchedEffect(version) {
+        reports = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { CrashReports.list(context) }
+    }
+    val list = reports ?: return
+    var open by remember { mutableStateOf<CrashReports.Report?>(null) }
+    val format = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT) }
+    Section("Crash reports") {
+        if (list.isEmpty()) {
+            Text("No crashes recorded.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            list.forEachIndexed { i, r ->
+                if (i > 0) Divider()
+                ActionItem("${r.kind} · ${format.format(java.util.Date(r.time))}", r.text.lineSequence().drop(1).firstOrNull { it.isNotBlank() }?.take(120)) { open = r }
+            }
+            Divider()
+            ActionItem("Clear Crash Reports", danger = true) { CrashReports.clear(context); version++ }
+        }
+    }
+    Note("Kept on this device only and never sent anywhere. Copy one into a bug report; it can include the address of a page.")
+    open?.let { r ->
+        AlertDialog(
+            onDismissRequest = { open = null },
+            title = { Text(r.kind) },
+            text = {
+                Text(
+                    r.text, fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("Strata crash report", r.text))
+                    open = null
+                }) { Text("Copy") }
+            },
+            dismissButton = { TextButton({ open = null }) { Text("Close") } },
+        )
+    }
 }
 
 /** The autofill service the user picked (e.g. Bitwarden), or null when autofill is off. */

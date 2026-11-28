@@ -54,6 +54,8 @@ open class StrataApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Kept on the device: Settings > About shows them for copying into a bug report.
+        app.strata.browser.util.CrashReports.install(this)
         // Password managers (Bitwarden, …) fill web pages through the Android autofill framework.
         // Compose's own autofill reports the browser's text fields as virtual children of its host
         // view, and Android then skips the host's real children: the page WebViews. Off, autofill
