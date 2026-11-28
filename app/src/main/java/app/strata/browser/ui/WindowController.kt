@@ -335,15 +335,15 @@ class WindowController(val app: StrataApp, val windowId: String) {
         val s = store.current
         val tab = s.tab(tabId) ?: return
         val wasSelected = selectedTabId(tab.spaceId) == tabId || focusedTabId() == tabId
-        val order = orderedTabs(tab.spaceId)
-        val idx = order.indexOfFirst { it.id == tabId }
+        val order = orderedTabs(tab.spaceId).map { it.id }
+        val idx = order.indexOf(tabId)
         if (tab.kind == TabKind.TEMP) {
             app.closeTab(tabId)
             if (wasSelected) {
                 val opener = tab.openerId?.let { store.current.tab(it) }
                 val candidates = orderedTabs(tab.spaceId).filter { it.kind == TabKind.TEMP }
                 val next = opener?.takeIf { it.spaceId == tab.spaceId }
-                    ?: candidates.getOrNull(candidates.indexOfFirst { o -> order.indexOf(o) > idx }.takeIf { it >= 0 } ?: candidates.lastIndex)
+                    ?: candidates.getOrNull(candidates.indexOfFirst { o -> order.indexOf(o.id) > idx }.takeIf { it >= 0 } ?: candidates.lastIndex)
                 if (next != null) select(next.id) else store.clearSelection(windowId, tab.spaceId)
             }
             notice = Notice("Tab archived", "Undo") { reopenClosed() }
