@@ -1189,6 +1189,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             }
             when (scheme) {
                 "http", "https" -> {
+                    s.pendingMainUrl = url // also when a rewrite below restarts it (same host)
                     val prefs = app.settings.current
                     val level = levelFor(s.tabId, url)
                     if (prefs.stripTrackingParams && level != BlockingLevel.OFF) {
