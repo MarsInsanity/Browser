@@ -337,7 +337,7 @@ fun SpaceSwitcher(c: WindowController, state: SessionState, modifier: Modifier =
                     .width(segWidth)
                     .clip(segmentShape)
                     .background(if (dragged) colors.content.copy(alpha = 0.22f) else bg)
-                    .browserClickable({ c.switchSpace(space.id) }, onContextMenu = { menu = true }, label = space.name, onDrag = handler),
+                    .browserClickable({ c.switchSpace(space.id) }, onContextMenu = { menu = true }, label = space.name, onDrag = handler, onMenuDismiss = { menu = false }),
                 contentAlignment = Alignment.Center,
             ) {
                 if (settings.spaceIconStyle == SpaceIconStyle.DOTS) {
@@ -630,6 +630,7 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
                     onMiddleClick = { c.close(tab.id) },
                     label = tab.displayTitle,
                     onDrag = drag,
+                    onMenuDismiss = { menu = false },
                 )
                 .padding(start = 12.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -736,7 +737,7 @@ private fun FolderRowItem(c: WindowController, folder: Folder, depth: Int, count
                 .clip(RoundedCornerShape(if (depth == 0) m.rowCorner else m.nestedCorner))
                 .background(if (hovered) colors.content.copy(alpha = 0.08f) else Color.Transparent)
                 .hoverable(hover)
-                .browserClickable({ c.store.toggleFolder(folder.id) }, onContextMenu = { menu = true }, label = folder.name, onDrag = drag)
+                .browserClickable({ c.store.toggleFolder(folder.id) }, onContextMenu = { menu = true }, label = folder.name, onDrag = drag, onMenuDismiss = { menu = false })
                 .padding(start = 12.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

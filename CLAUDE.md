@@ -129,6 +129,8 @@ Version = `0.1.<run number>`.
 - Multiple selection (`WindowController.multiSelection`): Ctrl/Cmd-click toggles, Shift-click picks
   a range in `visibleTabOrder`; `browserClickable(onModifiedClick)` passes the keyboard modifiers.
   Right-clicking a picked tab opens `PickedTabsMenu`; Esc clears; Ctrl+W closes the picked tabs.
+- With `onDrag` + `onContextMenu` + `onMenuDismiss`, a touch hold opens the menu at once (finger still
+  down); moving on calls `onMenuDismiss` and drags. Without `onMenuDismiss` the menu opens on lifting.
 - `browserClickable` ignores events a child consumed. Sheets close on a backdrop tap, so this is what
   keeps taps inside a sheet (or inside an embedded WebView) from closing it — don't loosen it.
 - Identity (`engine/UserAgents`) must look exactly like Google Chrome: brand list from Chromium's

@@ -70,6 +70,11 @@ fun Modifier.browserClickable(
     onDrag: DragHandler? = null,
     /** A click with Ctrl, Meta or Shift held (keyboard and mouse): return true to handle it instead of [onClick]. */
     onModifiedClick: ((androidx.compose.ui.input.pointer.PointerKeyboardModifiers) -> Boolean)? = null,
+    /**
+     * With [onDrag] and [onContextMenu]: a touch hold opens the menu at once, while the finger is
+     * still down; moving on from there closes it (this) and drags instead.
+     */
+    onMenuDismiss: (() -> Unit)? = null,
 ): Modifier = this
     .pointerHoverIcon(PointerIcon.Hand)
     .semantics {
@@ -86,11 +91,12 @@ fun Modifier.browserClickable(
         val double = rememberUpdatedState(onDoubleClick)
         val drag = rememberUpdatedState(onDrag)
         val modified = rememberUpdatedState(onModifiedClick)
+        val dismissMenu = rememberUpdatedState(onMenuDismiss)
         val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
         Modifier.pointerInput(onContextMenu != null, onMiddleClick != null, onDoubleClick != null, onDrag != null) {
             // A touch hold that registered (ready to drag, or about to open the menu) is felt, so
             // it's clear when moving will drag rather than scroll the list.
-            gesture(click, menu, middle, double, drag, modified) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) }
+            gesture(click, menu, middle, double, drag, modified, dismissMenu) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) }
         }
     }
 
@@ -101,6 +107,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
     doubleRef: androidx.compose.runtime.State<(() -> Unit)?>,
     dragRef: androidx.compose.runtime.State<DragHandler?>,
     modifiedRef: androidx.compose.runtime.State<((androidx.compose.ui.input.pointer.PointerKeyboardModifiers) -> Boolean)?>,
+    dismissMenuRef: androidx.compose.runtime.State<(() -> Unit)?>,
     onLongPressed: () -> Unit,
 ) {
         val onClick: () -> Unit = { clickRef.value() }
@@ -184,14 +191,23 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
                         onContextMenu?.invoke(down.position)
                         return@awaitEachGesture
                     }
-                    // Armed: moving starts a drag, lifting opens the menu.
+                    // Armed. Where the menu can be closed again, it opens now, under the still-held
+                    // finger (moving on closes it and drags); otherwise it opens on lifting.
+                    val dismiss = dismissMenuRef.value
+                    val menuNow = onContextMenu != null && dismiss != null
+                    if (menuNow) onContextMenu?.invoke(down.position)
                     while (true) {
                         val e = awaitPointerEvent()
                         val ch = e.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
                         if (ch.isConsumed) return@awaitEachGesture
-                        if (!ch.pressed) { ch.consume(); onContextMenu?.invoke(down.position); return@awaitEachGesture }
+                        if (!ch.pressed) {
+                            ch.consume()
+                            if (!menuNow) onContextMenu?.invoke(down.position)
+                            return@awaitEachGesture
+                        }
                         if ((ch.position - down.position).getDistance() > slop) {
                             ch.consume()
+                            if (menuNow) dismiss?.invoke()
                             dragLoop(onDrag, down.position)
                             return@awaitEachGesture
                         }

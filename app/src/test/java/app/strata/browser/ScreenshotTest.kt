@@ -1027,6 +1027,37 @@ class ScreenshotTest {
     }
 
     @Test
+    fun holdingATabOpensItsMenuBeforeLifting() {
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val row = compose.onAllNodesWithText("Android — Wikipedia").onFirst().fetchSemanticsNode().boundsInRoot.center
+        compose.onRoot().performTouchInput { down(row) }
+        compose.mainClock.advanceTimeBy(800)
+        compose.waitForIdle()
+        // Still holding: the menu is already open.
+        compose.onNodeWithText("Mute Tab").assertExists()
+        // The menu is a popup (a second root): lift the finger on the window it went down in.
+        compose.onAllNodes(androidx.compose.ui.test.isRoot()).onFirst().performTouchInput { up() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Mute Tab").assertExists()
+        compose.onNodeWithText("Mute Tab").performClick()
+        compose.waitForIdle()
+        // Holding and then moving closes the menu and drags instead.
+        compose.onRoot().performTouchInput { down(row) }
+        compose.mainClock.advanceTimeBy(800)
+        compose.waitForIdle()
+        compose.onNodeWithText("Unmute Tab").assertExists()
+        compose.onAllNodes(androidx.compose.ui.test.isRoot()).onFirst().performTouchInput {
+            repeat(4) { moveBy(androidx.compose.ui.geometry.Offset(0f, 15f), delayMillis = 50) }
+        }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Unmute Tab").assertCountEquals(0)
+        compose.onAllNodes(androidx.compose.ui.test.isRoot()).onFirst().performTouchInput { up() }
+        compose.waitForIdle()
+    }
+
+    @Test
     fun compactPage() {
         RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
         val c = seeded()
