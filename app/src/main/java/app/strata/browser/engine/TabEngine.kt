@@ -78,6 +78,8 @@ interface WindowHost {
     fun onSwipeNavigate(session: TabSession, back: Boolean)
     fun onElementPicked(session: TabSession, selector: String, host: String)
     fun openLinkFromPage(session: TabSession, url: String, background: Boolean)
+    /** An in-app browser view (Custom Tab) in another app's task. */
+    val isCustomTab: Boolean get() = false
     /** A page closed itself (window.close). Returns false when the window doesn't handle it. */
     fun onPageClosedItself(tabId: String): Boolean = false
     /** A container that stays attached to the window but is never drawn or touched (background playback). */
@@ -1505,9 +1507,15 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     fun openExternal(tabId: String?, url: String, host: WindowHost?): Boolean {
         val intent = externalIntent(url) ?: return false
         if (startExternal(intent, host)) return true
-        val fallback = intent.getStringExtra("browser_fallback_url")?.takeIf { Urls.isHttp(it) } ?: return false
+        val fallback = intent.getStringExtra("browser_fallback_url")?.takeIf { Urls.isHttp(it) } ?: return storePageFor(intent, host)
         load(tabId ?: return false, fallback, host)
         return true
+    }
+
+    /** No app for [intent]: an intent: link naming its app opens that app's store page, as in Chrome. */
+    private fun storePageFor(intent: Intent, host: WindowHost?): Boolean {
+        val pkg = intent.`package`?.takeIf { it.isNotBlank() } ?: return false
+        return startExternal(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + Uri.encode(pkg))), host)
     }
 
     private fun externalIntent(url: String): Intent? {
@@ -1523,7 +1531,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     /** Starts [intent] from [host]'s window; false when no app takes it. */
     private fun startExternal(intent: Intent, host: WindowHost?): Boolean = try {
         val ctx = host?.activityContext ?: app
-        ctx.startActivity(intent.addFlags(if (ctx === app) Intent.FLAG_ACTIVITY_NEW_TASK else 0))
+        // In a task of its own, so an app's screen (an email draft) never takes over a browser window
+        // (or comes back from Recents in its place); a Custom Tab's hand-off stays in its caller's task.
+        ctx.startActivity(intent.addFlags(if (host?.isCustomTab == true && ctx !== app) 0 else Intent.FLAG_ACTIVITY_NEW_TASK))
         true
     } catch (_: Throwable) {
         false // ActivityNotFoundException, or an app that refuses (SecurityException)
@@ -1541,7 +1551,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val label = runCatching { intent.resolveActivityInfo(pm, 0)?.loadLabel(pm)?.toString() }.getOrNull() ?: "another app"
         s.prompt = PagePrompt.ExternalApp(url, label) { ok ->
             s.prompt = null
-            if (ok && !startExternal(intent, hostFor(s))) fallback?.let { load(s, it) }
+            val host = hostFor(s)
+            if (!ok || startExternal(intent, host)) return@ExternalApp
+            when {
+                fallback != null -> load(s, fallback)
+                storePageFor(intent, host) -> Unit
+                !intent.`package`.isNullOrBlank() -> load(s, "https://play.google.com/store/apps/details?id=" + Uri.encode(intent.`package`))
+                else -> android.widget.Toast.makeText(app, "No app can open this link", android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

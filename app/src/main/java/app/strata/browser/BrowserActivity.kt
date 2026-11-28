@@ -59,6 +59,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     override val activityContext: Context get() = this
     override val isCompact: Boolean get() = controller.compact
     override val isPhoneSized: Boolean get() = controller.phoneSized
+    override val isCustomTab: Boolean get() = ::controller.isInitialized && controller.customTab != null
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var captureUri: Uri? = null

@@ -66,4 +66,10 @@ class SiteCompatUiTest {
         org.junit.Assert.assertTrue(stopped)
         org.junit.Assert.assertEquals(true, answered)
     }
+
+    @Test
+    fun theOpenInAppPromptSaysWhatTheLinkDoes() {
+        compose.setContent { PagePromptDialog(PagePrompt.ExternalApp("tel:+1900555", "Phone") {}) }
+        compose.onNodeWithText("This page wants to call +1900555.").assertExists()
+    }
 }

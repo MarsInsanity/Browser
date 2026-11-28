@@ -176,7 +176,18 @@ fun PagePromptDialog(prompt: PagePrompt) {
         is PagePrompt.ExternalApp -> AlertDialog(
             onDismissRequest = { prompt.onResult(false) },
             title = { Text("Open in ${prompt.label}?") },
-            text = { Text("This page wants to open another app.") },
+            text = {
+                // Say what the link does: a premium-rate number or a stranger's address should be visible.
+                val target = android.net.Uri.decode(prompt.url.substringAfter(':').removePrefix("//").substringBefore('?')).take(80)
+                Text(
+                    when (prompt.url.substringBefore(':').lowercase()) {
+                        "tel" -> "This page wants to call $target."
+                        "sms", "smsto" -> "This page wants to send a text to $target."
+                        "mailto" -> "This page wants to write an email to $target."
+                        else -> "This page wants to open another app."
+                    },
+                )
+            },
             confirmButton = { TextButton(onClick = { prompt.onResult(true) }) { Text("Open") } },
             dismissButton = { TextButton(onClick = { prompt.onResult(false) }) { Text("Cancel") } },
         )

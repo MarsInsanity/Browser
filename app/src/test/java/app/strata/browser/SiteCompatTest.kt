@@ -661,4 +661,31 @@ class SiteCompatTest {
         assertEquals("\"Android\"", hints["sec-ch-ua-platform"])
         org.junit.Assert.assertFalse(UserAgents.tablet().contains("okhttp"))
     }
+
+    @Test
+    fun appLinksOpenInTheirOwnTaskAndMissingAppsGetTheirStorePage() {
+        val host = object : TestHost("launch-window") { override val activityContext = android.content.ContextWrapper(app) }
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://meet.example/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val s = app.engine.session(tab.id)
+        val wv = s.webView!!
+        val client = shadowOf(wv).webViewClient
+
+        client.shouldOverrideUrlLoading(wv, request("mailto:me@example.com", redirect = false, gesture = true))
+        (s.prompt as PagePrompt.ExternalApp).onResult(true)
+        val started = shadowOf(app).nextStartedActivity
+        assertEquals("mailto:me@example.com", started.dataString)
+        assertEquals("never stacked into the browser's window", Intent.FLAG_ACTIVITY_NEW_TASK, started.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        // An intent: link for an app that isn't installed (and no store app): its store page.
+        shadowOf(app).checkActivities(true)
+        client.shouldOverrideUrlLoading(wv, request("intent://join?id=1#Intent;scheme=zoommtg;package=us.zoom.videomeetings;end", redirect = false, gesture = true))
+        (s.prompt as PagePrompt.ExternalApp).onResult(true)
+        assertEquals("https://play.google.com/store/apps/details?id=us.zoom.videomeetings", shadowOf(wv).lastLoadedUrl)
+        shadowOf(app).checkActivities(false)
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
 }
