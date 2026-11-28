@@ -109,17 +109,20 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         // Shares, text selections and links can launch us inside another app's task (or above
         // Settings). Hand those to the existing main window instead of creating a duplicate.
         if (!isTaskRoot && intent.getStringExtra(EXTRA_WINDOW) == null && savedInstanceState == null) {
-            startActivity(
-                Intent(intent).setClass(this, BrowserActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            )
+            startActivity(toMainWindow(intent))
             finish()
             return
         }
         if (savedInstanceState == null && isAnotherLauncherInstance()) {
             // Its task would share the main window's affinity, and Recents drops one of two such
             // tasks whenever the other comes to the front: open it as a WindowActivity instead.
-            runCatching { startActivity(windowIntent(this, app, app.store.current.window(mainWindowId())?.spaceId).putExtra(EXTRA_NEW, true)) }
+            // A link or share that only came with those flags (apps still add CLEAR_WHEN_TASK_RESET,
+            // the same bit as NEW_DOCUMENT) is for the main window, not an empty new one.
+            if (intent.data == null && (intent.action == null || intent.action == Intent.ACTION_MAIN)) {
+                runCatching { startActivity(windowIntent(this, app, app.store.current.window(mainWindowId())?.spaceId).putExtra(EXTRA_NEW, true)) }
+            } else {
+                runCatching { startActivity(toMainWindow(intent)) }
+            }
             finishAndRemoveTask()
             return
         }
@@ -306,6 +309,13 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         val open = (app.engine.host(mainWindowId()) as? BrowserActivity)?.takeIf { it !== this && !it.isFinishing && !it.isDestroyed }
         return multi && open != null
     }
+
+    /**
+     * [intent] handed to the open main window. With the caller's own task flags dropped: a
+     * MULTIPLE_TASK or NEW_DOCUMENT would start another task instead, which then showed an empty window.
+     */
+    private fun toMainWindow(intent: Intent): Intent = Intent(intent).setClass(this, BrowserActivity::class.java)
+        .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP or (intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION))
 
     /** A launch without a window id is the main window (a WindowActivity always gets one). */
     private fun launcherWindowId(): String = if (this is WindowActivity) newId() else mainWindowId()

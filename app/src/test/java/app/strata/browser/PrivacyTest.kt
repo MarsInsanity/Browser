@@ -437,4 +437,41 @@ class PrivacyTest {
         app.engine.close(tab.id)
         app.store.removeTabs(setOf(tab.id))
     }
+
+    @Test
+    fun linksSentWithNewDocumentFlagsReachTheMainWindow() {
+        fun idle() = org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val view = { url: String -> android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)) }
+        val main = org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java).create()
+        idle()
+        fun launch(intent: android.content.Intent, taskRoot: Boolean = true): Pair<BrowserActivity, android.content.Intent?> {
+            val c = org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java, intent)
+            org.robolectric.Shadows.shadowOf(c.get()).setIsTaskRoot(taskRoot)
+            c.create()
+            return c.get() to org.robolectric.Shadows.shadowOf(c.get()).nextStartedActivity
+        }
+        val ownTask = android.content.Intent.FLAG_ACTIVITY_NEW_DOCUMENT or android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+        // A link an app opened with NEW_DOCUMENT (or the old CLEAR_WHEN_TASK_RESET, the same bit): to the main window.
+        val (doc, handed) = launch(view("https://doc.example/").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_NEW_DOCUMENT))
+        assertTrue(doc.isFinishing)
+        assertEquals(BrowserActivity::class.java.name, handed!!.component!!.className)
+        assertEquals("https://doc.example/", handed.dataString)
+        assertEquals(0, handed.flags and ownTask)
+        main.newIntent(handed)
+        idle()
+        assertTrue(app.store.current.tabs.any { it.url == "https://doc.example/" })
+        // Opened inside another app's task with MULTIPLE_TASK: handed over without it, so no second task opens empty.
+        val (_, fromApp) = launch(view("https://in-app.example/").addFlags(android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK), taskRoot = false)
+        assertEquals("https://in-app.example/", fromApp!!.dataString)
+        assertEquals(0, fromApp.flags and ownTask)
+        // The system's own New Window (the launcher entry again) still opens another window.
+        val (_, window) = launch(
+            android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK),
+        )
+        assertTrue(window!!.component!!.className in BrowserActivity.WINDOW_SLOTS.map { it.name })
+        window.getStringExtra(BrowserActivity.EXTRA_WINDOW)?.let { app.store.removeWindow(it) }
+        app.store.removeTabs(app.store.current.tabs.filter { it.url == "https://doc.example/" }.map { it.id }.toSet())
+        main.destroy()
+    }
 }
