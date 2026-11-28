@@ -125,6 +125,10 @@ val jniOut = file("src/main/jniLibs")
 val rustAbis = (findProperty("rustAbis") as String?)?.split(',')?.map { it.trim() }
     ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 
+// Package only the ABIs built for: libraries other ABIs left in jniLibs by earlier builds are stale,
+// and an ABI without the blocker library would run with blocking silently off.
+android.defaultConfig.ndk.abiFilters += rustAbis
+
 val buildRust by tasks.registering(Exec::class) {
     group = "build"
     description = "Builds the adblock-rust JNI library with cargo-ndk"
