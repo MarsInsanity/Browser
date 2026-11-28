@@ -18,6 +18,7 @@ import app.strata.browser.ui.sync.DevicesList
 import app.strata.browser.ui.sync.SyncDialog
 import app.strata.sync.BookmarkNode
 import app.strata.sync.BookmarkType
+import app.strata.sync.EngineSyncState
 import app.strata.sync.FxaAccount
 import app.strata.sync.FxaAuth
 import app.strata.sync.ReceivedTab
@@ -109,6 +110,23 @@ class SyncTest {
 
         store.deleteSpace(first.id)
         assertEquals(null, app.sync.historySpace())
+    }
+
+    @Test
+    fun zensHistoryIsDownloadedAgainOnlyIntoANewlyPickedSpace() {
+        val sync = SyncController(app)
+        val first = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val other = app.store.createSpace("Work", "W", first.theme)
+        assertTrue("a new sign-in's first pass downloads Zen's last 30 days", sync.isNewHistorySpace(signedInAccount(), first))
+
+        // Updated from a version that didn't keep track: Zen's history is in the history Space already, and downloading it
+        // again would bring back what was cleared here since.
+        val synced = signedInAccount().copy(sync = SyncState(engines = mapOf("history" to EngineSyncState(lastSync = "1764288000.00"))))
+        assertFalse(sync.isNewHistorySpace(synced, first))
+        assertEquals(first.id, sync.prefs.value.historyDownloadedTo)
+
+        // A Space picked for history in Settings gets it.
+        assertTrue(sync.isNewHistorySpace(synced, other))
     }
 
     @Test

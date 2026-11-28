@@ -324,7 +324,7 @@ class SyncController(private val app: StrataApp) {
             _status.value = _status.value.copy(running = true, error = null)
             savedDownloads.join()
             val historySpace = historySpace()
-            val newHistorySpace = historySpace != null && historySpace.id != _prefs.value.historyDownloadedTo
+            val newHistorySpace = isNewHistorySpace(acct, historySpace)
             val unsynced = historySpace?.let { app.history.unsyncedHistory(it.storageId, 400) }.orEmpty()
             val local = LocalData(
                 deviceName = deviceName,
@@ -387,6 +387,19 @@ class SyncController(private val app: StrataApp) {
             _status.value = _status.value.copy(running = false)
         }
         return true
+    }
+
+    /**
+     * True when [space] hasn't had Zen's recent history yet (picked for history in Settings): the pass downloads it.
+     * An account that downloaded history before Strata kept track of this has it in its history Space already, and
+     * downloading it again would bring back history cleared here.
+     */
+    internal fun isNewHistorySpace(acct: FxaAccount, space: Space?): Boolean {
+        if (space == null) return false
+        if (_prefs.value.historyDownloadedTo == null && acct.sync.engines["history"]?.lastSync != null) {
+            updatePrefs { it.copy(historyDownloadedTo = space.id) }
+        }
+        return space.id != _prefs.value.historyDownloadedTo
     }
 
     /** A short line for the engines a pass that otherwise worked couldn't sync (its errors are for the log). */
