@@ -68,6 +68,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -208,14 +210,22 @@ fun SplitView(c: WindowController, group: SplitGroup, modifier: Modifier = Modif
                     Modifier
                         .weight(weights.getOrElse(i) { 1f }.coerceAtLeast(0.15f))
                         .fillMaxHeight()
+                        // A press anywhere on an unfocused card focuses it. Watched on the way down and
+                        // never consumed, so the page still gets it (and its scrolls, hovers and clicks).
+                        // Ahead of the focus border, so gaining focus doesn't restart it.
+                        .pointerInput(c, group.id, id) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (e.type == PointerEventType.Press && c.focusedTabId() != id) c.store.focusInSplit(group.id, id)
+                                }
+                            }
+                        }
                         .clip(RoundedCornerShape(10.dp))
                         .then(if (isFocused && group.tabIds.size > 1) Modifier.border(2.dp, colors.accent.copy(alpha = 0.9f), RoundedCornerShape(10.dp)) else Modifier),
                 ) {
                     PageSlot(c, id, focused = isFocused, Modifier.fillMaxSize())
-                    if (!isFocused) {
-                        // A tap anywhere on an unfocused card focuses it.
-                        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.04f)).browserClickable({ c.store.focusInSplit(group.id, id) }))
-                    }
+                    if (!isFocused) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.04f)))
                 }
                 if (i < group.tabIds.lastIndex) {
                     val (hover, hovered) = rememberHover()

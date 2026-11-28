@@ -14,11 +14,13 @@ import app.strata.browser.data.PinLayout
 import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
+import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.SidebarItem
 import app.strata.browser.ui.Utility
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.settings.Page
 import app.strata.browser.ui.settings.SettingsRoot
+import app.strata.browser.util.Urls
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -176,5 +178,26 @@ class ParityTest {
         h.awaitWrites()
         assertEquals(emptyList<Long>(), h.downloadIds(includePrivate = false, storageId = work.storageId))
         assertTrue(8101L !in h.downloadIds())
+    }
+
+    @Test
+    fun aTapOnAnUnfocusedSplitCardFocusesItAndReachesThePage() {
+        val store = app.store
+        val space = store.createSpace("Split", "🪟", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-split")
+        c.switchSpace(space.id)
+        val a = store.openTab(space.id, "https://left.test/", TabKind.TEMP, title = "Left")
+        // A Start Page stands in for the web page (no WebView without a BrowserActivity).
+        val b = store.openTab(space.id, Urls.NEW_TAB, TabKind.TEMP)
+        c.select(a.id)
+        c.splitWith(a.id, b.id)
+        val group = store.current.split(store.current.tab(a.id)!!.splitGroupId)!!
+        store.focusInSplit(group.id, a.id)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Search or enter address").performClick()
+        compose.waitForIdle()
+        assertEquals(b.id, c.focusedTabId())
+        assertEquals("the page gets the tap too", PaletteMode.NEW_TAB, c.palette)
     }
 }
