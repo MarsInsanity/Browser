@@ -603,7 +603,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (!::controller.isInitialized) return
-        val s = controller.focusedSession() ?: return
+        val s = controller.fullscreenSession() ?: return
         if (s.fullscreenView != null && s.media.playing && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
             runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
         }

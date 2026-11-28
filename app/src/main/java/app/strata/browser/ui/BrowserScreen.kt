@@ -361,20 +361,22 @@ private fun LockedOverlay(c: WindowController) {
 /** Fullscreen video (and other custom views) cover the whole window. */
 @Composable
 private fun FullscreenLayer(c: WindowController) {
-    val id = c.focusedTabId() ?: return
-    val session = c.engine.session(id)
-    val view = session.fullscreenView
+    // Follows the store: after a tab switch the layer shows the new tab's page, not the last one's.
+    val state by c.store.state.collectAsState()
+    val view = c.fullscreenSession(state)?.fullscreenView
     LaunchedEffect(view) { c.activity?.setFullscreenMode(view != null) }
     if (view == null) return
-    AndroidView(
-        factory = { ctx ->
-            FrameLayout(ctx).apply {
-                setBackgroundColor(android.graphics.Color.BLACK)
-                (view.parent as? ViewGroup)?.removeView(view)
-                addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            }
-        },
-        onRelease = { frame -> frame.removeAllViews() },
-        modifier = Modifier.fillMaxSize(),
-    )
+    androidx.compose.runtime.key(view) {
+        AndroidView(
+            factory = { ctx ->
+                FrameLayout(ctx).apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                }
+            },
+            onRelease = { frame -> frame.removeAllViews() },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
 }

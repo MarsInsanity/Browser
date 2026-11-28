@@ -131,6 +131,17 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     fun focusedSession(): TabSession? = focusedTabId()?.let { engine.session(it) }
 
+    /**
+     * The page whose fullscreen view (video) this window shows: the focused tab's, else another
+     * tab's shown here (a split pane). Never a page shown in another window that has the same tab
+     * selected: that window took the video, and this one shows "open in another window".
+     */
+    fun fullscreenSession(s: SessionState = store.current): TabSession? {
+        val focused = focusedTabId(s)?.let { engine.session(it) }
+        if (focused?.fullscreenView != null && (focused.hostWindowId == null || focused.hostWindowId == windowId)) return focused
+        return s.tabs.firstNotNullOfOrNull { t -> engine.peekSession(t.id)?.takeIf { it.fullscreenView != null && it.hostWindowId == windowId } }
+    }
+
     fun searchTemplate(space: Space = currentSpace()) = app.settings.searchEngineFor(space).template
 
     fun pins(spaceId: String, s: SessionState = store.current) =
