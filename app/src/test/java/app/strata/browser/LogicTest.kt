@@ -47,6 +47,16 @@ class LogicTest {
     }
 
     @Test
+    fun searchProviders() {
+        val (yt, terms) = app.strata.browser.ui.command.providerFor("yt lofi beats")!!
+        assertEquals("YouTube", yt.name)
+        assertEquals("lofi beats", terms)
+        assertEquals("Claude", app.strata.browser.ui.command.providerFor("\$claude hello")!!.first.name)
+        assertNull(app.strata.browser.ui.command.providerFor("yt"))
+        assertNull(app.strata.browser.ui.command.providerFor("unknownkey something"))
+    }
+
+    @Test
     fun storeAndSidebar() {
         val app = ApplicationProvider.getApplicationContext<StrataApp>()
         val store = app.store
