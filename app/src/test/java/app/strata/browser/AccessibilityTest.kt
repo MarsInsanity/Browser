@@ -7,16 +7,25 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.engine.PagePrompt
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
 import app.strata.browser.ui.Notice
 import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.components.PagePromptDialog
+import app.strata.browser.ui.settings.Page
+import app.strata.browser.ui.settings.SettingsRoot
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -61,5 +70,19 @@ class AccessibilityTest {
         compose.setContent { BrowserScreen(c) }
         compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion) and hasAnyDescendant(hasText("Tab deleted"))).assertExists()
         compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Site controls")).assertExists()
+    }
+
+    @Test
+    fun settingsSwitchesReadTheirTitle() {
+        compose.setContent { SettingsRoot(app, Page.GENERAL) {} }
+        compose.onNode(isToggleable() and hasText("Restore tabs and windows")).assertExists()
+    }
+
+    @Test
+    fun thePermissionPromptSaysWhatItsCheckboxRemembers() {
+        val prompt = PagePrompt.Permission("https://meet.example", listOf(android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE)) { _, _ -> }
+        compose.setContent { PagePromptDialog(prompt) }
+        compose.onNode(isToggleable()).assertTextContains("Remember for this site").assertIsOn().performClick()
+        compose.onNode(isToggleable()).assertIsOff()
     }
 }

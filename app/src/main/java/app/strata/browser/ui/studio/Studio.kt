@@ -47,6 +47,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -273,12 +276,15 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                             fontSize = 12.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
                     }
                     Spacer(Modifier.height(16.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.toggleable(space.settings.lockWithBiometrics, role = Role.Switch) { v -> strata.store.updateSpaceSettings(space.id) { it.copy(lockWithBiometrics = v) } },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Column(Modifier.weight(1f)) {
                             Text("Require fingerprint or screen lock", fontSize = 14.sp)
                             Text("Locks again when Strata goes to the background.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Switch(space.settings.lockWithBiometrics, { v -> strata.store.updateSpaceSettings(space.id) { it.copy(lockWithBiometrics = v) } })
+                        Switch(space.settings.lockWithBiometrics, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize())
                     }
                     Spacer(Modifier.height(16.dp))
                     TextButton(onClick = {

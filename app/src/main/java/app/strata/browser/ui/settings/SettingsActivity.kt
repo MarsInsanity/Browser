@@ -61,6 +61,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -224,13 +229,18 @@ private fun Note(text: String) {
 }
 
 @Composable
-private fun Toggle(title: String, checked: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).browserClickable({ onChange(!checked) }).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Toggle(title: String, checked: Boolean, subtitle: String? = null, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    // The whole row is the switch, so accessibility services read its title with the state.
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .pointerHoverIcon(PointerIcon.Hand).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 15.sp)
             subtitle?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        Switch(checked, onChange)
+        Switch(checked, onCheckedChange = null, enabled = enabled, modifier = Modifier.minimumInteractiveComponentSize())
     }
 }
 
@@ -656,6 +666,7 @@ private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set:
                 Toggle(
                     list.name, inLevel || list.id in s.extraLists,
                     if (inLevel) "${list.description} · included in ${s.blocking.name.lowercase()}" else list.description,
+                    enabled = !inLevel,
                 ) { on ->
                     if (inLevel) return@Toggle
                     set { it.copy(extraLists = if (on) it.extraLists + list.id else it.extraLists - list.id) }

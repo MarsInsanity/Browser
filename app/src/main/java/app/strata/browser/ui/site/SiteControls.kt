@@ -35,6 +35,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -140,7 +143,8 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
     // Ads and trackers
     val enabled = remember(refresh, url) { c.siteBlockingEnabled() }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .toggleable(enabled, role = Role.Switch) { c.toggleSiteBlocking(); refresh++ }.padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Rounded.Shield, null, tint = if (enabled) colors.accent else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -153,7 +157,7 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(enabled, { c.toggleSiteBlocking(); refresh++ })
+        Switch(enabled, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize())
     }
     Spacer(Modifier.height(10.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
