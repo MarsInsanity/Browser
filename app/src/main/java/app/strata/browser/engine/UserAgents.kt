@@ -148,7 +148,7 @@ object UserAgents {
                 // which keeps them consistent with navigator.platform and the GPU.
                 builder.setPlatform("Linux").setPlatformVersion("").setArchitecture("arm").setModel("").setBitness(64)
             } else {
-                builder.setPlatform("Android").setPlatformVersion(Build.VERSION.RELEASE).setModel(Build.MODEL ?: "")
+                builder.setPlatform("Android").setPlatformVersion(platformVersion(Build.VERSION.RELEASE)).setModel(Build.MODEL ?: "")
             }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA_FORM_FACTORS)) {
                 builder.setFormFactors(
@@ -163,6 +163,12 @@ object UserAgents {
             }
             WebSettingsCompat.setUserAgentMetadata(view.settings, builder.build())
         }.onFailure { Log.w(TAG, "UA metadata", it) }
+    }
+
+    /** Android's version the way Chrome reports it in sec-ch-ua-platform-version: "17" → "17.0.0". */
+    fun platformVersion(release: String?): String {
+        val parts = release.orEmpty().split('.').map { p -> p.filter(Char::isDigit).toIntOrNull() ?: 0 }
+        return (parts + listOf(0, 0, 0)).take(3).joinToString(".")
     }
 
     private fun brandFull(b: Brand, full: String): String =

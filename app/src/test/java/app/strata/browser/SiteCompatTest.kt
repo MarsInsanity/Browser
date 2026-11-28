@@ -12,6 +12,7 @@ import app.strata.browser.engine.ContextInfo
 import app.strata.browser.engine.PagePrompt
 import app.strata.browser.engine.TabEngine
 import app.strata.browser.engine.TabSession
+import app.strata.browser.engine.UserAgents
 import app.strata.browser.engine.WindowHost
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.OpenIn
@@ -615,5 +616,14 @@ class SiteCompatTest {
         assertNull(s.prompt)
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun theAndroidVersionHintLooksLikeChromes() {
+        val ua = UserAgents
+        assertEquals("17.0.0", ua.platformVersion("17"))
+        assertEquals("14.1.0", ua.platformVersion("14.1"))
+        assertEquals("12.1.2", ua.platformVersion("12.1.2.3"))
+        assertEquals("0.0.0", ua.platformVersion(null))
     }
 }
