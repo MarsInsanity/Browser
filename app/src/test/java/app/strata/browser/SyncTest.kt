@@ -14,6 +14,7 @@ import app.strata.browser.ui.sync.DevicesList
 import app.strata.sync.BookmarkNode
 import app.strata.sync.BookmarkType
 import app.strata.sync.FxaAccount
+import app.strata.sync.ReceivedTab
 import app.strata.sync.RemoteClient
 import app.strata.sync.RemoteTab
 import app.strata.sync.ScopedKey
@@ -370,5 +371,28 @@ class SyncTest {
         val inToolbar = store.current.tabs.filter { it.folderId == toolbar.id }.map { it.url to it.order } +
             store.current.folders.filter { it.parentId == toolbar.id }.map { it.name to it.order }
         assertEquals(listOf("https://first.example.com/", "News", "https://last.example.com/"), inToolbar.sortedBy { it.second }.map { it.first })
+    }
+
+    @Test
+    fun tabsReceivedInTheBackgroundAreNotArchivedBeforeTheyAreSeen() {
+        val sync = app.sync
+        val store = app.store
+        val space = store.current.orderedSpaces().first { !it.isPrivate }
+        // The background job delivered a tab the evening before; Strata wasn't in front.
+        sync.openReceived(listOf(ReceivedTab("https://sent.example.com/", "Sent", "zen1", "Zen on Desktop")))
+        val sent = store.current.tabs.single { it.url == "https://sent.example.com/" }
+        val old = store.openTab(space.id, "https://old.example.com/", TabKind.TEMP)
+        val evening = System.currentTimeMillis() - 20 * 3600_000L
+        store.updateTab(sent.id) { it.copy(lastActiveAt = evening) }
+        store.updateTab(old.id) { it.copy(lastActiveAt = evening) }
+
+        app.runMaintenance() // every 15 minutes, and first thing when Strata is opened
+        assertEquals("an ordinary old tab is archived", null, store.current.tab(old.id))
+        assertNotNull("the received one waits for the user", store.current.tab(sent.id))
+
+        sync.onForeground() // Strata is in front: the tab counts as used from now
+        sync.onBackground()
+        assertTrue(store.current.tab(sent.id)!!.lastActiveAt > System.currentTimeMillis() - 60_000)
+        assertEquals(emptySet<String>(), sync.unseenReceivedTabs())
     }
 }

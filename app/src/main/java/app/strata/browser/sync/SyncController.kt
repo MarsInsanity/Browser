@@ -5,6 +5,8 @@ import android.os.Build
 import android.util.AtomicFile
 import android.util.Log
 import android.widget.Toast
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -29,6 +31,7 @@ import app.strata.sync.LocalData
 import app.strata.sync.LocalTab
 import app.strata.sync.LocalVisit
 import app.strata.sync.OAuthFlow
+import app.strata.sync.ReceivedTab
 import app.strata.sync.RemoteClient
 import app.strata.sync.SyncClient
 import app.strata.sync.SyncException
@@ -344,18 +347,38 @@ class SyncController(private val app: StrataApp) {
         val (tabs, updated) = runCatching { auth.pollDeviceCommands(acct) }.getOrNull() ?: return
         if (!persistIfCurrent(gen, updated)) return
         if (tabs.isEmpty()) return
-        withContext(Dispatchers.Main) {
-            val space = historySpace() ?: app.store.current.orderedSpaces().firstOrNull { !it.isPrivate } ?: return@withContext
-            for (t in tabs) {
-                if (Urls.isHttp(t.url)) app.store.openTab(space.id, t.url, TabKind.TEMP, title = t.title, nextToOpener = false)
-            }
-            Toast.makeText(app, if (tabs.size == 1) "Tab received from another device" else "${tabs.size} tabs received", Toast.LENGTH_LONG).show()
+        withContext(Dispatchers.Main) { openReceived(tabs) }
+    }
+
+    internal fun openReceived(tabs: List<ReceivedTab>) {
+        val space = historySpace() ?: app.store.current.orderedSpaces().firstOrNull { !it.isPrivate } ?: return
+        val ids = tabs.filter { Urls.isHttp(it.url) }.map { t -> app.store.openTab(space.id, t.url, TabKind.TEMP, title = t.title, nextToOpener = false).id }
+        if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            // Nobody saw them arrive (the background job): keep them for when Strata is opened again.
+            prefsFile.edit().putStringSet(UNSEEN_RECEIVED, unseenReceivedTabs() + ids).apply()
         }
+        Toast.makeText(app, if (tabs.size == 1) "Tab received from another device" else "${tabs.size} tabs received", Toast.LENGTH_LONG).show()
+    }
+
+    /**
+     * Tabs received while Strata was in the background. The inactive-tab cleanup leaves them alone until Strata is
+     * opened again, and they count as used from then: a tab sent the evening before must not be archived the moment
+     * Strata is opened the next morning, before the user has seen it.
+     */
+    fun unseenReceivedTabs(): Set<String> = prefsFile.getStringSet(UNSEEN_RECEIVED, null).orEmpty()
+
+    private fun markReceivedSeen() {
+        val ids = unseenReceivedTabs()
+        if (ids.isEmpty()) return
+        val now = System.currentTimeMillis()
+        ids.forEach { id -> app.store.updateTab(id) { it.copy(lastActiveAt = now) } }
+        prefsFile.edit().remove(UNSEEN_RECEIVED).apply()
     }
 
     private var foregroundPolls: Job? = null
 
     fun onForeground() {
+        markReceivedSeen()
         // Nothing can push sent tabs to us, so keep looking for them while Strata is in front.
         foregroundPolls?.cancel()
         foregroundPolls = scope.launch {
@@ -577,5 +600,6 @@ class SyncController(private val app: StrataApp) {
         private const val TAG = "StrataSync"
         private const val WORK = "firefox-sync"
         private const val FOREGROUND_POLL_MS = 3 * 60_000L
+        private const val UNSEEN_RECEIVED = "unseen_received_tabs"
     }
 }
