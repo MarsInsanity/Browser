@@ -24,6 +24,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.data.AppSettings
 import app.strata.browser.data.ThemeMode
+import app.strata.browser.engine.MediaState
 import app.strata.browser.engine.PagePrompt
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
@@ -267,5 +268,17 @@ class AccessibilityTest {
         } finally {
             built.pause().stop().destroy()
         }
+    }
+
+    @Test
+    fun muteControlsSayWhatATapWillDo() {
+        val c = WindowController(app, "a11y-mute")
+        val tab = app.store.openTab(c.currentSpace().id, "https://radio.example/", TabKind.TEMP, title = "Radio")
+        c.engine.session(tab.id).media = MediaState(has = true, playing = true, muted = false)
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithContentDescription("Mute tab").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        org.junit.Assert.assertTrue(c.engine.session(tab.id).audioMuted)
+        compose.onNodeWithContentDescription("Unmute tab").assertExists()
     }
 }

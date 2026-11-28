@@ -547,7 +547,7 @@ private fun PinTile(c: WindowController, tab: Tab, selected: Boolean, modifier: 
     ) {
         Favicon(tab.url, session.favicon, 22.dp, tint, fetch = !c.currentSpace().isPrivate)
         if (session.media.playing) {
-            Icon(Icons.Rounded.VolumeUp, null, Modifier.align(Alignment.TopEnd).padding(4.dp).size(12.dp), tint = if (paper) Ink.ink else colors.content)
+            Icon(Icons.Rounded.VolumeUp, "Playing audio", Modifier.align(Alignment.TopEnd).padding(4.dp).size(12.dp), tint = if (paper) Ink.ink else colors.content)
         }
         TabMenu(c, tab, menu) { menu = false }
     }
@@ -642,7 +642,7 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
                 if (session.media.playing || session.audioMuted) {
                     Box(
                         Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp).size(13.dp).clip(CircleShape).background(colors.accent)
-                            .browserClickable({ c.engine.setMuted(tab.id, !session.audioMuted) }),
+                            .browserClickable({ c.engine.setMuted(tab.id, !session.audioMuted) }, label = if (session.audioMuted) "Unmute tab" else "Mute tab"),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(if (session.audioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, null, Modifier.size(9.dp), tint = colors.onAccent)
@@ -879,7 +879,7 @@ private fun MediaBar(c: WindowController, tab: Tab) {
             Text(Urls.displayHost(session.url.ifEmpty { tab.url }), fontSize = 11.sp, color = colors.contentSecondary, maxLines = 1)
         }
         ChromeButton(if (session.media.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (session.media.playing) "Pause" else "Play", { c.engine.mediaCommand(tab.id, "toggle") }, size = 34.dp)
-        ChromeButton(if (session.audioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Mute", { c.engine.setMuted(tab.id, !session.audioMuted) }, size = 34.dp)
+        ChromeButton(if (session.audioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, if (session.audioMuted) "Unmute" else "Mute", { c.engine.setMuted(tab.id, !session.audioMuted) }, size = 34.dp)
         ChromeButton(Icons.Rounded.Close, "Close media bar", { c.engine.dismissNowPlaying(tab.id) }, size = 34.dp, iconSize = 18.dp)
     }
 }
