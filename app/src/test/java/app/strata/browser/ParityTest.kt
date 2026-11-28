@@ -781,4 +781,27 @@ class ParityTest {
         val worst = { colors: SpaceColors -> colors.background.minOf { themes.contrast(colors.content, it) } }
         assertTrue("${worst(faded)} vs ${worst(plain)}", worst(faded) >= worst(plain))
     }
+
+    @Config(qualifiers = "w640dp-h480dp-land-mdpi")
+    @Test
+    fun theSidebarFloatingOverANarrowWindowGoesWhenATabIsPicked() {
+        val store = app.store
+        val space = store.createSpace("Narrow", "📏", store.current.spaces.first().theme)
+        val c = WindowController(app, "parity-narrow-sidebar")
+        c.switchSpace(space.id)
+        val a = store.openTab(space.id, "https://a.test/", TabKind.TEMP, title = "First page")
+        store.openTab(space.id, "https://b.test/", TabKind.TEMP, title = "Second page")
+        // 640 - 380 leaves the page under 320 dp: the sidebar floats over it.
+        app.settings.update { it.copy(sidebarWidthDp = 380) }
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithContentDescription("First page").performClick()
+        compose.waitForIdle()
+        assertEquals(a.id, c.selectedTabId(space.id))
+        compose.onAllNodesWithContentDescription("Second page").assertCountEquals(0)
+        // The window's sidebar setting is unchanged, and Show Sidebar brings it back.
+        assertTrue(store.current.window(c.windowId)!!.sidebarVisible)
+        compose.runOnUiThread { c.toggleSidebar() }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Second page").assertExists()
+    }
 }

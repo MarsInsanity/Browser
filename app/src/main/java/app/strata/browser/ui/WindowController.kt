@@ -95,6 +95,10 @@ class WindowController(val app: StrataApp, val windowId: String) {
     var customTabExpanded by mutableStateOf(false)
     /** The floating sidebar was opened on purpose (edge handle tap or swipe), not by hovering: it stays until dismissed. */
     var floatingSticky by mutableStateOf(false)
+    /** The sidebar is shown but the window is too narrow to dock it: it floats over the page (set by the wide layout). */
+    var sidebarOverlaysPage by mutableStateOf(false)
+    /** That floating sidebar was put away (a tab was picked, or a tap outside); the edge handle brings it back. */
+    var overlayDismissed by mutableStateOf(false)
     var renameTarget by mutableStateOf<MenuTarget?>(null)
     /** The pinned or saved tab whose own address is being typed in. */
     var editUrlTabId by mutableStateOf<String?>(null)
@@ -328,7 +332,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         store.selectTab(windowId, tabId)
         tab.splitGroupId?.let { store.focusInSplit(it, tabId) }
         tabViewer = false
-        if (compact || floatingSticky) hideFloatingSidebar()
+        if (compact || floatingSticky || sidebarOverlaysPage) hideFloatingSidebar()
         if (palette == PaletteMode.NEW_TAB) palette = null
     }
 
@@ -1033,6 +1037,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
     fun toggleSidebar(hint: Boolean = false) {
         if (compact) { tabViewer = !tabViewer; return }
         val w = window()
+        // Floating over a narrow window and put away: show it again rather than hiding it for good.
+        if (w.sidebarVisible && sidebarOverlaysPage && overlayDismissed && !floatingSidebar) { overlayDismissed = false; return }
         if (w.sidebarVisible) {
             store.updateWindow(windowId) { it.copy(sidebarVisible = false) }
             if (hint) {
@@ -1055,6 +1061,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
     fun hideFloatingSidebar() {
         floatingSidebar = false
         floatingSticky = false
+        if (sidebarOverlaysPage) overlayDismissed = true
     }
 
     fun toast(text: String) {
