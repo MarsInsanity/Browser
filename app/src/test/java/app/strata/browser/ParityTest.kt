@@ -721,4 +721,20 @@ class ParityTest {
         assertEquals(space.id, c.studioSpaceId)
         assertNull(app.history.siteSettings(space.storageId, "news.test")["blocking"])
     }
+
+    @Test
+    fun turningBlockingBackOnForASiteTakesItOffTheList() {
+        val store = app.store
+        val home = store.createSpace("Home", "🏠", store.current.spaces.first().theme)
+        val work = store.createSpace("Office", "💼", store.current.spaces.first().theme)
+        app.history.setSiteSetting(home.storageId, "video.test", "blocking", "off")
+        app.history.setSiteSetting(work.storageId, "video.test", "blocking", "off")
+        app.history.awaitWrites()
+        compose.setContent { SettingsRoot(app, Page.BLOCKING) {} }
+        // The same site in two Spaces: two rows, each naming its Space.
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("video.test").fetchSemanticsNodes().size == 2 }
+        compose.onNodeWithText("Office").assertExists()
+        compose.onAllNodesWithText("Turn On")[0].performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("video.test").fetchSemanticsNodes().size == 1 }
+    }
 }

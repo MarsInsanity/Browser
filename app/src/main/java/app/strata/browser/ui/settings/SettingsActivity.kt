@@ -697,15 +697,29 @@ private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set:
         }
     }
     Note("One rule per line, as filter lists write them. Block Element adds its rules here.")
-    val off = remember(session) {
-        session.spaces.filter { !it.isPrivate }.flatMap { sp -> app.history.allSiteSettings(sp.storageId).filter { it.key == "blocking" && it.value == "off" }.map { sp to it.host } }.distinctBy { it.second }
+    // One list per Sub-Space group (they share site settings), read off the main thread; Turn On refreshes it.
+    var version by remember { mutableIntStateOf(0) }
+    val off by androidx.compose.runtime.produceState(emptyList<Pair<app.strata.browser.model.Space, String>>(), session, version) {
+        value = withContext(Dispatchers.IO) {
+            session.spaces.filter { !it.isPrivate }.distinctBy { it.storageId }.flatMap { sp ->
+                app.history.allSiteSettings(sp.storageId).filter { it.key == "blocking" && it.value == "off" }
+                    // The cache has a Turn On whose database write hasn't landed yet.
+                    .filter { app.history.siteSettings(sp.storageId, it.host)["blocking"] == "off" }.map { sp to it.host }
+            }
+        }
     }
     Section("Sites with blocking off") {
         if (off.isEmpty()) Text("None", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         for ((sp, host) in off) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(host, Modifier.weight(1f))
-                TextButton(onClick = { app.history.setSiteSetting(sp.storageId, host, "blocking", null) }) { Text("Turn On") }
+                Column(Modifier.weight(1f)) {
+                    Text(host)
+                    Text(
+                        session.orderedSpaces().filter { !it.isPrivate && it.storageId == sp.storageId }.joinToString(", ") { it.name },
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = { app.history.setSiteSetting(sp.storageId, host, "blocking", null); version++ }) { Text("Turn On") }
             }
         }
     }
