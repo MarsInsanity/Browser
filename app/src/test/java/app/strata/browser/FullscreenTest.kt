@@ -44,13 +44,17 @@ class FullscreenTest {
         compose.waitForIdle()
         assertNotNull("the video is shown", video.parent)
         assertTrue(video.isAttachedToWindow)
-        // Back to the first tab: the other tab's video doesn't stay over it.
+        // Back to the first tab: the other tab's video doesn't stay over it, and its page leaves fullscreen.
+        var exited = false
+        c.engine.session(b.id).fullscreenCallback = android.webkit.WebChromeClient.CustomViewCallback { exited = true }
         compose.runOnUiThread {
             c.select(a.id)
             c.engine.session(b.id).hostWindowId = null // its page slot detaches it
         }
         compose.waitForIdle()
         assertNull(video.parent)
+        assertTrue(exited)
+        assertNull(c.engine.session(b.id).fullscreenView)
     }
 
     @Test

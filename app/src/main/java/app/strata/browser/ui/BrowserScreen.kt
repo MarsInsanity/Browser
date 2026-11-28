@@ -368,6 +368,15 @@ private fun FullscreenLayer(c: WindowController) {
     val state by c.store.state.collectAsState()
     val view = c.fullscreenSession(state)?.fullscreenView
     LaunchedEffect(view) { c.activity?.setFullscreenMode(view != null) }
+    // Another tab came forward (a link from another app, Ctrl+Tab, a popup): the page that was
+    // fullscreen leaves it, as in Chrome. Otherwise its video stays in a view no window shows.
+    val focusedId = c.focusedTabId(state)
+    val lastFocused = remember { arrayOfNulls<String>(1) }
+    LaunchedEffect(focusedId) {
+        val previous = lastFocused[0]
+        lastFocused[0] = focusedId
+        if (previous != null && previous != focusedId) c.engine.peekSession(previous)?.takeIf { it.fullscreenView != null }?.let { c.exitFullscreen(it) }
+    }
     if (view == null) return
     androidx.compose.runtime.key(view) {
         AndroidView(
