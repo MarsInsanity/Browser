@@ -284,7 +284,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             OpenIn.CURRENT -> {
                 val tab = store.current.tab(current)
                 if (tab == null || tab.spaceId != space.id) openNew(url, space, select = true)
-                else engine.load(tab.id, url).also { store.updateTab(tab.id) { it.copy(url = url) } }
+                else engine.load(tab.id, url, activity).also { store.updateTab(tab.id) { it.copy(url = url) } }
             }
             OpenIn.NEW_TAB -> openNew(url, space, select = true)
             OpenIn.BACKGROUND -> openNew(url, space, select = false)
@@ -308,7 +308,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             palette = null
             store.updateTab(sel.id) { it.copy(url = url) }
             engine.session(sel.id).url = url
-            engine.load(sel.id, url)
+            engine.load(sel.id, url, activity)
             return
         }
         open(input, if (where == OpenIn.CURRENT) OpenIn.NEW_TAB else where)
@@ -709,7 +709,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         if (!Urls.isHttp(s.url)) return
         val lang = java.util.Locale.getDefault().language.ifBlank { "en" }
         val url = "https://translate.google.com/translate?sl=auto&tl=$lang&u=" + android.net.Uri.encode(s.url)
-        engine.load(s.tabId, url)
+        engine.load(s.tabId, url, activity)
     }
 
     fun blockElement() {

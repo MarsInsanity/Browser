@@ -323,4 +323,26 @@ class SiteCompatTest {
             assertEquals(emptyMap<String, String>(), h.siteSettings("s", "site$i.example"))
         }
     }
+
+    @Test
+    fun anAddressTypedInAnUnloadedTabLoadsForThatWindow() {
+        app.settings.update { it.copy(desktopMode = DesktopMode.AUTO) }
+        val typing = object : TestHost("typing-window") { override val activityContext = android.content.ContextWrapper(app) }
+        // A window opened later (e.g. a Custom Tab in another app's task), phone-sized.
+        val later = object : TestHost("later-window") {
+            override val activityContext = android.content.ContextWrapper(app)
+            override val isCompact = true
+        }
+        app.engine.registerHost(typing)
+        app.engine.registerHost(later)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "about:blank", TabKind.TEMP)
+        app.engine.load(tab.id, "https://example.com/", typing)
+        val s = app.engine.session(tab.id)
+        assertEquals(typing.activityContext, (s.webView!!.context as android.content.MutableContextWrapper).baseContext)
+        assertEquals("the typing window is wide", true, s.desktop)
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(later)
+        app.engine.unregisterHost(typing)
+    }
 }

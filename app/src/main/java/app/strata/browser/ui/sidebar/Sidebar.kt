@@ -521,7 +521,7 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
             if (away) {
                 Text("/", color = ink.copy(alpha = 0.45f), fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(end = 4.dp).browserClickable({ c.select(tab.id) }, onDoubleClick = {
-                        tab.homeUrl?.let { c.engine.load(tab.id, it) }
+                        tab.homeUrl?.let { c.engine.load(tab.id, it, c.activity) }
                     }))
             }
             val title = tab.customTitle?.takeIf { it.isNotBlank() } ?: session.title.ifBlank { tab.displayTitle }.ifBlank { "New Tab" }
@@ -769,7 +769,7 @@ fun TabMenu(c: WindowController, tab: Tab, expanded: Boolean, onDismiss: () -> U
         fun act(block: () -> Unit) = { onDismiss(); block() }
         if (tab.kind != TabKind.TEMP) {
             if (session.url.isNotEmpty() && session.url != tab.homeUrl) {
-                MenuEntry("Return to Saved URL", Icons.Rounded.Home, onClick = act { tab.homeUrl?.let { c.engine.load(tab.id, it) } })
+                MenuEntry("Return to Saved URL", Icons.Rounded.Home, onClick = act { tab.homeUrl?.let { c.engine.load(tab.id, it, c.activity) } })
                 MenuEntry("Replace with Current URL", Icons.Rounded.Update, onClick = act { c.store.setHomeUrl(tab.id, session.url) })
             }
         }

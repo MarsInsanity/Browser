@@ -683,14 +683,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.loadUrl(url, extraHeaders())
     }
 
-    fun load(tabId: String, url: String) {
+    /** Loads [url] in a tab; an unloaded tab's page is created for [host], the window the user typed in. */
+    fun load(tabId: String, url: String, host: WindowHost? = null) {
         val s = session(tabId)
         if (s.webView == null) {
             s.error = null
             s.url = url
             app.store.updateTab(tabId) { it.copy(url = url) }
-            val host = hosts.values.lastOrNull()
-            create(s, host)
+            create(s, host ?: s.hostWindowId?.let { hosts[it] } ?: hosts.values.lastOrNull())
         } else {
             load(s, url)
         }
