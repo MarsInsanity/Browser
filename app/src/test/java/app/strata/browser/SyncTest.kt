@@ -320,7 +320,7 @@ class SyncTest {
         sync.keepZenSpaces(
             zen(
                 """{"id":"{aaaa}","kind":"space","data":{"uuid":"{aaaa}","name":"Work","icon":"W","children":["T1","T2","F1","T3","FA"]}}""",
-                zenTab("T1", "https://one.example.com/"),
+                zenTab("T1", "https://one.example.com/", ",\"staticLabel\":\"One\""),
                 zenTab("T2", "https://two.example.com/"),
                 """{"id":"F1","kind":"folder","data":{"folderId":"F1","name":"Docs","workspaceUuid":"{aaaa}","children":["T4"]}}""",
                 zenTab("T4", "https://four.example.com/", ",\"folderId\":\"F1\""),
@@ -360,6 +360,12 @@ class SyncTest {
             ),
         )
         assertEquals(3, sync.importBookmarks(space.id))
+        // Names the user gave (a Zen label, a bookmark's name) are custom titles, which page loads don't replace.
+        store.current.tabs.filter { it.url == "https://first.example.com/" || it.url == "https://one.example.com/" }.forEach { t ->
+            store.updateTab(t.id) { it.copy(title = "Loaded page") }
+        }
+        assertEquals("First", store.current.tabs.single { it.url == "https://first.example.com/" }.displayTitle)
+        assertEquals("One", store.current.tabs.single { it.url == "https://one.example.com/" }.displayTitle)
         val toolbar = store.current.folders.first { it.spaceId == space.id && it.name == "Bookmarks Toolbar" }
         val inToolbar = store.current.tabs.filter { it.folderId == toolbar.id }.map { it.url to it.order } +
             store.current.folders.filter { it.parentId == toolbar.id }.map { it.name to it.order }

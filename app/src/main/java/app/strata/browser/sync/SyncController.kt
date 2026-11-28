@@ -453,7 +453,9 @@ class SyncController(private val app: StrataApp) {
             fun add(t: ZenTab, kind: TabKind, urls: MutableSet<String>, folderId: () -> String?): String? {
                 if (!Urls.isHttp(t.url) || store.current.tab(_prefs.value.importedTabs[t.tabId]) != null || !urls.add(t.url)) return null
                 val parent = folderId()
-                val id = store.openTab(space.id, t.url, kind, title = t.label, folderId = parent).id
+                val id = store.openTab(space.id, t.url, kind, title = t.title, folderId = parent).id
+                // A name the user gave it in Zen is a custom title: the page's own title replaces `title` on load.
+                t.staticLabel?.let { store.renameTab(id, it) }
                 // After everything placed before it, folders included (they count their order apart from tabs).
                 if (kind == TabKind.SAVED) store.placeTab(id, saved = true, folderId = parent, anchorId = null, after = true)
                 tabIds[t.tabId] = id
@@ -528,6 +530,7 @@ class SyncController(private val app: StrataApp) {
                     BookmarkType.BOOKMARK -> child.url?.takeIf { Urls.isHttp(it) && it !in have }?.let { url ->
                         val parent = folderId()
                         val id = store.openTab(spaceId, url, TabKind.SAVED, title = child.title ?: url, folderId = parent).id
+                        store.renameTab(id, child.title) // the bookmark's name stays once the page loads
                         store.placeTab(id, saved = true, folderId = parent, anchorId = null, after = true) // keep the bookmarks' order
                         count++
                     }
