@@ -16,6 +16,7 @@ import app.strata.browser.BuildConfig
 import app.strata.browser.StrataApp
 import app.strata.browser.model.Space
 import app.strata.browser.model.TabKind
+import app.strata.browser.ui.sync.deleteSignInProfile
 import app.strata.browser.ui.theme.Palettes
 import app.strata.browser.util.Urls
 import app.strata.sync.BookmarkNode
@@ -205,6 +206,7 @@ class SyncController(private val app: StrataApp) {
         val gen = synchronized(accountLock) { persist(null); generation.incrementAndGet() }
         _clients.value = emptyList()
         _status.value = SyncStatus()
+        deleteSignInProfile() // in case the sign-in sheet's session outlived it
         scope.launch {
             // Wait for a pass or poll still running: it drops what it got, and can't upload our records again
             // after they are deleted.

@@ -2,6 +2,8 @@ package app.strata.browser.ui.sync
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.text.format.DateUtils
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -78,6 +80,16 @@ import app.strata.sync.WebChannelBridge
 import kotlinx.coroutines.launch
 
 private const val SIGNIN_PROFILE = "fxa-signin"
+
+/** Deletes the sign-in sheet's profile (Mozilla's cookies and stored session) once no WebView uses it. */
+internal fun deleteSignInProfile(attempt: Int = 0) {
+    // Not WebView.postDelayed: a released WebView is detached for good, so its own queue never runs.
+    Handler(Looper.getMainLooper()).postDelayed({
+        if (!Profiles.supported) return@postDelayed
+        val inUse = runCatching { ProfileStore.getInstance().deleteProfile(SIGNIN_PROFILE) }.exceptionOrNull() is IllegalStateException
+        if (inUse && attempt < 4) deleteSignInProfile(attempt + 1)
+    }, 1000)
+}
 
 /** Mozilla account sign-in, hosted in a throwaway WebView that talks to accounts.firefox.com. */
 @SuppressLint("SetJavaScriptEnabled")
@@ -165,7 +177,7 @@ fun SyncDialog(c: WindowController) {
                             },
                             onRelease = { wv ->
                                 wv.destroy()
-                                if (Profiles.supported) wv.postDelayed({ runCatching { ProfileStore.getInstance().deleteProfile(SIGNIN_PROFILE) } }, 1000)
+                                deleteSignInProfile()
                             },
                             modifier = Modifier.fillMaxSize(),
                         )
