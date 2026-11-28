@@ -36,6 +36,7 @@ import app.strata.sync.SyncOptions
 import app.strata.sync.WebChannelBridge
 import app.strata.sync.ZenItem
 import app.strata.sync.ZenSpaces
+import app.strata.sync.ZenTab
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,6 +68,11 @@ data class SyncPrefs(
     val deviceName: String? = null,
     /** Zen space uuid → Strata Space id, so re-importing updates instead of duplicating. */
     val importedSpaces: Map<String, String> = emptyMap(),
+    /** Zen tab id → Strata tab id, and Zen folder id → Strata folder id, for the same reason. */
+    val importedTabs: Map<String, String> = emptyMap(),
+    val importedFolders: Map<String, String> = emptyMap(),
+    /** The "Zen Bookmarks" folder the bookmark import fills. */
+    val bookmarksFolderId: String? = null,
 )
 
 /**
@@ -426,6 +432,8 @@ class SyncController(private val app: StrataApp) {
         val order = zen.layout?.spaces.orEmpty()
         val spaces = zen.spaces.sortedBy { order.indexOf(it.uuid).let { i -> if (i < 0) Int.MAX_VALUE else i } }
         val containerStorage = mutableMapOf<String, String>()
+        val tabIds = mutableMapOf<String, String>()
+        val folderIds = mutableMapOf<String, String>()
         var imported = 0
         spaces.forEachIndexed { index, zs ->
             val existingId = _prefs.value.importedSpaces[zs.uuid]?.takeIf { store.current.space(it) != null }
@@ -436,60 +444,99 @@ class SyncController(private val app: StrataApp) {
                     .also { sp -> updatePrefs { p -> p.copy(importedSpaces = p.importedSpaces + (zs.uuid to sp.id)) } }
             }
             zs.containerGuid?.let { containerStorage.putIfAbsent(it, space.id) }
-            val existingUrls = store.current.tabsIn(space.id).map { it.url }.toMutableSet()
-            for (t in zen.essentials(zs.containerGuid)) {
-                if (Urls.isHttp(t.url) && existingUrls.add(t.url)) { store.openTab(space.id, t.url, TabKind.PIN, title = t.label); imported++ }
+            // Skip what an earlier import brought over while it is still here (by id; tabs imported before ids were
+            // kept are matched by their home page, against tabs of the same kind only).
+            val here = store.current.tabsIn(space.id)
+            val pinUrls = here.filter { it.kind == TabKind.PIN }.mapTo(mutableSetOf()) { it.homeUrl ?: it.url }
+            val savedUrls = here.filter { it.kind == TabKind.SAVED }.mapTo(mutableSetOf()) { it.homeUrl ?: it.url }
+            val openUrls = here.filter { it.kind == TabKind.TEMP }.mapTo(mutableSetOf()) { it.url }
+            fun add(t: ZenTab, kind: TabKind, urls: MutableSet<String>, folderId: () -> String?): String? {
+                if (!Urls.isHttp(t.url) || store.current.tab(_prefs.value.importedTabs[t.tabId]) != null || !urls.add(t.url)) return null
+                val id = store.openTab(space.id, t.url, kind, title = t.label, folderId = folderId()).id
+                tabIds[t.tabId] = id
+                imported++
+                return id
             }
-            fun addItems(items: List<ZenItem>, folderId: String?) {
+            for (t in zen.essentials(zs.containerGuid)) add(t, TabKind.PIN, pinUrls) { null }
+            // A folder is made (or found) only once something is added to it, so a folder whose tabs are all here
+            // already, or that the user deleted after moving its tabs out, doesn't come back empty.
+            fun addItems(items: List<ZenItem>, folderId: () -> String?) {
                 for (item in items) when (item) {
-                    is ZenItem.Tab -> if (Urls.isHttp(item.tab.url) && existingUrls.add(item.tab.url)) {
-                        store.openTab(space.id, item.tab.url, TabKind.SAVED, title = item.tab.label, folderId = folderId); imported++
-                    }
+                    is ZenItem.Tab -> add(item.tab, TabKind.SAVED, savedUrls, folderId)
                     is ZenItem.Folder -> {
-                        val f = store.current.folders.firstOrNull { it.spaceId == space.id && it.name == item.folder.name && it.parentId == folderId }
-                            ?: store.createFolder(space.id, item.folder.name.ifBlank { "Folder" }, folderId)
-                        addItems(zen.folderItems(item.folder.folderId), f.id)
+                        val zf = item.folder
+                        val name = zf.name.ifBlank { "Folder" }
+                        var id: String? = null
+                        addItems(zen.folderItems(zf.folderId)) {
+                            id ?: run {
+                                val parentId = folderId()
+                                // Saved folders only: saved tabs put in a folder of open tabs are never listed.
+                                val known = store.current.folder(_prefs.value.importedFolders[zf.folderId] ?: folderIds[zf.folderId])
+                                    ?.takeIf { it.spaceId == space.id && it.saved }
+                                (known ?: store.current.folders.firstOrNull { it.spaceId == space.id && it.saved && it.name == name && it.parentId == parentId }
+                                    ?: store.createFolder(space.id, name, parentId)).id
+                                    .also { id = it; folderIds[zf.folderId] = it }
+                            }
+                        }
                     }
                     is ZenItem.Split -> {
-                        val ids = item.split.tabs.mapNotNull { id -> zen.tabs.firstOrNull { it.tabId == id } }
-                            .filter { Urls.isHttp(it.url) && existingUrls.add(it.url) }
-                            .map { store.openTab(space.id, it.url, TabKind.SAVED, title = it.label, folderId = folderId).id }
-                        imported += ids.size
+                        val ids = item.split.tabs.mapNotNull { zen.tab(it) }.mapNotNull { add(it, TabKind.SAVED, savedUrls, folderId) }
                         if (ids.size >= 2) store.createSplit(ids)
                     }
                 }
             }
-            addItems(zen.pinnedItems(zs.uuid), null)
-            for (t in zen.normalTabs(zs.uuid)) {
-                if (Urls.isHttp(t.url) && existingUrls.add(t.url)) { store.openTab(space.id, t.url, TabKind.TEMP, title = t.label); imported++ }
-            }
+            addItems(zen.pinnedItems(zs.uuid)) { null }
+            for (t in zen.normalTabs(zs.uuid)) add(t, TabKind.TEMP, openUrls) { null }
+        }
+        val now = store.current
+        updatePrefs { p ->
+            p.copy(
+                importedTabs = p.importedTabs.filterValues { now.tab(it) != null } + tabIds,
+                importedFolders = p.importedFolders.filterValues { now.folder(it) != null } + folderIds,
+            )
         }
         return imported
     }
 
-    /** Copies Zen/Firefox bookmarks into a saved "Zen Bookmarks" folder of [spaceId]. */
+    /**
+     * Copies Zen/Firefox bookmarks into a saved "Zen Bookmarks" folder of [spaceId]. Importing again fills the same
+     * folder with the bookmarks it doesn't have yet; folders are made only for bookmarks that are added.
+     */
     fun importBookmarks(spaceId: String): Int {
         val root = _bookmarks.value ?: return 0
         val store = app.store
         var count = 0
-        val top = store.createFolder(spaceId, "Zen Bookmarks")
-        fun walk(node: BookmarkNode, folderId: String) {
+        val previous = store.current.folder(_prefs.value.bookmarksFolderId)?.takeIf { it.spaceId == spaceId && it.saved }
+        val inPrevious = previous?.let { store.descendantFolders(it.id) + it.id }.orEmpty()
+        val have = store.current.tabs.filter { it.folderId != null && it.folderId in inPrevious }.map { it.homeUrl ?: it.url }.toSet()
+        var topId = previous?.id
+        val top = {
+            topId ?: store.createFolder(spaceId, "Zen Bookmarks").id.also { id -> topId = id; updatePrefs { it.copy(bookmarksFolderId = id) } }
+        }
+        fun walk(node: BookmarkNode, folderId: () -> String) {
             for (child in node.children) {
                 if (count >= 2000) return
                 when (child.type) {
-                    BookmarkType.BOOKMARK -> child.url?.takeIf { Urls.isHttp(it) }?.let { url ->
-                        store.openTab(spaceId, url, TabKind.SAVED, title = child.title ?: url, folderId = folderId); count++
+                    BookmarkType.BOOKMARK -> child.url?.takeIf { Urls.isHttp(it) && it !in have }?.let { url ->
+                        store.openTab(spaceId, url, TabKind.SAVED, title = child.title ?: url, folderId = folderId()); count++
                     }
                     BookmarkType.FOLDER -> if (child.children.isNotEmpty()) {
-                        val f = store.createFolder(spaceId, child.title?.ifBlank { null } ?: folderName(child.guid), folderId)
-                        store.updateFolder(f.id) { it.copy(expanded = false) }
-                        walk(child, f.id)
+                        val name = child.title?.ifBlank { null } ?: folderName(child.guid)
+                        var id: String? = null
+                        walk(child) {
+                            id ?: run {
+                                val parentId = folderId()
+                                (store.current.folders.firstOrNull { it.id in inPrevious && it.parentId == parentId && it.name == name }?.id
+                                    ?: store.createFolder(spaceId, name, parentId).id.also { f -> store.updateFolder(f) { it.copy(expanded = false) } })
+                                    .also { id = it }
+                            }
+                        }
                     }
                     else -> {}
                 }
             }
         }
-        walk(root, top.id)
+        walk(root, top)
         return count
     }
 

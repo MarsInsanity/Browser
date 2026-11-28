@@ -238,4 +238,78 @@ class SyncTest {
         assertEquals(null, sync.replacing(old, fresh.copy(uid = "uid2")).clientId)
         assertEquals(null, sync.replacing(null, fresh).clientId)
     }
+
+    private fun zen(vararg records: String) = ZenSpaces.fromRecords(records.map { Json.parseToJsonElement(it).jsonObject })
+
+    private fun zenTab(id: String, url: String, extra: String = "") =
+        """{"id":"$id","kind":"tab","data":{"tabId":"$id","url":"$url","title":"$id","pinned":true,"workspaceUuid":"{aaaa}"$extra}}"""
+
+    @Test
+    fun importingZenSpacesAgainAddsOnlyWhatIsMissing() {
+        val records = arrayOf(
+            """{"id":"{aaaa}","kind":"space","data":{"uuid":"{aaaa}","name":"Work","icon":"W","children":["T1","F1","S1"]}}""",
+            """{"id":"E1","kind":"tab","data":{"tabId":"E1","url":"https://mail.example.com/","title":"Mail","essential":true,"pinned":true}}""",
+            zenTab("T1", "https://news.example.com/"),
+            """{"id":"F1","kind":"folder","data":{"folderId":"F1","name":"","workspaceUuid":"{aaaa}","children":["T2"]}}""",
+            zenTab("T2", "https://docs.example.com/", ",\"folderId\":\"F1\""),
+            """{"id":"S1","kind":"split","data":{"splitId":"S1","pinned":true,"tabs":["T3","T4"],"workspaceUuid":"{aaaa}"}}""",
+            zenTab("T3", "https://left.example.com/"),
+            zenTab("T4", "https://right.example.com/"),
+            """{"id":"layout","kind":"layout","data":{"spaces":["{aaaa}"],"essentials":{"default":["E1"]}}}""",
+        )
+        val sync = app.sync
+        val store = app.store
+        sync.keepZenSpaces(zen(*records))
+        assertEquals(5, sync.importZenSpaces())
+        val space = store.current.space(sync.prefs.value.importedSpaces["{aaaa}"])!!
+        fun tabs() = store.current.tabsIn(space.id)
+        fun folders() = store.current.folders.filter { it.spaceId == space.id }
+        assertEquals(1, folders().size)
+
+        // The pages were used: the pin and a saved tab left their home pages; a page is open in an ordinary tab.
+        val mail = tabs().first { it.kind == TabKind.PIN && it.homeUrl == "https://mail.example.com/" }
+        store.updateTab(mail.id) { it.copy(url = "https://mail.example.com/inbox") }
+        val news = tabs().first { it.homeUrl == "https://news.example.com/" }
+        store.updateTab(news.id) { it.copy(url = "https://news.example.com/today") }
+        store.openTab(space.id, "https://new.example.com/", TabKind.TEMP)
+        // Zen gained a pinned tab on that page.
+        sync.keepZenSpaces(zen(*records, zenTab("T5", "https://new.example.com/")))
+        assertEquals("only the new pinned tab", 1, sync.importZenSpaces())
+        assertEquals(1, tabs().count { it.kind == TabKind.PIN })
+        assertEquals(1, tabs().count { it.kind == TabKind.SAVED && it.url == "https://new.example.com/" })
+        assertEquals("the blank-named folder isn't made again", 1, folders().size)
+
+        // The folder is deleted (its tab moves out): importing again doesn't bring it back empty.
+        store.deleteFolder(folders().single().id)
+        assertEquals(0, sync.importZenSpaces())
+        assertEquals(0, folders().size)
+    }
+
+    @Test
+    fun importingBookmarksAgainFillsTheSameFolder() {
+        val sync = app.sync
+        val store = app.store
+        val space = store.current.orderedSpaces().first { !it.isPrivate }
+        fun toolbar(vararg urls: String) = BookmarkNode(
+            BookmarkNode.ROOT, BookmarkType.FOLDER, null, null, null,
+            listOf(
+                BookmarkNode(
+                    BookmarkNode.TOOLBAR, BookmarkType.FOLDER, "Bookmarks Toolbar", null, BookmarkNode.ROOT,
+                    urls.mapIndexed { i, u -> BookmarkNode("bmk00000000$i", BookmarkType.BOOKMARK, "B$i", u, BookmarkNode.TOOLBAR) },
+                ),
+            ),
+        )
+        fun zenFolders() = store.current.folders.filter { it.spaceId == space.id && it.name == "Zen Bookmarks" }
+        sync.keepBookmarks(toolbar())
+        assertEquals(0, sync.importBookmarks(space.id))
+        assertEquals("no bookmarks: no empty folder", 0, zenFolders().size)
+
+        sync.keepBookmarks(toolbar("https://a.example.com/", "https://b.example.com/"))
+        assertEquals(2, sync.importBookmarks(space.id))
+        sync.keepBookmarks(toolbar("https://a.example.com/", "https://b.example.com/", "https://c.example.com/"))
+        assertEquals(1, sync.importBookmarks(space.id))
+        assertEquals(1, zenFolders().size)
+        assertEquals(1, store.current.folders.count { it.spaceId == space.id && it.name == "Bookmarks Toolbar" })
+        assertEquals(3, store.current.tabs.count { it.spaceId == space.id && it.kind == TabKind.SAVED && it.url.contains(".example.com/") && it.folderId != null })
+    }
 }
