@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -135,6 +136,9 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
     Spacer(Modifier.height(12.dp))
     // Ads and trackers
     val enabled = remember(refresh, url) { c.siteBlockingEnabled() }
+    // With the Space (or the default) set to Off, a site can't be turned on: say so instead of a switch that snaps back.
+    val space = c.store.current.space(tab?.spaceId) ?: c.currentSpace()
+    val blocksNothing = (space.settings.blocking ?: c.app.settings.current.blocking) == app.strata.browser.model.BlockingLevel.OFF
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -142,14 +146,26 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
         Icon(Icons.Rounded.Shield, null, tint = if (enabled) colors.accent else MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(if (enabled) "Blocking on $host" else "Allowed on $host", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                if (enabled) "${session.blocked} ads and trackers blocked · ${c.engine.levelFor(session.tabId, url).name.lowercase().replaceFirstChar { it.uppercase() }}"
+                if (blocksNothing) "This Space blocks nothing" else if (enabled) "Blocking on $host" else "Allowed on $host",
+                fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                if (blocksNothing) "Ads and trackers are allowed on every site in ${space.name}"
+                else if (enabled) "${session.blocked} ads and trackers blocked · ${c.engine.levelFor(session.tabId, url).name.lowercase().replaceFirstChar { it.uppercase() }}"
                 else "Ads and trackers are allowed on this site",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(enabled, { c.toggleSiteBlocking(); refresh++ })
+        if (blocksNothing) {
+            // The Space's own level is in its Studio; the default one in Settings.
+            TextButton({
+                c.siteControls = false
+                if (space.settings.blocking != null) c.studioSpaceId = space.id else c.activity?.openSettings()
+            }) { Text("Change") }
+        } else {
+            Switch(enabled, { c.toggleSiteBlocking(); refresh++ })
+        }
     }
     Spacer(Modifier.height(10.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -21,6 +21,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.data.PinLayout
 import app.strata.browser.engine.BrowserWebView
 import app.strata.browser.input.Shortcuts
+import app.strata.browser.model.BlockingLevel
 import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.BrowserScreen
@@ -698,5 +699,26 @@ class ParityTest {
         compose.waitForIdle()
         val made = store.current.spaces.single { it.id !in before }
         assertEquals("Space ${before.size - store.current.spaces.count { it.isPrivate } + 1}", made.name)
+    }
+
+    @Test
+    fun siteControlsSayWhenTheSpaceBlocksNothing() {
+        val store = app.store
+        val space = store.createSpace("No blocking", "🚫", store.current.spaces.first().theme)
+        store.setSpaceBlocking(space.id, BlockingLevel.OFF)
+        val c = WindowController(app, "parity-blocks-nothing")
+        c.switchSpace(space.id)
+        val tab = store.openTab(space.id, "https://news.test/", TabKind.TEMP, title = "News")
+        c.select(tab.id)
+        c.engine.session(tab.id).url = "https://news.test/"
+        c.siteControls = true
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithText("This Space blocks nothing").assertExists()
+        compose.onAllNodesWithText("Allowed on news.test").assertCountEquals(0)
+        // No switch to flip, so no hidden per-site override is left behind.
+        compose.onNodeWithText("Change").performClick()
+        compose.waitForIdle()
+        assertEquals(space.id, c.studioSpaceId)
+        assertNull(app.history.siteSettings(space.storageId, "news.test")["blocking"])
     }
 }
