@@ -739,4 +739,32 @@ class SiteCompatTest {
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
     }
+
+    @Test
+    fun popUpsWithoutATapAreBlockedAndReportedUnlessTheSiteIsAllowed() {
+        val host = TestHost("popups-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://bank.example/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val s = app.engine.session(tab.id)
+        s.url = "https://bank.example/"
+        val wv = s.webView!!
+        assertEquals("pop-ups reach the browser, which decides", true, wv.settings.javaScriptCanOpenWindowsAutomatically)
+        val chrome = shadowOf(wv).webChromeClient
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        fun open(gesture: Boolean) = chrome.onCreateWindow(wv, true, gesture, android.os.Message.obtain(main, 0, wv.WebViewTransport()))
+        // A 3-D Secure pop-up opened after a slow request (no tap any more): blocked, and said so.
+        assertEquals(false, open(gesture = false))
+        assertEquals(true, s.popupBlocked)
+        // Site Controls' Allow: pop-ups for the site, and the page retries.
+        WindowController(app, "popups-controller").allowPopups(tab.id)
+        assertEquals("allow", app.history.siteSettings(space.storageId, "bank.example")["popups"])
+        assertEquals(true, open(gesture = false))
+        s.resetForNavigation("https://bank.example/next")
+        assertEquals(false, s.popupBlocked)
+        app.store.current.tabs.filter { it.openerId == tab.id }.forEach { app.engine.close(it.id) }
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
 }

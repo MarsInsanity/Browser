@@ -69,6 +69,8 @@ class TabSession(val tabId: String) {
     var media by mutableStateOf(MediaState())
     var find by mutableStateOf<FindState?>(null)
     var hoverUrl by mutableStateOf<String?>(null)
+    /** The page tried to open a pop-up without a tap and it was blocked (Site Controls offers Allow). */
+    var popupBlocked by mutableStateOf(false)
     var error by mutableStateOf<PageError?>(null)
     private var pendingPrompt by mutableStateOf<PagePrompt?>(null)
     /**
@@ -148,6 +150,7 @@ class TabSession(val tabId: String) {
         themeColor = null
         media = MediaState()
         hoverUrl = null
+        popupBlocked = false
         jsDialogs = 0
         dialogsSuppressed = false
         downloadsThisPage = 0

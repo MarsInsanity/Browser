@@ -72,4 +72,16 @@ class SiteCompatUiTest {
         compose.setContent { PagePromptDialog(PagePrompt.ExternalApp("tel:+1900555", "Phone") {}) }
         compose.onNodeWithText("This page wants to call +1900555.").assertExists()
     }
+
+    @Test
+    fun siteControlsOfferToAllowABlockedPopUp() {
+        val (c, id) = window("https://bank.example/pay")
+        c.engine.session(id).popupBlocked = true
+        c.siteControls = true
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithText("Pop-up blocked").assertExists()
+        compose.onNodeWithText("Allow").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals("allow", c.app.history.siteSettings(c.currentSpace().storageId, "bank.example")["popups"])
+    }
 }

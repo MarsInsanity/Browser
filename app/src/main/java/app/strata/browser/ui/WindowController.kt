@@ -748,6 +748,15 @@ class WindowController(val app: StrataApp, val windowId: String) {
         engine.reload(id)
     }
 
+    /** Site Controls' "Allow" for a blocked pop-up: pop-ups are allowed for the site, and the page reloads to retry. */
+    fun allowPopups(tabId: String) {
+        val s = engine.session(tabId)
+        val host = Urls.host(s.url) ?: return
+        val space = store.current.space(store.current.tab(tabId)?.spaceId) ?: currentSpace()
+        app.history.setSiteSetting(space.storageId, host, "popups", "allow")
+        engine.reload(tabId)
+    }
+
     fun clearSiteData() {
         val s = focusedSession() ?: return
         val host = Urls.host(s.url) ?: return

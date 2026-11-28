@@ -371,7 +371,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             builtInZoomControls = true
             displayZoomControls = false
             setSupportMultipleWindows(true)
-            javaScriptCanOpenWindowsAutomatically = false
+            // Pop-ups reach onCreateWindow, which blocks those without a tap unless the site is allowed
+            // them (with this off, Blink blocked them before the per-site setting could apply).
+            javaScriptCanOpenWindowsAutomatically = true
             allowFileAccess = false
             allowContentAccess = true
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
@@ -1398,7 +1400,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             if (!isUserGesture) {
                 val site = Urls.host(s.url)
                 val allowed = site != null && app.history.siteSettings(space.storageId, site)["popups"] == "allow"
-                if (!allowed) return false
+                if (!allowed) {
+                    s.popupBlocked = true
+                    return false
+                }
             }
             val tab = app.store.openTab(space.id, Urls.NEW_TAB, TabKind.TEMP, openerId = app.store.current.tab(s.tabId)?.id)
             val ns = session(tab.id)

@@ -113,6 +113,22 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
         Tile(Icons.Rounded.PushPin, if (tab?.kind == TabKind.PIN) "Unpin" else "Pin Tab", Modifier.weight(1f)) { tab?.let { c.togglePin(it.id) }; c.siteControls = false }
         Tile(Icons.Rounded.Search, "Find", Modifier.weight(1f)) { c.siteControls = false; c.openFind() }
     }
+    if (session.popupBlocked) {
+        // A pop-up the page opened without a tap was blocked: allow them for the site and retry.
+        Spacer(Modifier.height(12.dp))
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.errorContainer).padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Block, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+            Spacer(Modifier.width(10.dp))
+            Text("Pop-up blocked", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = MaterialTheme.colorScheme.onErrorContainer)
+            Text(
+                "Allow", color = MaterialTheme.colorScheme.primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).browserClickable({ c.siteControls = false; c.allowPopups(session.tabId) }).padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
+    }
     Spacer(Modifier.height(12.dp))
     // Ads and trackers
     val enabled = remember(refresh, url) { c.siteBlockingEnabled() }
@@ -168,6 +184,13 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
         ActionRow(Icons.Rounded.AppShortcut, "Add to Home Screen") { c.siteControls = false; c.activity?.addToHomeScreen(session) }
     }
     SitePermissions(c, session)
+}
+
+/** The dot on Page Actions while something waits there (a blocked pop-up). */
+@Composable
+fun PageActionsBadge(session: app.strata.browser.engine.TabSession?, modifier: Modifier = Modifier) {
+    if (session?.popupBlocked != true) return
+    Box(modifier.size(7.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.error))
 }
 
 @Composable

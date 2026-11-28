@@ -160,7 +160,10 @@ private fun NavStrip(c: WindowController) {
                 Text("${s.blocked}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-        ChromeButton(Icons.Rounded.MoreHoriz, "Page actions", { c.siteControls = true }, enabled = s != null)
+        Box {
+            ChromeButton(Icons.Rounded.MoreHoriz, "Page actions", { c.siteControls = true }, enabled = s != null)
+            app.strata.browser.ui.site.PageActionsBadge(s, Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp))
+        }
     }
 }
 
