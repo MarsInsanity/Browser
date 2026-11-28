@@ -88,6 +88,20 @@ class BlockingTest {
     }
 
     @Test
+    fun reloadingAfterTheSiteSwitchUsesTheNewLevel() {
+        val (s, _) = openPage("https://reload.test/a", "blocking-reload")
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        org.junit.Assert.assertNotEquals(BlockingLevel.OFF, s.levelCache)
+        // Site Controls: "Allow on this site", then reload.
+        app.history.setSiteSetting(space.storageId, "reload.test", "blocking", "off")
+        app.engine.reload(s.tabId)
+        assertEquals(BlockingLevel.OFF, s.levelCache)
+        app.history.setSiteSetting(space.storageId, "reload.test", "blocking", null)
+        app.engine.reload(s.tabId)
+        org.junit.Assert.assertNotEquals(BlockingLevel.OFF, s.levelCache)
+    }
+
+    @Test
     fun aNewDocumentIsMatchedAgainstItselfFromItsFirstRequest() {
         val (s, wv) = openPage("https://news.test/", "blocking-context")
         val client = shadowOf(wv).webViewClient

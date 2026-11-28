@@ -829,6 +829,17 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
         s.error = null
         if (bypassCache) wv.clearCache(false)
+        reloadDocument(s, wv)
+    }
+
+    /**
+     * A reload starts a new document: register its scriptlets for the current level and lists
+     * first (the Site Controls blocking switch and list updates reload to apply), as for any navigation.
+     */
+    private fun reloadDocument(s: TabSession, wv: WebView) {
+        val u = wv.url ?: s.url
+        s.levelCache = levelFor(s.tabId, u)
+        prepareScriptlets(s, u)
         wv.reload()
     }
 
@@ -934,7 +945,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val original = runCatching { wv.copyBackForwardList().currentItem?.originalUrl }.getOrNull()
         var target = original?.takeIf { Urls.isHttp(it) && Urls.sameSite(it, current) } ?: current
         if (desktop) target = desktopAddress(target)
-        if (target != current) load(s, target) else wv.reload()
+        if (target != current) load(s, target) else reloadDocument(s, wv)
     }
 
     /** The window changed between phone and wide sizes: update the tabs it shows. */
@@ -950,7 +961,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val host = Urls.host(s.url)
         if (space != null && host != null) app.history.setSiteSetting(space.storageId, host, "desktop", if (s.desktop) "on" else "off")
         UserAgents.apply(wv, s.desktop, hostFor(s)?.isCompact == true, s.compatIdentity)
-        wv.reload()
+        reloadDocument(s, wv)
     }
 
     // ---- Unload / close -------------------------------------------------------------------
