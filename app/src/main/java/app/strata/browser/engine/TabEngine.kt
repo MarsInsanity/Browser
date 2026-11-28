@@ -1106,6 +1106,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
         override fun onUserInput() {
             s.freshPopup = null
+            // As in Chrome, interacting with the page lets its next download through without asking.
+            s.downloadsThisPage = 0
             app.store.touchTab(s.tabId)
         }
 
