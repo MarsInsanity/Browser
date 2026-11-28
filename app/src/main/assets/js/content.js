@@ -483,24 +483,84 @@
       return nodes;
     };
 
+    // A rule that is one plain CSS selector (with a :style() or nothing) goes into the style sheet,
+    // from document start. The others mark the nodes they match with random per-page attributes
+    // that the sheet styles. Each pass recomputes every rule's matches and unmarks the nodes that
+    // stopped matching (a recycled feed cell); a page writing an element's style can't undo a mark.
+    const token = () => { let t = ''; for (let i = 0; i < 10; i++) t += String.fromCharCode(97 + Math.floor(Math.random() * 26)); return t; };
+    // :not() of two different ids excludes no element: it only raises the rule's specificity, so
+    // the page's own rules don't outrank it (the inline styles used before outranked them too).
+    const strong = ':not(#' + token() + '#' + token() + ')';
+    const ruleOf = (sel, decl) => (/[{}]/.test(sel + decl) ? null : sel + '{' + decl + '}');
+    const hideAttr = token();
+    const css = [ruleOf('[' + hideAttr + ']' + strong, 'display:none!important')];
+    const styleAttrs = new Map();
+    const dynamic = [];
+    for (const rule of rules) {
+      const a = rule.action;
+      const only = rule.selector.length === 1 && rule.selector[0].type === 'css-selector' ? rule.selector[0].arg : null;
+      if (only !== null && (!a || a.type === 'style')) {
+        const decl = a ? a.arg : 'display:none!important';
+        css.push(ruleOf(only, decl));
+        if (only.indexOf('::') < 0) css.push(ruleOf(':is(' + only + ')' + strong, decl));
+        continue;
+      }
+      if (a && a.type === 'style') {
+        const at = token();
+        const r = ruleOf('[' + at + ']' + strong, a.arg);
+        if (!r) continue;
+        css.push(r);
+        styleAttrs.set(rule, at);
+      }
+      dynamic.push(rule);
+    }
+    hideSheet().add(css.filter(Boolean));
+    if (!dynamic.length) return;
+
+    let hidden = new Set();
+    const styled = new Map();
+    const stripped = new WeakMap(); // node -> the :remove-attr() / :remove-class() actions it got
+    const mark = (n, at) => { if (!n.hasAttribute(at)) n.setAttribute(at, ''); };
+    const strip = (n, a) => {
+      try {
+        if (a.type === 'remove-attr') { if (n.hasAttribute(a.arg)) n.removeAttribute(a.arg); }
+        else if (n.classList.contains(a.arg)) n.classList.remove(a.arg);
+      } catch (e) {}
+    };
     const apply = () => {
       texts = new Map();
-      for (const rule of rules) {
-        const nodes = run(rule.selector);
-        if (!nodes) continue;
-        const action = rule.action;
-        for (const n of nodes) {
-          if (n.__strataDone) continue;
-          n.__strataDone = true;
-          if (!action) n.style.setProperty('display', 'none', 'important');
-          else if (action.type === 'remove') n.remove();
-          else if (action.type === 'style') n.style.cssText += ';' + action.arg;
-          else if (action.type === 'remove-attr') n.removeAttribute(action.arg);
-          else if (action.type === 'remove-class') n.classList.remove(action.arg);
+      const hiding = new Set();
+      for (const rule of dynamic) {
+        const nodes = run(rule.selector) || new Set();
+        const a = rule.action;
+        if (!a) {
+          nodes.forEach((n) => hiding.add(n));
+        } else if (a.type === 'style') {
+          const at = styleAttrs.get(rule);
+          for (const n of nodes) mark(n, at);
+          for (const n of styled.get(rule) || []) if (!nodes.has(n)) n.removeAttribute(at);
+          styled.set(rule, nodes);
+        } else if (a.type === 'remove') {
+          for (const n of nodes) n.remove();
+        } else if (a.type === 'remove-attr' || a.type === 'remove-class') {
+          for (const n of nodes) {
+            const got = stripped.get(n) || [];
+            if (!got.includes(a)) { got.push(a); stripped.set(n, got); }
+            strip(n, a);
+          }
         }
       }
+      for (const n of hiding) mark(n, hideAttr);
+      for (const n of hidden) if (!hiding.has(n)) n.removeAttribute(hideAttr);
+      hidden = hiding;
       texts = new Map();
     };
+    const watched = new Set();
+    for (const rule of dynamic) {
+      const a = rule.action;
+      if (a && a.type === 'remove-attr') watched.add(a.arg);
+      else if (a && a.type === 'remove-class') watched.add('class');
+    }
 
     let queued = false;
     const schedule = () => {
@@ -514,6 +574,15 @@
       // Only additions can bring new matches; removals include our own :remove() actions.
       new MutationObserver((records) => { if (records.some((r) => r.addedNodes.length)) schedule(); })
         .observe(document.documentElement, { childList: true, subtree: true });
+      // A page putting a removed attribute or class back (a paywall blur re-added on scroll)
+      // loses it again at once.
+      if (watched.size) {
+        try {
+          new MutationObserver((records) => {
+            for (const r of records) for (const a of stripped.get(r.target) || []) strip(r.target, a);
+          }).observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: [...watched] });
+        } catch (e) {}
+      }
     };
     // content.js can also run after parsing (the evaluateJavascript fallback of old WebViews).
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
