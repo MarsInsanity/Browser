@@ -194,7 +194,8 @@ fun SplitView(c: WindowController, group: SplitGroup, modifier: Modifier = Modif
     val density = LocalDensity.current
     BoxWithConstraints(modifier) {
         val total = constraints.maxWidth.toFloat()
-        var weights by remember(group.id, group.tabIds) { mutableStateOf(group.weights.ifEmpty { List(group.tabIds.size) { 1f } }) }
+        val weightsState = remember(group.id, group.tabIds) { mutableStateOf(group.weights.ifEmpty { List(group.tabIds.size) { 1f } }) }
+        var weights by weightsState
         Row(Modifier.fillMaxSize()) {
             group.tabIds.forEachIndexed { i, id ->
                 val isFocused = id == focused
@@ -219,7 +220,8 @@ fun SplitView(c: WindowController, group: SplitGroup, modifier: Modifier = Modif
                             .fillMaxHeight()
                             .hoverable(hover)
                             .pointerHoverIcon(PointerIcon(android.view.PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW))
-                            .pointerInput(group.id, i) {
+                            // Keyed on what it reads, so it never drags a stale copy (as the sidebar handle once did).
+                            .pointerInput(group.id, i, weightsState, total) {
                                 detectHorizontalDragGestures(onDragEnd = { c.store.setSplitWeights(group.id, weights) }) { change, dx ->
                                     change.consume()
                                     val sum = weights.sum()

@@ -21,7 +21,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Keep Loaded [4.8] | ✅ | Exempt from memory unloading. |
 | Clear / Clear All with undo [4.8] | ✅ | |
 | Drag and drop reordering [4.10] | 🟡 | Long-press-drag (touch) or press-drag (mouse): reorder tabs and folders, move across the divider, file into folders, drop on a tab to make a folder, drop on the pins to pin. Drag a tab onto the page opens Split View. Pins reorder via Move Left/Right. Dragging onto the Space picker ⏳. |
-| Multi-select batch actions | ⏳ | |
+| Multi-select batch actions | ✅ | Keyboard and mouse: Ctrl/Cmd-click toggles, Shift-click picks a range; right-click a picked tab for Split View (2–4), Pin, Move to Space, Close or Delete; Ctrl+W closes them, Esc clears. |
 
 ## Chrome and layout
 

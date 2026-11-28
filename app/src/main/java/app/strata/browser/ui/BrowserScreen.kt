@@ -24,6 +24,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
+import kotlin.math.roundToInt
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -154,15 +158,10 @@ private fun WideLayout(c: WindowController, width: Dp) {
     val b = metrics.border
     val (topInset, bottomInset, keyboard) = app.strata.browser.ui.theme.windowChromeInsets(c.floatingWindow)
     Box(Modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-        // Hiding the sidebar slides it away while the page widens; docking slides it back in.
-        val dockEnter = androidx.compose.animation.expandHorizontally(tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing), expandFrom = if (left) Alignment.Start else Alignment.End) +
-            slideInHorizontally(tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { if (left) -it else it } + fadeIn(tween(200))
-        val dockExit = androidx.compose.animation.shrinkHorizontally(tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing), shrinkTowards = if (left) Alignment.Start else Alignment.End) +
-            slideOutHorizontally(tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { if (left) -it else it } + fadeOut(tween(180))
         val startPad by androidx.compose.animation.core.animateDpAsState(if (docked && left) 0.dp else b, tween(240), label = "start")
         val endPad by androidx.compose.animation.core.animateDpAsState(if (docked && !left) 0.dp else b, tween(240), label = "end")
         Row(Modifier.fillMaxSize()) {
-            AnimatedVisibility(docked && left, enter = dockEnter, exit = dockExit) { SidebarWithHandle(c, sidebarWidth, left) }
+            if (left) DockedSidebar(c, docked, sidebarWidth, left = true)
             val pageShape = RoundedCornerShape(if (b > 0.dp) metrics.pageCorner else 0.dp)
             Box(
                 Modifier
@@ -176,7 +175,7 @@ private fun WideLayout(c: WindowController, width: Dp) {
             ) {
                 PageArea(c, Modifier.fillMaxSize())
             }
-            AnimatedVisibility(docked && !left, enter = dockEnter, exit = dockExit) { SidebarWithHandle(c, sidebarWidth, left) }
+            if (!left) DockedSidebar(c, docked, sidebarWidth, left = false)
         }
         if (!docked) {
             val edge = if (left) Alignment.CenterStart else Alignment.CenterEnd
@@ -274,10 +273,42 @@ private fun SidebarRevealHandle(c: WindowController, left: Boolean, modifier: Mo
     }
 }
 
+/**
+ * The docked sidebar. Hiding it slides it away (narrowing to nothing, fading) while the page
+ * widens; docking slides it back. Done by hand rather than with AnimatedVisibility, which sends
+ * every size change of its content through a size animation: dragging the resize handle then
+ * lagged further and further behind the pointer, and the page only caught up after the drag.
+ */
+@Composable
+private fun DockedSidebar(c: WindowController, visible: Boolean, width: Dp, left: Boolean) {
+    val shown by androidx.compose.animation.core.animateFloatAsState(
+        if (visible) 1f else 0f,
+        tween(if (visible) 260 else 240, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        label = "dock",
+    )
+    if (!visible && shown == 0f) return
+    Box(
+        Modifier
+            .fillMaxHeight()
+            .clipToBounds()
+            .layout { measurable, constraints ->
+                // Full width while shown, so a resize reaches the layout in the same frame.
+                val placeable = measurable.measure(constraints.copy(minWidth = 0))
+                val w = (placeable.width * shown).roundToInt()
+                layout(w, placeable.height) { placeable.placeRelative(if (left) w - placeable.width else 0, 0) }
+            }
+            .graphicsLayer { alpha = shown.coerceIn(0f, 1f) },
+    ) { SidebarWithHandle(c, width, left) }
+}
+
 @Composable
 private fun SidebarWithHandle(c: WindowController, width: Dp, left: Boolean) {
     val density = LocalDensity.current
-    var dragWidth by remember(width) { mutableFloatStateOf(width.value) }
+    // A new state each time the saved width changes (after every resize), so the gesture below is
+    // keyed on it: a detector holding the previous one moved nothing on screen until the drag
+    // ended, then jumped to the end size.
+    val widthState = remember(width) { mutableFloatStateOf(width.value) }
+    var dragWidth by widthState
     Box(Modifier.width(dragWidth.dp).fillMaxHeight()) {
         Sidebar(c, Modifier.fillMaxSize())
         Box(
@@ -286,7 +317,7 @@ private fun SidebarWithHandle(c: WindowController, width: Dp, left: Boolean) {
                 .width(10.dp)
                 .fillMaxHeight()
                 .pointerHoverIcon(PointerIcon(android.view.PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW))
-                .pointerInput(left) {
+                .pointerInput(left, widthState, density) {
                     detectHorizontalDragGestures(
                         onDragEnd = { c.app.settings.update { it.copy(sidebarWidthDp = dragWidth.toInt().coerceIn(164, 380)) } },
                     ) { change, dx ->

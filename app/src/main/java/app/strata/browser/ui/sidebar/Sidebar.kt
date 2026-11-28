@@ -529,7 +529,14 @@ private fun PinTile(c: WindowController, tab: Tab, selected: Boolean, modifier: 
             )
             .then(if (selected && settings.accentOutlineSelected) Modifier.border(1.dp, colors.accent, shape) else Modifier)
             .hoverable(hover)
-            .browserClickable({ c.select(tab.id) }, onContextMenu = { menu = true }, onMiddleClick = { c.close(tab.id) }, label = tab.displayTitle)
+            .then(if (tab.id in c.multiSelection) Modifier.background(colors.accent.copy(alpha = 0.22f)).border(1.5.dp, colors.accent, shape) else Modifier)
+            .browserClickable(
+                { c.select(tab.id) },
+                onContextMenu = { if (tab.id !in c.multiSelection) c.clearMultiSelection(); menu = true },
+                onMiddleClick = { c.close(tab.id) },
+                label = tab.displayTitle,
+                onModifiedClick = { mods -> c.modifiedClick(tab.id, mods) },
+            )
             .alpha(if (!selected && settings.dimUnloadedTabs && !session.loaded) 0.6f else 1f),
         contentAlignment = Alignment.Center,
     ) {
@@ -597,6 +604,7 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
     var menuX by remember { mutableStateOf(0f) }
     val density = LocalDensity.current
     val paper = selected && settings.selectedTabStyle == SelectedTabStyle.WHITE
+    val picked = tab.id in c.multiSelection
     val ink = if (paper) Ink.ink else colors.content
     val dim = !selected && settings.dimUnloadedTabs && !session.loaded && tab.kind != TabKind.TEMP
     val shape = RoundedCornerShape(if (depth == 0 && !inSplit) m.rowCorner else m.nestedCorner)
@@ -607,12 +615,15 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
                 .height(m.rowHeight)
                 .clip(shape)
                 .background(rowBackground(selected, hovered))
+                // Picked with Ctrl/Shift-click for a multi-tab action.
+                .then(if (picked) Modifier.background(colors.accent.copy(alpha = if (selected) 0.16f else 0.24f)).border(1.5.dp, colors.accent, shape) else Modifier)
                 .then(if (selected && settings.accentOutlineSelected) Modifier.border(1.dp, colors.accent, shape) else Modifier)
                 .then(if (focusedInSplit) Modifier.border(2.dp, colors.accent.copy(alpha = 0.9f), shape) else Modifier)
                 .hoverable(hover)
                 .browserClickable(
                     onClick = { c.select(tab.id) },
-                    onContextMenu = { o -> menuX = o.x; menu = true },
+                    onContextMenu = { o -> if (tab.id !in c.multiSelection) c.clearMultiSelection(); menuX = o.x; menu = true },
+                    onModifiedClick = { mods -> c.modifiedClick(tab.id, mods) },
                     onMiddleClick = { c.close(tab.id) },
                     label = tab.displayTitle,
                     onDrag = drag,
@@ -877,9 +888,39 @@ fun MenuEntry(text: String, icon: ImageVector, danger: Boolean = false, onClick:
     )
 }
 
+/** Actions for several tabs picked with Ctrl/Cmd- or Shift-click. */
+@Composable
+private fun PickedTabsMenu(c: WindowController, onDismiss: () -> Unit) {
+    val n = c.multiSelection.size
+    var picker by remember { mutableStateOf(false) }
+    val state = c.store.current
+    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
+        fun act(block: () -> Unit) = { onDismiss(); block() }
+        DropdownMenuItem(text = { Text("$n tabs selected", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }, onClick = {}, enabled = false)
+        if (n in 2..4) MenuEntry("Open in Split View", Icons.Rounded.VerticalSplit, onClick = act { c.splitPicked() })
+        MenuEntry("Pin $n Tabs", Icons.Rounded.PushPin, onClick = act { c.pinPicked() })
+        if (state.spaces.count { !it.isPrivate } > 1) MenuEntry("Move $n Tabs to Space…", Icons.Rounded.SwapHoriz, onClick = { picker = true })
+        MenuEntry("Clear Selection", Icons.Rounded.Deselect, onClick = act { c.clearMultiSelection() })
+        HorizontalDivider()
+        MenuEntry("Close $n Tabs", Icons.Rounded.Close, onClick = act { c.closePicked() })
+        MenuEntry("Delete $n Tabs", Icons.Rounded.Delete, danger = true, onClick = act { c.deletePicked() })
+    }
+    if (picker) {
+        PickerDialog(
+            "Move to Space",
+            state.orderedSpaces().filter { !it.isPrivate && it.id != c.currentSpace().id }.map { it.id to "${it.icon} ${it.name}".trim() },
+            onDismiss = { picker = false; onDismiss() },
+        ) { id -> c.movePickedToSpace(id) }
+    }
+}
+
 @Composable
 fun TabMenu(c: WindowController, tab: Tab, expanded: Boolean, onDismiss: () -> Unit) {
     if (!expanded) return
+    if (c.multiSelection.size > 1 && tab.id in c.multiSelection) {
+        PickedTabsMenu(c, onDismiss)
+        return
+    }
     val state = c.store.current
     val session = c.engine.session(tab.id)
     var picker by remember { mutableStateOf<String?>(null) }

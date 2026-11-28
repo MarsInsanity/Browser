@@ -1,5 +1,8 @@
 package app.strata.browser.ui
 
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -205,7 +208,102 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     // ---- Selection ------------------------------------------------------------------------
 
+    // ---- Multiple selection (Ctrl/Cmd- and Shift-click; keyboard and mouse only) ------------
+
+    /** Tabs picked together for one action; empty when none (a single tab is just "selected"). */
+    var multiSelection by mutableStateOf<Set<String>>(emptySet())
+        private set
+    private var selectionAnchor: String? = null
+
+    /** The current Space's tabs in sidebar order (pins, then rows; collapsed folders left out). */
+    fun visibleTabOrder(spaceId: String = currentSpace().id, s: SessionState = store.current): List<String> =
+        pins(spaceId, s).map { it.id } + sidebarItems(spaceId, s, savedCollapsed[spaceId] == true).flatMap { item ->
+            when (item) {
+                is SidebarItem.TabRow -> listOf(item.tab.id)
+                is SidebarItem.SplitRow -> item.tabs.map { it.id }
+                else -> emptyList()
+            }
+        }
+
+    /**
+     * Ctrl/Cmd-click adds or removes a tab (starting from the open one); Shift-click picks the
+     * range from the last one clicked. Returns false for a plain click.
+     */
+    fun modifiedClick(tabId: String, mods: androidx.compose.ui.input.pointer.PointerKeyboardModifiers): Boolean {
+        val toggle = mods.isCtrlPressed || mods.isMetaPressed
+        if (!toggle && !mods.isShiftPressed) return false
+        val space = store.current.tab(tabId)?.spaceId ?: return false
+        val open = selectedTabId(space)
+        val order = visibleTabOrder(space)
+        val next = if (mods.isShiftPressed) {
+            val anchor = selectionAnchor?.takeIf { it in order } ?: open?.takeIf { it in order } ?: tabId
+            val a = order.indexOf(anchor)
+            val b = order.indexOf(tabId)
+            selectionAnchor = anchor
+            val range = if (a < 0 || b < 0) setOf(tabId) else order.subList(minOf(a, b), maxOf(a, b) + 1).toSet()
+            if (toggle) multiSelection + range else range
+        } else {
+            val base = multiSelection.ifEmpty { setOfNotNull(open) }
+            selectionAnchor = tabId
+            if (tabId in base) base - tabId else base + tabId
+        }
+        multiSelection = if (next.size > 1) next else emptySet()
+        return true
+    }
+
+    fun clearMultiSelection() {
+        multiSelection = emptySet()
+        selectionAnchor = null
+    }
+
+    /** The picked tabs that still exist, in sidebar order. */
+    fun pickedTabs(): List<String> {
+        val s = store.current
+        val order = visibleTabOrder(currentSpace().id, s)
+        return (order.filter { it in multiSelection } + multiSelection.filter { it !in order }).filter { s.tab(it) != null }
+    }
+
+    fun closePicked() {
+        val ids = pickedTabs()
+        clearMultiSelection()
+        ids.forEach { close(it) }
+        notice = Notice("${ids.size} tabs closed")
+    }
+
+    fun deletePicked() {
+        val ids = pickedTabs()
+        clearMultiSelection()
+        val selected = selectedTabId()
+        ids.forEach { app.deleteTab(it) }
+        if (selected in ids) store.clearSelection(windowId, currentSpace().id)
+        notice = Notice("${ids.size} tabs deleted")
+    }
+
+    /** Split View holds up to four tabs. */
+    fun splitPicked() {
+        val ids = pickedTabs().take(4)
+        clearMultiSelection()
+        if (ids.size < 2) return
+        val group = store.createSplit(ids) ?: return
+        select(ids.first())
+        store.focusInSplit(group.id, ids.first())
+    }
+
+    fun pinPicked() {
+        val ids = pickedTabs()
+        clearMultiSelection()
+        ids.forEach { pin(it) }
+    }
+
+    fun movePickedToSpace(spaceId: String) {
+        val ids = pickedTabs()
+        clearMultiSelection()
+        ids.forEach { moveToSpace(it, spaceId) }
+    }
+
     fun select(tabId: String) {
+        // A plain click (or anything else that opens a tab) ends a multiple selection.
+        if (multiSelection.isNotEmpty()) clearMultiSelection()
         val tab = store.current.tab(tabId) ?: return
         store.selectTab(windowId, tabId)
         tab.splitGroupId?.let { store.focusInSplit(it, tabId) }
@@ -219,6 +317,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         if (s.space(spaceId) == null) return
         store.updateWindow(windowId) { it.copy(spaceId = spaceId) }
         utility = null
+        clearMultiSelection()
     }
 
     fun cycleSpace(delta: Int) {

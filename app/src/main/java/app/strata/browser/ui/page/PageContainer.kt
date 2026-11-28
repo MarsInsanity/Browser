@@ -20,6 +20,7 @@ class PageContainer(context: Context) : FrameLayout(context) {
     private var pageH = -1
     private var lastChangeAt = Long.MIN_VALUE / 2
     private var frozen = false
+    private var appliedAt = Long.MIN_VALUE / 2
     private var anchorEnd = false
     private var lastLeft = Int.MIN_VALUE
     private var lastRight = Int.MIN_VALUE
@@ -48,13 +49,23 @@ class PageContainer(context: Context) : FrameLayout(context) {
             // the next size straight away.)
             val burst = pageW > 0 && pageH > 0 && now - lastChangeAt < QUIET_MS
             lastChangeAt = now
-            if (burst || frozen) {
+            if ((burst || frozen) && now - appliedAt >= MAX_HOLD_MS) {
+                // A long drag still reflows the page now and then (a few times a second), so it
+                // doesn't look stuck until the pointer stops.
+                pageW = w
+                pageH = h
+                appliedAt = now
+                frozen = true
+                handler.removeCallbacks(settle)
+                handler.postDelayed(settle, QUIET_MS)
+            } else if (burst || frozen) {
                 frozen = true
                 handler.removeCallbacks(settle)
                 handler.postDelayed(settle, QUIET_MS)
             } else {
                 pageW = w
                 pageH = h
+                appliedAt = now
             }
         }
         val cw = MeasureSpec.makeMeasureSpec(pageW.coerceAtLeast(0), MeasureSpec.EXACTLY)
@@ -91,5 +102,6 @@ class PageContainer(context: Context) : FrameLayout(context) {
 
     companion object {
         const val QUIET_MS = 140L
+        const val MAX_HOLD_MS = 120L
     }
 }

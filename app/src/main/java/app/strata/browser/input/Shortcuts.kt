@@ -18,7 +18,8 @@ object Shortcuts {
         Binding("New Tab", KeyEvent.KEYCODE_T) { it.newTab() },
         Binding("New Window", KeyEvent.KEYCODE_N) { it.newWindow() },
         Binding("Private Browsing", KeyEvent.KEYCODE_N, shift = true) { it.togglePrivate() },
-        Binding("Close Tab", KeyEvent.KEYCODE_W) { it.closeFocused() },
+        // With several tabs picked (Ctrl/Shift-click), closes them all.
+        Binding("Close Tab", KeyEvent.KEYCODE_W) { if (it.multiSelection.size > 1) it.closePicked() else it.closeFocused() },
         Binding("Reopen Closed Tab", KeyEvent.KEYCODE_T, shift = true) { it.reopenClosed() },
         Binding("Open Location", KeyEvent.KEYCODE_L) { it.editAddress() },
         Binding("Command Palette", KeyEvent.KEYCODE_K) { it.paletteText = ""; it.palette = PaletteMode.EDIT },
@@ -79,6 +80,7 @@ object Shortcuts {
                 if (c.palette != null || c.peek != null || c.siteControls || c.findOpen || c.reader != null || c.utility != null || c.contextMenu != null) {
                     return c.handleBack()
                 }
+                if (c.multiSelection.isNotEmpty()) { c.clearMultiSelection(); return true }
                 if (c.focusedSession()?.loading == true) { c.stop(); return true }
                 return false
             }

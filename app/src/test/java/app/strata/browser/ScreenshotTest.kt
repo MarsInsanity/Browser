@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performTextReplacement
@@ -714,6 +715,88 @@ class ScreenshotTest {
         val space = c.currentSpace()
         org.junit.Assert.assertEquals("deny", c.app.history.siteSettings(space.storageId, "www.theverge.com")["camera"])
         compose.onNodeWithContentDescription("Camera: Block").assertExists()
+    }
+
+    @Test
+    fun sidebarFollowsTheResizeHandleWhileDragging() {
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        fun addressRight() = compose.onNodeWithContentDescription("Address").fetchSemanticsNode().boundsInRoot.right
+        fun pageCentre() = compose.onNodeWithText("Good morning").fetchSemanticsNode().boundsInRoot.center.x
+        val startWidth = c.app.settings.current.sidebarWidthDp
+        // Several resizes in a row: each must follow the pointer while dragging, not only the first
+        // (later ones used to change nothing until the drag ended, then jump).
+        repeat(3) { n ->
+            val pageBefore = pageCentre()
+            compose.onRoot().performMouseInput {
+                moveTo(androidx.compose.ui.geometry.Offset(addressRight() + 4f, 420f))
+                press()
+                repeat(6) { moveBy(androidx.compose.ui.geometry.Offset(5f, 0f)) }
+            }
+            compose.waitForIdle()
+            org.junit.Assert.assertEquals("drag ${n + 1}: page moved before letting go", pageBefore + 15f, pageCentre(), 3f)
+            compose.onRoot().performMouseInput { release() }
+            compose.waitForIdle()
+            org.junit.Assert.assertEquals((startWidth + 30 * (n + 1)).toFloat(), c.app.settings.current.sidebarWidthDp.toFloat(), 3f)
+        }
+    }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    private fun clickWith(key: androidx.compose.ui.input.key.Key, label: String) {
+        val b = compose.onAllNodesWithContentDescription(label).onFirst().fetchSemanticsNode().boundsInRoot
+        compose.onRoot().performMultiModalInput {
+            key { keyDown(key) }
+            mouse { moveTo(b.center); click(b.center) }
+            key { keyUp(key) }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun ctrlClickPicksTabsAndSplitsThem() {
+        val c = seeded()
+        val tabs = c.store.current.tabs
+        val verge = tabs.first { it.title == "The Verge" }
+        val kotlin = tabs.first { it.title == "Coroutines | Kotlin Documentation" }
+        compose.runOnUiThread { c.select(verge.id) }
+        compose.setContent { BrowserScreen(c) }
+        clickWith(androidx.compose.ui.input.key.Key.CtrlLeft, kotlin.displayTitle)
+        org.junit.Assert.assertEquals(setOf(verge.id, kotlin.id), c.multiSelection)
+        compose.onRoot().captureRoboImage("screenshots/wide-picked-tabs.png")
+        compose.onAllNodesWithContentDescription(kotlin.displayTitle).onFirst().performMouseInput { rightClick() }
+        compose.waitForIdle()
+        compose.onNodeWithText("2 tabs selected").assertExists()
+        compose.onNodeWithText("Open in Split View").performClick()
+        compose.waitForIdle()
+        val group = c.store.current.split(c.store.current.tab(verge.id)!!.splitGroupId)!!
+        org.junit.Assert.assertEquals(listOf(verge.id, kotlin.id).toSet(), group.tabIds.toSet())
+        org.junit.Assert.assertTrue(c.multiSelection.isEmpty())
+    }
+
+    @Test
+    fun shiftClickPicksARangeAndTheMenuClosesThem() {
+        val c = seeded()
+        val space = c.currentSpace()
+        val order = c.visibleTabOrder(space.id)
+        val pinsCount = c.pins(space.id).size
+        // Three rows in a row below the pins.
+        val first = order[pinsCount]
+        val third = order[pinsCount + 2]
+        compose.runOnUiThread { c.select(first) }
+        compose.setContent { BrowserScreen(c) }
+        clickWith(androidx.compose.ui.input.key.Key.ShiftLeft, c.store.current.tab(third)!!.displayTitle)
+        org.junit.Assert.assertEquals(order.subList(pinsCount, pinsCount + 3).toSet(), c.multiSelection)
+        // Esc lets go of them; a plain click does too.
+        compose.runOnUiThread { c.clearMultiSelection() }
+        clickWith(androidx.compose.ui.input.key.Key.ShiftLeft, c.store.current.tab(third)!!.displayTitle)
+        org.junit.Assert.assertEquals(3, c.multiSelection.size)
+        val picked = c.multiSelection
+        compose.onAllNodesWithContentDescription(c.store.current.tab(third)!!.displayTitle).onFirst().performMouseInput { rightClick() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete 3 Tabs").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertTrue(picked.none { c.store.current.tab(it) != null })
     }
 
     @Test

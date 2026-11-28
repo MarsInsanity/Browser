@@ -1,5 +1,8 @@
 package app.strata.browser.ui.components
 
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -65,6 +68,8 @@ fun Modifier.browserClickable(
     onDoubleClick: (() -> Unit)? = null,
     label: String? = null,
     onDrag: DragHandler? = null,
+    /** A click with Ctrl, Meta or Shift held (keyboard and mouse): return true to handle it instead of [onClick]. */
+    onModifiedClick: ((androidx.compose.ui.input.pointer.PointerKeyboardModifiers) -> Boolean)? = null,
 ): Modifier = this
     .pointerHoverIcon(PointerIcon.Hand)
     .semantics {
@@ -80,11 +85,12 @@ fun Modifier.browserClickable(
         val middle = rememberUpdatedState(onMiddleClick)
         val double = rememberUpdatedState(onDoubleClick)
         val drag = rememberUpdatedState(onDrag)
+        val modified = rememberUpdatedState(onModifiedClick)
         val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
         Modifier.pointerInput(onContextMenu != null, onMiddleClick != null, onDoubleClick != null, onDrag != null) {
             // A touch hold that registered (ready to drag, or about to open the menu) is felt, so
             // it's clear when moving will drag rather than scroll the list.
-            gesture(click, menu, middle, double, drag) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) }
+            gesture(click, menu, middle, double, drag, modified) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) }
         }
     }
 
@@ -94,6 +100,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
     middleRef: androidx.compose.runtime.State<(() -> Unit)?>,
     doubleRef: androidx.compose.runtime.State<(() -> Unit)?>,
     dragRef: androidx.compose.runtime.State<DragHandler?>,
+    modifiedRef: androidx.compose.runtime.State<((androidx.compose.ui.input.pointer.PointerKeyboardModifiers) -> Boolean)?>,
     onLongPressed: () -> Unit,
 ) {
         val onClick: () -> Unit = { clickRef.value() }
@@ -108,6 +115,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
             // consumed and must not also trigger this element (e.g. a sheet's close-on-backdrop).
             val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Main)
             val event = currentEvent
+            val mods = event.keyboardModifiers
             if (event.buttons.isSecondaryPressed) {
                 down.consume()
                 onContextMenu?.invoke(down.position)
@@ -157,6 +165,9 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
                 PHASE_UP -> {
                     val change = up ?: return@awaitEachGesture
                     change.consume()
+                    if ((mods.isCtrlPressed || mods.isMetaPressed || mods.isShiftPressed) && modifiedRef.value?.invoke(mods) == true) {
+                        return@awaitEachGesture
+                    }
                     val now = change.uptimeMillis
                     if (onDoubleClick != null && now - lastTap < 300) {
                         lastTap = 0

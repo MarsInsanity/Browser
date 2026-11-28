@@ -117,6 +117,12 @@ Version = `0.1.<run number>`.
   `rememberUpdatedState`, keyed only on which handlers exist): keying it on the lambdas restarted it
   whenever a mouse hovered, which lost drags. Dragged sidebar rows are pinned in the list
   (`PinnableContainer`) so auto-scroll can't dispose them mid-drag.
+- A `pointerInput` gesture must be keyed on every state object it writes or reads (not just on
+  stable ids): the sidebar resize handle was keyed on `left` only, kept writing the width state from
+  before the last resize, and every resize after the first showed only its start and end.
+- Multiple selection (`WindowController.multiSelection`): Ctrl/Cmd-click toggles, Shift-click picks
+  a range in `visibleTabOrder`; `browserClickable(onModifiedClick)` passes the keyboard modifiers.
+  Right-clicking a picked tab opens `PickedTabsMenu`; Esc clears; Ctrl+W closes the picked tabs.
 - `browserClickable` ignores events a child consumed. Sheets close on a backdrop tap, so this is what
   keeps taps inside a sheet (or inside an embedded WebView) from closing it — don't loosen it.
 - Identity (`engine/UserAgents`) must look exactly like Google Chrome: brand list from Chromium's
