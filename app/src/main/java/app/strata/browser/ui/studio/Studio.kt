@@ -276,7 +276,17 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                             Text("Require fingerprint or screen lock", fontSize = 14.sp)
                             Text("Locks again when Strata goes to the background.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Switch(space.settings.lockWithBiometrics, { v -> strata.store.updateSpaceSettings(space.id) { it.copy(lockWithBiometrics = v) } })
+                        // The whole Sub-Space group locks together (one profile, one history).
+                        Switch(strata.lockRequired(space), { v ->
+                            strata.store.current.spaces.filter { it.storageId == space.storageId }.forEach { sp ->
+                                strata.store.updateSpaceSettings(sp.id) { it.copy(lockWithBiometrics = v) }
+                            }
+                        })
+                    }
+                    val group = strata.store.current.orderedSpaces().filter { it.id != space.id && it.storageId == space.storageId }
+                    if (group.isNotEmpty()) {
+                        Text("Also locks ${group.joinToString(", ") { it.name }}, which share${if (group.size == 1) "s" else ""} its sign-ins and history.",
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                     }
                     Spacer(Modifier.height(16.dp))
                     TextButton(onClick = { confirmClear = true }) { Text("Clear Website Data and History…") }

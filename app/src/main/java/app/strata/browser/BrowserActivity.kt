@@ -172,7 +172,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         )
         // The system keeps a screenshot of each task for Recents, on disk: none of a private or locked Space.
         lifecycleScope.launch {
-            app.store.state.map { s -> controller.currentSpace(s).let { it.isPrivate || it.settings.lockWithBiometrics } }
+            app.store.state.map { s -> controller.currentSpace(s).let { it.isPrivate || app.lockRequired(it, s) } }
                 .distinctUntilChanged().collect { hideFromRecents(it) }
         }
     }
@@ -293,7 +293,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         val current = if (::controller.isInitialized && controller.customTab == null) controller.currentSpace() else mainSpace
         // Not a Space locked with biometrics either, unless the user routes links there: another app's
         // link would ask to unlock, then load with that Space's cookies and go into its history.
-        val open = { sp: Space -> !sp.isPrivate && !sp.settings.lockWithBiometrics }
+        val open = { sp: Space -> !sp.isPrivate && !app.lockRequired(sp, s) }
         return routed ?: app.settings.current.openExternalInSpace?.let { s.space(it) } ?: current?.takeIf(open)
             ?: s.orderedSpaces().firstOrNull(open) ?: s.orderedSpaces().first { !it.isPrivate }
     }

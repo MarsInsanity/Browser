@@ -420,7 +420,7 @@ private fun TabUrlDialog(c: WindowController) {
 @Composable
 private fun LockedOverlay(c: WindowController) {
     val space = c.currentSpace()
-    if (!space.settings.lockWithBiometrics || space.id in c.app.unlockedSpaces) return
+    if (!c.app.isLocked(space)) return
     val colors = LocalSpaceColors.current
     androidx.compose.foundation.layout.Column(
         Modifier.fillMaxSize().background(colors.backgroundBrush()).browserClickable({}),
@@ -431,9 +431,9 @@ private fun LockedOverlay(c: WindowController) {
         Text("Space Locked", color = colors.content, style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
         Text("Unlock to view your tabs.", color = colors.contentSecondary, modifier = Modifier.padding(top = 4.dp, bottom = 20.dp))
         androidx.compose.material3.Button(onClick = {
-            c.activity?.authenticate("Unlock ${space.name}") { c.app.unlockedSpaces.add(space.id) }
+            c.activity?.authenticate("Unlock ${space.name}") { c.app.unlock(space) }
         }) { Text("Unlock ${space.name}") }
-        val other = c.store.current.orderedSpaces().firstOrNull { !it.isPrivate && it.id != space.id && !it.settings.lockWithBiometrics }
+        val other = c.store.current.orderedSpaces().firstOrNull { !it.isPrivate && it.id != space.id && !c.app.lockRequired(it) }
         if (other != null) TextButton(onClick = { c.switchSpace(other.id) }) { Text("Switch Space", color = colors.content) }
     }
 }

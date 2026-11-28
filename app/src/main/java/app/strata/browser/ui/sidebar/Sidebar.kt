@@ -578,7 +578,7 @@ private fun SpaceHeader(c: WindowController, space: Space, collapsed: Boolean) {
         }
         Spacer(Modifier.width(8.dp))
         Text(space.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (space.settings.lockWithBiometrics) Icon(Icons.Rounded.Lock, null, Modifier.size(14.dp), tint = colors.contentSecondary)
+        if (c.app.lockRequired(space)) Icon(Icons.Rounded.Lock, null, Modifier.size(14.dp), tint = colors.contentSecondary)
         Box {
             ChromeButton(Icons.Rounded.MoreHoriz, "Space actions", { menu = true }, size = 36.dp, iconSize = 18.dp)
             SpaceMenu(c, space, menu) { menu = false }

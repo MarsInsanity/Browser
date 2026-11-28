@@ -1,6 +1,7 @@
 package app.strata.browser
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -199,5 +200,42 @@ class ParityTest {
         compose.waitForIdle()
         assertEquals(b.id, c.focusedTabId())
         assertEquals("the page gets the tap too", PaletteMode.NEW_TAB, c.palette)
+    }
+
+    @Test
+    fun lockingASpaceLocksItsSubSpaces() {
+        val store = app.store
+        val primary = store.createSpace("Personal", "🔒", store.current.spaces.first().theme)
+        val sub = store.createSpace("Shopping", "🛍", store.current.spaces.first().theme, shareStorageWith = primary.id)
+        store.updateSpaceSettings(primary.id) { it.copy(lockWithBiometrics = true) }
+        assertTrue("a lock set on any member locks the group", app.isLocked(sub))
+        val c = WindowController(app, "parity-lock-group")
+        c.switchSpace(sub.id)
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithText("Space Locked").assertExists()
+        // One profile, one history: unlocking a member unlocks the group.
+        compose.runOnUiThread { app.unlock(primary) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Space Locked").assertDoesNotExist()
+    }
+
+    @Test
+    fun theStudioLockSwitchLocksAndUnlocksTheWholeGroup() {
+        val store = app.store
+        val primary = store.createSpace("Personal", "🔒", store.current.spaces.first().theme)
+        val sub = store.createSpace("Shopping", "🛍", store.current.spaces.first().theme, shareStorageWith = primary.id)
+        store.updateSpaceSettings(primary.id) { it.copy(lockWithBiometrics = true) }
+        app.unlock(primary)
+        val c = WindowController(app, "parity-lock-studio")
+        c.switchSpace(sub.id)
+        c.studioSpaceId = sub.id
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithText("Privacy").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Also locks Personal, which shares its sign-ins and history.").assertExists()
+        compose.onNode(androidx.compose.ui.test.isToggleable()).assertIsOn().performClick()
+        compose.waitForIdle()
+        assertTrue(store.current.spaces.filter { it.storageId == primary.storageId }.none { it.settings.lockWithBiometrics })
+        assertTrue(!app.lockRequired(primary) && !app.lockRequired(sub))
     }
 }

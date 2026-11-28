@@ -49,8 +49,23 @@ open class StrataApp : Application() {
     internal lateinit var processObserver: DefaultLifecycleObserver
         private set
 
-    /** Locked Spaces unlocked during this foreground session; cleared when the app leaves. */
+    /**
+     * Storage ids of the locked Spaces unlocked during this foreground session; cleared when the app
+     * leaves. Unlocking one member of a Sub-Space group unlocks the group (one profile, one history).
+     */
     val unlockedSpaces = androidx.compose.runtime.mutableStateListOf<String>()
+
+    /** A lock covers the whole Sub-Space group: set on any member, it locks every member. */
+    fun lockRequired(space: Space, s: app.strata.browser.model.SessionState = store.current): Boolean =
+        !space.isPrivate && s.spaces.any { it.storageId == space.storageId && it.settings.lockWithBiometrics }
+
+    /** Locked and not unlocked since Strata last went to the background. */
+    fun isLocked(space: Space, s: app.strata.browser.model.SessionState = store.current): Boolean =
+        lockRequired(space, s) && space.storageId !in unlockedSpaces
+
+    fun unlock(space: Space) {
+        if (space.storageId !in unlockedSpaces) unlockedSpaces.add(space.storageId)
+    }
 
     override fun onCreate() {
         super.onCreate()
