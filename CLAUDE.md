@@ -108,6 +108,9 @@ Version = `0.1.<run number>`.
   and "This browser or app may not be secure". Google sign-in falls back to a Firefox identity once.
 - Don't add analytics or network calls beyond the page, filter list updates, search suggestions (opt-in)
   and sync.
+- A tab's blocking context (page URL, level, blocked count) switches on its main-frame request in
+  `TabEngine.intercept` (network thread), not in the posted page callbacks; every top-level navigation is
+  also matched as a document (`$document` rules and bare `||host^` rules block the page, as uBO does).
 - adblock-rust needs its `css-validation` feature: without it uBO procedural operators (`:has-text`,
   `:upward`, …) come out as plain CSS selectors. content.js writes one CSS rule per selector, because one
   unsupported selector in a grouped rule voids the whole group.
