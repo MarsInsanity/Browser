@@ -54,7 +54,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -74,6 +76,7 @@ import app.strata.browser.ui.theme.Palettes
 import app.strata.browser.ui.theme.isDark
 import app.strata.browser.ui.theme.SpaceThemes
 import app.strata.browser.ui.theme.backgroundBrush
+import kotlin.math.roundToInt
 
 private val EMOJI = listOf("🏠", "💼", "🎓", "🎨", "🧪", "🎮", "🎵", "📚", "✈️", "🛒", "💰", "📰", "🌿", "🔥", "⭐", "🌙", "☀️", "🚀", "❤️", "🐾", "☕", "🏋️", "🧘", "🍳", "🔒", "🧠", "💡", "📷", "🎬", "⚽", "🌊", "🏔️")
 
@@ -206,7 +209,7 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                     Label("More Customization")
                     SliderRow("Texture", theme.texture) { setTheme(theme.copy(texture = it)) }
                     SliderRow("Readability fade", theme.readabilityFade) { setTheme(theme.copy(readabilityFade = it)) }
-                    SliderRow("Gradient angle", theme.angle / 180f) { setTheme(theme.copy(angle = it * 180f)) }
+                    SliderRow("Gradient angle", theme.angle / 180f, "${theme.angle.roundToInt()}°") { setTheme(theme.copy(angle = it * 180f)) }
                     Text("Text", fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                         val opts = listOf<Pair<String, Boolean?>>("Automatic" to null, "Light" to true, "Dark" to false)
@@ -351,10 +354,10 @@ private fun IconCell(selected: Boolean, onClick: () -> Unit, content: @Composabl
 }
 
 @Composable
-private fun SliderRow(label: String, value: Float, onChange: (Float) -> Unit) {
+private fun SliderRow(label: String, value: Float, state: String = "${(value.coerceIn(0f, 1f) * 100).roundToInt()}%", onChange: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, fontSize = 14.sp, modifier = Modifier.width(140.dp))
-        Slider(value.coerceIn(0f, 1f), onChange, Modifier.weight(1f))
+        Slider(value.coerceIn(0f, 1f), onChange, Modifier.weight(1f).semantics { contentDescription = label; stateDescription = state })
     }
 }
 
@@ -374,11 +377,11 @@ fun ColorPicker(initial: Color, onPick: (Color) -> Unit) {
         }
         Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(Brush.horizontalGradient((0..6).map { Color(android.graphics.Color.HSVToColor(floatArrayOf(it * 60f, 1f, 1f))) })))
-        Slider(h / 360f, { h = it * 360f; emit() })
+        Slider(h / 360f, { h = it * 360f; emit() }, Modifier.semantics { contentDescription = "Hue"; stateDescription = "${h.roundToInt()}°" })
         Text("Saturation", fontSize = 12.sp)
-        Slider(s, { s = it; emit() })
+        Slider(s, { s = it; emit() }, Modifier.semantics { contentDescription = "Saturation"; stateDescription = "${(s * 100).roundToInt()}%" })
         Text("Brightness", fontSize = 12.sp)
-        Slider(v, { v = it; emit() })
+        Slider(v, { v = it; emit() }, Modifier.semantics { contentDescription = "Brightness"; stateDescription = "${(v * 100).roundToInt()}%" })
     }
 }
 

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -280,5 +281,13 @@ class AccessibilityTest {
         compose.waitForIdle()
         org.junit.Assert.assertTrue(c.engine.session(tab.id).audioMuted)
         compose.onNodeWithContentDescription("Unmute tab").assertExists()
+    }
+
+    @Test
+    fun slidersSayWhatTheySetAndTheirValue() {
+        compose.setContent { SettingsRoot(app, Page.APPEARANCE) {} }
+        val width = app.settings.state.value.sidebarWidthDp
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Sidebar width") and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "$width dp"))
+            .performScrollTo().assertExists()
     }
 }

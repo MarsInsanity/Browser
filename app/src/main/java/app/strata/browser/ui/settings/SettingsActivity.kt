@@ -66,6 +66,9 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -264,7 +267,8 @@ private fun SliderSetting(title: String, value: Float, range: ClosedFloatingPoin
             Text(title, fontSize = 15.sp, modifier = Modifier.weight(1f))
             Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Slider(value, onChange, valueRange = range, steps = steps)
+        // Read as "Sidebar width, 260 dp" rather than an unnamed "44 percent".
+        Slider(value, onChange, Modifier.semantics { contentDescription = title; stateDescription = label }, valueRange = range, steps = steps)
     }
 }
 
