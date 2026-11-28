@@ -491,6 +491,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     }
 
     fun addToHomeScreen(session: TabSession) {
+        if (app.engine.isPrivate(session.tabId)) return
         val icon = session.favicon?.let { IconCompat.createWithBitmap(it) } ?: IconCompat.createWithResource(this, R.mipmap.ic_launcher)
         val info = ShortcutInfoCompat.Builder(this, "site-" + session.url.hashCode())
             .setShortLabel(session.title.ifBlank { Urls.displayHost(session.url) }.take(24))

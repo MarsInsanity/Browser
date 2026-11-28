@@ -6,6 +6,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.model.TabKind
+import app.strata.browser.ui.BrowserScreen
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.sync.SyncDialog
 import app.strata.sync.FxaAccount
@@ -28,6 +30,19 @@ class SecurityUiTest {
     private fun setAccount(account: FxaAccount?) {
         val field = app.sync.javaClass.getDeclaredField("_account").apply { isAccessible = true }
         (field.get(app.sync) as kotlinx.coroutines.flow.MutableStateFlow<FxaAccount?>).value = account
+    }
+
+    @Test
+    fun privateTabsOfferNoHomeScreenShortcut() {
+        val c = WindowController(app, "home-screen-private")
+        c.togglePrivate(openStartPage = false)
+        val tab = app.store.openTab(c.currentSpace().id, "https://secret.example/", TabKind.TEMP, title = "Secret")
+        compose.runOnUiThread { c.select(tab.id) }
+        c.engine.session(tab.id).url = tab.url
+        c.siteControls = true
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithText("Clear Cookies and Site Data").assertExists()
+        compose.onNodeWithText("Add to Home Screen").assertDoesNotExist()
     }
 
     @Test
