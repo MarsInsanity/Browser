@@ -61,6 +61,8 @@ class TabSession(val tabId: String) {
     var zoom by mutableIntStateOf(100)
     var audioMuted by mutableStateOf(false)
     var swipeProgress by mutableStateOf(0f) // -1..1 for back/forward gesture feedback
+    var pullProgress by mutableStateOf(0f) // 0..1.5 pull to refresh (1 = release reloads)
+    var pullRefreshing by mutableStateOf(false)
 
     /** Window currently displaying this tab's WebView, if any. */
     var hostWindowId by mutableStateOf<String?>(null)

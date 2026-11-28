@@ -231,6 +231,28 @@ class ScreenshotTest {
     }
 
     @Test
+    fun allWindowsListsOpenAndClosedWindows() {
+        val c = seeded()
+        val space = c.currentSpace()
+        val verge = c.store.current.tabs.first { it.title == "The Verge" }
+        c.store.ensureWindow(c.windowId, space.id)
+        c.store.ensureWindow("other", space.id)
+        c.store.updateWindow("other") { it.copy(selectedTabs = mapOf(space.id to verge.id)) }
+        c.store.ensureWindow("closed", space.id)
+        c.store.updateWindow("closed") { it.copy(closedAt = System.currentTimeMillis() - 120_000) }
+        c.windowsDialog = true
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onNodeWithText("RECENTLY CLOSED").assertExists()
+        com.github.takahirom.roborazzi.captureScreenRoboImage("screenshots/wide-windows.png")
+        compose.onNodeWithText("The Verge").assertExists()
+        compose.onAllNodesWithText("This window", substring = true).onFirst().assertExists()
+        // Forgetting a closed window removes it.
+        compose.onAllNodesWithContentDescription("Close window").onFirst().assertExists()
+        c.store.removeWindow("other"); c.store.removeWindow("closed")
+    }
+
+    @Test
     fun rightClickMenu() {
         val c = seeded()
         val tab = c.store.current.tabs.first { it.title == "The Verge" }

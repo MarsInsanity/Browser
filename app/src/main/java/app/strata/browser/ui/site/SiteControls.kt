@@ -140,6 +140,7 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
         ActionRow(Icons.Rounded.OpenInNew, "New Window") { c.siteControls = false; c.newWindow() }
         ActionRow(Icons.Rounded.VisibilityOff, "New Private Window") { c.siteControls = false; c.newWindow(privateWindow = true) }
         tab?.let { t -> ActionRow(Icons.Rounded.OpenInBrowser, "Open Tab in New Window") { c.siteControls = false; c.activity?.openWindow(t.id) } }
+        ActionRow(Icons.Rounded.FilterNone, "All Windows…") { c.siteControls = false; c.windowsDialog = true }
     }
     Spacer(Modifier.height(10.dp))
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {

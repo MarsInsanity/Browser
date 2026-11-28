@@ -168,6 +168,7 @@ fun paletteActions(c: WindowController): List<PaletteItem.Action> = buildList {
     val tab = c.store.current.tab(focused)
     add(PaletteItem.Action("New Tab", Icons.Rounded.Add, "Ctrl T") { c.newTab() })
     add(PaletteItem.Action("New Window", Icons.Rounded.OpenInNew, "Ctrl N") { c.newWindow() })
+    add(PaletteItem.Action("All Windows", Icons.Rounded.FilterNone, null) { c.windowsDialog = true })
     add(PaletteItem.Action(if (c.isPrivate()) "Leave Private Browsing" else "Private Browsing", Icons.Rounded.VisibilityOff, "Ctrl Shift N") { c.togglePrivate() })
     add(PaletteItem.Action("Reopen Closed Tab", Icons.Rounded.Restore, "Ctrl Shift T") { c.reopenClosed() })
     add(PaletteItem.Action("Show History", Icons.Rounded.History, "Ctrl Y") { c.utility = Utility.HISTORY })
@@ -227,7 +228,7 @@ private fun matchesAction(name: String, q: String): Int {
 fun buildSections(c: WindowController, query: String, history: List<HistoryItem>, suggestions: List<String>): List<PaletteSection> {
     val s = c.store.current
     val space = c.currentSpace()
-    val engineName = c.app.settings.searchEngine(space.settings.searchEngine).name
+    val engineName = c.app.settings.searchEngineFor(space).name
     val q = query.trim()
     val focused = c.focusedTabId()
     if (q.isEmpty()) {
@@ -307,7 +308,7 @@ fun CommandPalette(c: WindowController) {
     }
     LaunchedEffect(query) {
         suggestions = emptyList()
-        val engine = c.app.settings.searchEngine(space.settings.searchEngine)
+        val engine = c.app.settings.searchEngineFor(space)
         if (!c.app.settings.current.searchSuggestions || space.isPrivate || query.isBlank() || engine.suggest == null) return@LaunchedEffect
         delay(160)
         suggestions = withContext(Dispatchers.IO) {

@@ -83,6 +83,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
     var findOpen by mutableStateOf(false)
     var tabViewer by mutableStateOf(false)
     var floatingSidebar by mutableStateOf(false)
+    var windowsDialog by mutableStateOf(false)
     /** The floating sidebar was opened on purpose (edge handle tap or swipe), not by hovering: it stays until dismissed. */
     var floatingSticky by mutableStateOf(false)
     var renameTarget by mutableStateOf<MenuTarget?>(null)
@@ -121,7 +122,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     fun focusedSession(): TabSession? = focusedTabId()?.let { engine.session(it) }
 
-    fun searchTemplate(space: Space = currentSpace()) = app.settings.searchEngine(space.settings.searchEngine).template
+    fun searchTemplate(space: Space = currentSpace()) = app.settings.searchEngineFor(space).template
 
     fun pins(spaceId: String, s: SessionState = store.current) =
         s.tabs.filter { it.spaceId == spaceId && it.kind == TabKind.PIN }.sortedBy { it.order }
@@ -530,6 +531,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             studioSpaceId != null -> { studioSpaceId = null; return true }
             findOpen -> { closeFind(); return true }
             floatingSidebar -> { hideFloatingSidebar(); return true }
+            windowsDialog -> { windowsDialog = false; return true }
             compact && tabViewer -> { tabViewer = false; return true }
         }
         val s = focusedSession() ?: return false

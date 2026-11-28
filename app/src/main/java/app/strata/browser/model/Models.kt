@@ -126,6 +126,8 @@ data class WindowState(
     val isBlank: Boolean = false,
     /** Space shown before entering private browsing, restored on leaving. */
     val beforePrivateSpaceId: String? = null,
+    /** When the window was closed; closed windows can be reopened from All Windows. */
+    val closedAt: Long? = null,
 )
 
 @Serializable

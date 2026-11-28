@@ -168,7 +168,7 @@ private fun ContextMenuItems(c: WindowController, session: TabSession, info: Con
     val image = info.imageUrl
     val selection = info.selection?.takeIf { it.isNotBlank() }
     val tabId = session.tabId
-    val engineName = c.app.settings.searchEngine(space.settings.searchEngine).name
+    val engineName = c.app.settings.searchEngineFor(space).name
 
     // Navigation row, like desktop browsers.
     Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {

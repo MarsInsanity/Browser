@@ -78,10 +78,11 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Multiple windows (Chrome-like) | ✅ | Document tasks; windows share Spaces/tabs with their own selection; a tab shown elsewhere offers "Show Here". New Window: Ctrl+N, Space "…" menu, hold/right-click the + button or the compact Tabs button, page actions ("…"), the launcher shortcut, and the system taskbar/window-header "New Window" (multi-instance property). Opens as its own window in freeform/desktop windowing, adjacent in split screen, else full screen. Closed windows stay in Recents and reopen with their Space and tab. |
+| Multiple windows (Chrome-like) | ✅ | Separate tasks (NEW_TASK + MULTIPLE_TASK); windows share Spaces/tabs with their own selection; a tab shown elsewhere offers "Show Here". New Window: Ctrl+N, Space "…" menu, hold/right-click the + button or the compact Tabs button, page actions, launcher shortcut, system taskbar/window header (multi-instance property). All Windows (Chrome's Manage windows) switches between open windows and reopens recently closed ones (8, 14 days). A launch the system folds into the current task is retried from a separate task, then explained. |
 | Trackpad: two-finger scroll, swipe back/forward, right click, hover, pinch | ✅ | Android 14+ classified swipes, Android 13 legacy touchpad, wheel tilt. |
 | Keyboard shortcuts (Crest map, Meta+/ helper) | ✅ | |
 | Fullscreen video, Picture in Picture | ✅ | |
+| Pull to refresh | ✅ | Starts only when the page overscrolls at the top (Chromium's overscroll), like Chrome; Settings → Advanced → Pages. |
 | Background audio with media notification | ✅ | Foreground media service, lock screen and headset play/pause. While media plays the page keeps seeing itself as visible (Settings → Advanced → Play media in the background), so sites like YouTube's mobile site keep playing across tab/Space switches and with the app in the background. |
 | Sync with Zen Browser (Firefox Sync) | ✅ | Mozilla account sign-in (WebChannel, QR pairing), this device in Zen's synced tabs, Zen's tabs in Other Devices/palette, send-tab receive (polled), history two-way for one Space, Zen spaces/essentials/pinned/folders/splits and bookmarks import. Passwords read-only in module; no autofill yet. |
 | GitHub Actions → signed releases for Obtainium | ✅ | |

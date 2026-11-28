@@ -344,6 +344,8 @@ private fun Search(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) 
     Section("Search") {
         Choice("Default search", SearchEngines.builtIn.map { it.id to it.name }, s.searchEngine) { v -> set { it.copy(searchEngine = v) } }
         Divider()
+        Choice("Private browsing", SearchEngines.builtIn.map { it.id to it.name }, s.privateSearchEngine) { v -> set { it.copy(privateSearchEngine = v) } }
+        Divider()
         Toggle("Search suggestions", s.searchSuggestions, "Suggestions send what you type to the search engine.") { v -> set { it.copy(searchSuggestions = v) } }
     }
     Note("Private browsing never fetches suggestions. Type a calculation like 24 * 7 in the command palette to see the answer.")
@@ -654,6 +656,8 @@ private fun Advanced(app: StrataApp, s: AppSettings, set: ((AppSettings) -> AppS
         ) { v -> set { it.copy(backgroundPlayback = v) } }
         Divider()
         Toggle("Show link addresses on hover", s.linkStatus) { v -> set { it.copy(linkStatus = v) } }
+        Divider()
+        Toggle("Pull to refresh", s.pullToRefresh, "Pull down at the top of a page to reload it") { v -> set { it.copy(pullToRefresh = v) } }
         Divider()
         Toggle("JavaScript", s.javascript) { v -> set { it.copy(javascript = v) } }
         Divider()

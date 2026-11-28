@@ -103,6 +103,7 @@ fun BrowserScreen(c: WindowController) {
                 NewSpaceDialog(c)
                 ReaderOverlay(c)
                 SyncDialog(c)
+                app.strata.browser.ui.overlays.WindowsDialog(c)
                 RenameDialog(c)
                 LockedOverlay(c)
                 NoticeBar(c, Modifier.align(Alignment.BottomCenter))

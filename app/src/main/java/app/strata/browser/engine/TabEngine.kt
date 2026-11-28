@@ -896,6 +896,19 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onKeyShortcut(event: android.view.KeyEvent): Boolean = false
+
+        override fun canPullToRefresh(): Boolean =
+            app.settings.current.pullToRefresh && s.fullscreenView == null && s.error == null && Urls.isHttp(s.url)
+
+        override fun onPullProgress(progress: Float) {
+            s.pullProgress = progress
+        }
+
+        override fun onPullRefresh() {
+            s.pullRefreshing = true
+            reload(s.tabId)
+            main.postDelayed({ s.pullRefreshing = false }, 1200)
+        }
     }
 
     private fun handleLongPress(s: TabSession, wv: BrowserWebView): Boolean =

@@ -863,21 +863,35 @@ fun NewMenu(c: WindowController, expanded: Boolean, onDismiss: () -> Unit) {
         MenuEntry("New Tab", Icons.Rounded.Add, onClick = act { c.newTab() })
         MenuEntry("New Window", Icons.Rounded.OpenInNew, onClick = act { c.newWindow() })
         MenuEntry("New Private Window", Icons.Rounded.VisibilityOff, onClick = act { c.newWindow(privateWindow = true) })
+        MenuEntry("All Windows…", Icons.Rounded.FilterNone, onClick = act { c.windowsDialog = true })
     }
 }
 
 @Composable
 fun SpaceMenu(c: WindowController, space: Space, expanded: Boolean, onDismiss: () -> Unit) {
+    var enginePicker by remember { mutableStateOf(false) }
+    if (enginePicker) {
+        PickerDialog(
+            "Search Engine for Private Browsing",
+            app.strata.browser.data.SearchEngines.builtIn.map { it.id to it.name },
+            onDismiss = { enginePicker = false; onDismiss() },
+        ) { v -> c.app.settings.update { it.copy(privateSearchEngine = v) } }
+        return
+    }
     if (!expanded) return
     DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
         fun act(block: () -> Unit) = { onDismiss(); block() }
         MenuEntry("New Tab", Icons.Rounded.Add, onClick = act { c.switchSpace(space.id); c.newTab() })
         MenuEntry("New Window", Icons.Rounded.OpenInNew, onClick = act { c.newWindow() })
+        MenuEntry("All Windows…", Icons.Rounded.FilterNone, onClick = act { c.windowsDialog = true })
         MenuEntry("New Folder", Icons.Rounded.CreateNewFolder, onClick = act { c.switchSpace(space.id); c.newFolder(saved = true) })
         MenuEntry("Collapse All Folders", Icons.Rounded.UnfoldLess, onClick = act { c.collapseAllFolders() })
         MenuEntry("Show History", Icons.Rounded.History, onClick = act { c.utility = Utility.HISTORY })
         if (!space.isPrivate) MenuEntry("Edit Space…", Icons.Rounded.Palette, onClick = act { c.studioSpaceId = space.id })
-        if (space.isPrivate) MenuEntry("Close Private Tabs", Icons.Rounded.Close, onClick = act { c.app.closePrivateTabs() })
+        if (space.isPrivate) {
+            MenuEntry("Search Engine: ${c.app.settings.searchEngineFor(space).name}…", Icons.Rounded.Search, onClick = { enginePicker = true })
+            MenuEntry("Close Private Tabs", Icons.Rounded.Close, onClick = act { c.app.closePrivateTabs() })
+        }
         HorizontalDivider()
         MenuEntry("Clear Other Tabs", Icons.Rounded.ClearAll, onClick = act { c.clearOtherTabs(space.id) })
         MenuEntry("Clear All Tabs", Icons.Rounded.DeleteSweep, onClick = act { c.clearOtherTabs(space.id, all = true) })

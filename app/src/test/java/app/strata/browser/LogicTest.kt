@@ -2,6 +2,7 @@ package app.strata.browser
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.engine.BrowserWebView
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.SidebarItem
 import app.strata.browser.ui.WindowController
@@ -21,6 +22,58 @@ class LogicTest {
     private val ddg = "https://duckduckgo.com/?q=%s"
 
     @Test
+    fun privateBrowsingHasItsOwnSearchEngine() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val private = app.privateSpace()
+        val normal = app.store.current.orderedSpaces().first { !it.isPrivate }
+        app.settings.update { it.copy(searchEngine = "google", privateSearchEngine = "duckduckgo") }
+        assertEquals("duckduckgo", app.settings.searchEngineFor(private).id)
+        app.settings.update { it.copy(privateSearchEngine = "bing") }
+        assertEquals("bing", app.settings.searchEngineFor(private).id)
+        assertEquals("google", app.settings.searchEngineFor(normal).id)
+    }
+
+    @Test
+    fun pullToRefreshStartsOnlyWhenThePageOverscrollsAtTheTop() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        var refreshed = 0
+        var progress = 0f
+        val wv = BrowserWebView(android.content.MutableContextWrapper(app), "t")
+        wv.input = object : BrowserWebView.InputListener {
+            override fun canSwipeNavigate(back: Boolean) = false
+            override fun onSwipeProgress(progress: Float) {}
+            override fun onSwipeNavigate(back: Boolean) {}
+            override fun onContextMenu(view: BrowserWebView, x: Float, y: Float, fromMouse: Boolean) = false
+            override fun onUserInput() {}
+            override fun onKeyShortcut(event: android.view.KeyEvent) = false
+            override fun canPullToRefresh() = true
+            override fun onPullProgress(p: Float) { progress = maxOf(progress, p) }
+            override fun onPullRefresh() { refreshed++ }
+        }
+        fun touch(action: Int, y: Float): android.view.MotionEvent {
+            val props = arrayOf(android.view.MotionEvent.PointerProperties().apply { id = 0; toolType = android.view.MotionEvent.TOOL_TYPE_FINGER })
+            val coords = arrayOf(android.view.MotionEvent.PointerCoords().apply { x = 100f; this.y = y })
+            return android.view.MotionEvent.obtain(0, 0, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+        }
+        val d = app.resources.displayMetrics.density
+        fun gesture(overscroll: Boolean) {
+            wv.dispatchTouchEvent(touch(android.view.MotionEvent.ACTION_DOWN, 100f))
+            wv.dispatchTouchEvent(touch(android.view.MotionEvent.ACTION_MOVE, 110f))
+            if (overscroll) wv.onOverScrolledForTest()
+            var y = 120f
+            while (y < 100f + 260 * d) { wv.dispatchTouchEvent(touch(android.view.MotionEvent.ACTION_MOVE, y)); y += 10 * d }
+            wv.dispatchTouchEvent(touch(android.view.MotionEvent.ACTION_UP, y))
+        }
+        // Dragging inside the page (an inner scroller, a map) never overscrolls the page: no refresh.
+        gesture(overscroll = false)
+        assertEquals(0, refreshed)
+        // Overscrolling at the top and pulling far enough reloads.
+        gesture(overscroll = true)
+        assertEquals(1, refreshed)
+        assertTrue(progress >= 1f)
+    }
+
+    @Test
     fun scriptletsAreRegisteredForRedirectSiblings() {
         val o = app.strata.browser.engine.TabEngine
         assertEquals(listOf("https://www.youtube.com", "https://youtube.com", "https://m.youtube.com"), o.scriptletOrigins("https://www.youtube.com/watch?v=1"))
@@ -31,17 +84,22 @@ class LogicTest {
     }
 
     @Test
-    fun windowsStayInRecentsAndArePrunedWhenGone() {
+    fun windowsAreSeparateTasksAndClosedOnesAreKept() {
         val app = ApplicationProvider.getApplicationContext<StrataApp>()
         val intent = BrowserActivity.windowIntent(app, app, app.store.current.orderedSpaces().first().id)
         val flags = intent.flags
-        org.junit.Assert.assertTrue("closed windows must stay in Recents", flags and android.content.Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS != 0)
-        org.junit.Assert.assertTrue(flags and android.content.Intent.FLAG_ACTIVITY_NEW_DOCUMENT != 0)
+        org.junit.Assert.assertTrue("standard multi-instance launch", flags and android.content.Intent.FLAG_ACTIVITY_NEW_TASK != 0)
         org.junit.Assert.assertTrue(flags and android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK != 0)
+        assertEquals("not a document launch (some systems fold those into the current task)", 0, flags and android.content.Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
         assertEquals("adjacent launches only from multi-window mode", 0, flags and android.content.Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
         assertNotNull(app.store.current.window(intent.getStringExtra(BrowserActivity.EXTRA_WINDOW)!!))
-        // Kept: the main window, windows still in Recents, and open windows.
-        assertEquals(listOf("gone"), BrowserActivity.staleWindows(listOf("main", "recent", "open", "gone"), setOf("main", "recent")) { it == "open" })
+        // Reopening keeps the window id.
+        assertEquals("w1", BrowserActivity.windowIntent(app, app, null, windowId = "w1").getStringExtra(BrowserActivity.EXTRA_WINDOW))
+        // Closed windows: the 8 most recent of the last 14 days are kept.
+        val day = 86_400_000L
+        val now = 100 * day
+        val closed = (1..10).map { "w$it" to now - it * 1000L } + ("old" to now - 20 * day)
+        assertEquals(listOf("w9", "w10", "old"), BrowserActivity.closedWindowsToForget(closed, now))
     }
 
     @Test

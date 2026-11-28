@@ -43,6 +43,8 @@ object SearchEngines {
 data class AppSettings(
     // Search
     val searchEngine: String = "duckduckgo",
+    /** Search engine of private browsing (Crest: DuckDuckGo). */
+    val privateSearchEngine: String = "duckduckgo",
     val customEngines: List<SearchEngine> = emptyList(),
     val searchSuggestions: Boolean = false,
     // Privacy & blocking
@@ -102,7 +104,7 @@ data class AppSettings(
     // Input
     val swipeNavigation: Boolean = true,
     val trackpadSwipeNavigation: Boolean = true,
-    val pullToRefresh: Boolean = false,
+    val pullToRefresh: Boolean = true,
     // Peek
     val peekOnLongPress: Boolean = true,
     val peekCrossSiteFromPinned: Boolean = true,
@@ -129,6 +131,11 @@ class Settings(context: Context) {
 
     fun searchEngine(spaceOverride: String? = null): SearchEngine =
         SearchEngines.byId(spaceOverride ?: current.searchEngine, current.customEngines)
+
+    /** The engine a Space searches with: its own choice, or the private browsing engine. */
+    fun searchEngineFor(space: app.strata.browser.model.Space): SearchEngine =
+        if (space.isPrivate) SearchEngines.byId(current.privateSearchEngine, current.customEngines)
+        else searchEngine(space.settings.searchEngine)
 
     private companion object {
         const val KEY = "settings_v1"

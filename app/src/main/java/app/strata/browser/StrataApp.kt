@@ -145,8 +145,8 @@ class StrataApp : Application() {
     fun privateSpace(): Space {
         store.current.spaces.firstOrNull { it.isPrivate }?.let { return it }
         val sp = store.createSpace("Private", "🕶️", Palettes.themeFor(Palettes.private), isPrivate = true)
-        // Like Crest, private browsing searches with DuckDuckGo unless changed in its Studio.
-        store.updateSpaceSettings(sp.id) { it.copy(searchEngine = "duckduckgo", cleanupHours = 0) }
+        // The search engine comes from Settings > Search > Private browsing (DuckDuckGo by default).
+        store.updateSpaceSettings(sp.id) { it.copy(cleanupHours = 0) }
         return store.current.space(sp.id) ?: sp
     }
 

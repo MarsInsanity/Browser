@@ -61,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -153,6 +154,7 @@ fun PageSlot(c: WindowController, tabId: String, focused: Boolean, modifier: Mod
         }
         session.error?.let { ErrorOverlay(it, onRetry = { c.engine.reload(tabId) }) }
         SwipeIndicator(session.swipeProgress)
+        PullIndicator(session.pullProgress, session.pullRefreshing)
         LinkStatus(session.hoverUrl, Modifier.align(Alignment.BottomStart))
         if (focused && c.findOpen) FindBar(c, tabId, Modifier.align(Alignment.TopCenter))
         if (focused) session.prompt?.let { PagePromptDialog(it) }
@@ -251,6 +253,36 @@ private fun SwipeIndicator(progress: Float) {
     }
 }
 
+/** Pull to refresh: a disc that follows the pull and turns accent once releasing will reload. */
+@Composable
+private fun PullIndicator(progress: Float, refreshing: Boolean) {
+    if (progress == 0f && !refreshing) return
+    val colors = LocalSpaceColors.current
+    val amount = if (refreshing) 1f else progress.coerceAtMost(1.5f)
+    val ready = refreshing || progress >= 1f
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Box(
+            Modifier
+                .offset(y = (-44 + 76 * amount.coerceAtMost(1f) + 16 * (amount - 1f).coerceAtLeast(0f)).dp)
+                .size(44.dp)
+                .shadow(6.dp, CircleShape)
+                .clip(CircleShape)
+                .background(if (ready) colors.accent else MaterialTheme.colorScheme.surface),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (refreshing) {
+                androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), color = colors.onAccent, strokeWidth = 2.5.dp)
+            } else {
+                Icon(
+                    Icons.Rounded.Refresh, "Pull to refresh",
+                    Modifier.size(24.dp).graphicsLayer { rotationZ = 300f * amount; alpha = (0.4f + amount).coerceAtMost(1f) },
+                    tint = if (ready) colors.onAccent else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun LinkStatus(url: String?, modifier: Modifier) {
     AnimatedVisibility(url != null, modifier, enter = fadeIn(), exit = fadeOut()) {
@@ -336,7 +368,7 @@ fun StartPage(c: WindowController, modifier: Modifier = Modifier) {
     val space = c.currentSpace()
     val compact = c.compact
     val scheme = MaterialTheme.colorScheme
-    val engine = c.app.settings.searchEngine(space.settings.searchEngine).name
+    val engine = c.app.settings.searchEngineFor(space).name
     val top by produceState(emptyList<app.strata.browser.data.HistoryItem>(), space.storageId) {
         value = withContext(Dispatchers.IO) {
             runCatching { c.app.history.recent(space.storageId, 300) }.getOrDefault(emptyList())
@@ -462,7 +494,7 @@ private fun TipsCard(onDismiss: () -> Unit) {
         Icons.Rounded.TouchApp to "Hold a link to Peek, or Alt-click it with a mouse. Hold a tab for its menu, or hold and drag it into a folder, the pins, or onto the page for Split View.",
         Icons.Rounded.Mouse to "Right-click or two-finger click anywhere for the page menu. Swipe two fingers sideways to go back and forward.",
         Icons.Rounded.Keyboard to "Ctrl+T searches and opens, Ctrl+S hides the sidebar, Alt+1…9 switches Spaces. Press Meta+/ for every shortcut.",
-        Icons.Rounded.OpenInNew to "For another window, hold or right-click the + button (the Tabs button on a narrow window), use New Window in the … menu, or press Ctrl+N. Switch between windows in Recents.",
+        Icons.Rounded.OpenInNew to "For another window, hold or right-click the + button (the Tabs button on a narrow window), use New Window in the … menu, or press Ctrl+N. All Windows in the same menus switches between them and reopens closed ones.",
         Icons.Rounded.Layers to "Spaces keep their own sign-ins and history. Pinned and saved tabs stay above the line; open tabs below it are archived when idle.",
     )
     var expanded by remember { mutableStateOf(true) }

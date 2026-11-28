@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.MutableContextWrapper
 import android.os.Build
 import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -31,6 +32,9 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
         fun onContextMenu(view: BrowserWebView, x: Float, y: Float, fromMouse: Boolean): Boolean
         fun onUserInput()
         fun onKeyShortcut(event: KeyEvent): Boolean
+        fun canPullToRefresh(): Boolean = false
+        fun onPullProgress(progress: Float) {}
+        fun onPullRefresh() {}
     }
 
     var input: InputListener? = null
@@ -64,6 +68,15 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
     private var startY = 0f
     private var totalDx = 0f
     private var totalDy = 0f
+
+    // Pull to refresh (touch screen)
+    private val pullCommit = 80 * density
+    private var pullArmed = false     // a single finger went down at the top of a pullable page
+    private var pullPending = false   // the page overscrolled at the top: take over on the next move
+    private var pulling = false       // we own the gesture (the page got ACTION_CANCEL)
+    private var pullAnchorY = 0f
+    private var pullLastY = 0f
+    private var pullPassed = false
 
     // Scroll-event (wheel/legacy) tracking
     private var wheelAccum = 0f
@@ -111,8 +124,66 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
             // Keep the page from also scrolling sideways while we drive the gesture.
             if (ev.actionMasked == MotionEvent.ACTION_MOVE) return true
         }
+        if (trackPull(ev)) return true
         return super.dispatchTouchEvent(ev)
     }
+
+    /**
+     * Pull to refresh, as in Chrome: it starts only when the page itself overscrolls at the top
+     * (Chromium reports that through [onOverScrolled]), so inner scroll areas, maps and pages that
+     * opt out with overscroll-behavior keep their own gestures. Returns true while we own it.
+     */
+    private fun trackPull(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pullArmed = ev.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) && ev.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
+                    scrollY == 0 && input?.canPullToRefresh() == true
+                pullPending = false
+                pulling = false
+                pullPassed = false
+                pullLastY = ev.y
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> if (!pulling) { pullArmed = false; pullPending = false }
+            MotionEvent.ACTION_MOVE -> {
+                if (pulling) {
+                    val progress = ((ev.y - pullAnchorY) * 0.5f / pullCommit).coerceIn(0f, 1.5f)
+                    if (progress >= 1f && !pullPassed) { pullPassed = true; performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK) }
+                    if (progress < 1f) pullPassed = false
+                    input?.onPullProgress(progress)
+                    return true
+                }
+                if (pullPending && ev.y > pullLastY) {
+                    // Hand the gesture over: the page sees a cancel, we track the rest.
+                    pulling = true
+                    pullAnchorY = pullLastY
+                    val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                    return true
+                }
+                pullLastY = ev.y
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val wasPulling = pulling
+                val commit = pulling && pullPassed && ev.actionMasked == MotionEvent.ACTION_UP
+                pullArmed = false; pullPending = false; pulling = false; pullPassed = false
+                if (wasPulling) {
+                    input?.onPullProgress(0f)
+                    if (commit) input?.onPullRefresh()
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
+        super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
+        if (pullArmed && !pulling && clampedY && scrollY == 0) pullPending = true
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun onOverScrolledForTest() = onOverScrolled(0, 0, false, true)
 
     private fun trackSwipe(ev: MotionEvent) {
         when (ev.actionMasked) {
