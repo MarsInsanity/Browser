@@ -63,6 +63,16 @@ interface WindowHost {
     fun onTabOpenedFromPage(tabId: String, background: Boolean)
     fun peek(url: String, source: TabSession)
     fun requestAndroidPermissions(permissions: Array<String>, onResult: (Boolean) -> Unit)
+    /**
+     * Like [requestAndroidPermissions], but one granted permission is enough: location asks for
+     * precise and approximate, and Android's "Approximate" choice grants only the latter.
+     */
+    fun requestAnyAndroidPermission(permissions: Array<String>, onResult: (Boolean) -> Unit) {
+        val ctx = activityContext
+        val anyGranted = { permissions.any { ContextCompat.checkSelfPermission(ctx, it) == android.content.pm.PackageManager.PERMISSION_GRANTED } }
+        if (anyGranted()) return onResult(true)
+        requestAndroidPermissions(permissions) { ok -> onResult(ok || anyGranted()) }
+    }
     fun onSwipeNavigate(session: TabSession, back: Boolean)
     fun onElementPicked(session: TabSession, selector: String, host: String)
     fun openLinkFromPage(session: TabSession, url: String, background: Boolean)
@@ -1315,7 +1325,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val space = spaceOf(s.tabId) ?: return callback.invoke(origin, false, false)
             val saved = app.history.siteSettings(space.storageId, host)["location"]
             val grant = { allow: Boolean ->
-                if (allow) hostFor(s)?.requestAndroidPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)) { ok ->
+                if (allow) hostFor(s)?.requestAnyAndroidPermission(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)) { ok ->
                     callback.invoke(origin, ok, false)
                 } ?: callback.invoke(origin, false, false)
                 else callback.invoke(origin, false, false)

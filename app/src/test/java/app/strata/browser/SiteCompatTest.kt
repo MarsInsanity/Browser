@@ -128,4 +128,46 @@ class SiteCompatTest {
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
     }
+
+    @Test
+    fun approximateLocationIsEnoughForSites() {
+        val fine = android.Manifest.permission.ACCESS_FINE_LOCATION
+        val coarse = android.Manifest.permission.ACCESS_COARSE_LOCATION
+        val asked = mutableListOf<List<String>>()
+        var grantOnAsk = false
+        val host = object : TestHost("location-window") {
+            override fun requestAndroidPermissions(permissions: Array<String>, onResult: (Boolean) -> Unit) {
+                asked += permissions.toList()
+                // The user picks "Approximate": only coarse location is granted.
+                if (grantOnAsk) shadowOf(app).grantPermissions(coarse)
+                onResult(false)
+            }
+        }
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        app.history.setSiteSetting(space.storageId, "maps.example", "location", "allow")
+        val tab = app.store.openTab(space.id, "https://maps.example/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val chrome = shadowOf(app.engine.session(tab.id).webView!!).webChromeClient
+        var allowed: Boolean? = null
+        val callback = android.webkit.GeolocationPermissions.Callback { _, allow, _ -> allowed = allow }
+
+        shadowOf(app).denyPermissions(fine, coarse)
+        grantOnAsk = true
+        chrome.onGeolocationPermissionsShowPrompt("https://maps.example", callback)
+        assertEquals(true, allowed)
+        assertEquals(listOf(listOf(fine, coarse)), asked)
+        // Later requests don't ask again (Android ignores a request for precise location alone).
+        allowed = null
+        chrome.onGeolocationPermissionsShowPrompt("https://maps.example", callback)
+        assertEquals(true, allowed)
+        assertEquals(1, asked.size)
+        // Neither granted: the site is refused.
+        shadowOf(app).denyPermissions(fine, coarse)
+        grantOnAsk = false
+        chrome.onGeolocationPermissionsShowPrompt("https://maps.example", callback)
+        assertEquals(false, allowed)
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
 }
