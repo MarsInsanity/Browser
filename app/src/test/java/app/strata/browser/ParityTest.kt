@@ -153,4 +153,28 @@ class ParityTest {
         app.history.awaitWrites()
         assertEquals(1, app.history.recent(space.storageId).size)
     }
+
+    @Test
+    fun eachSpaceListsItsOwnDownloads() {
+        val store = app.store
+        val work = store.createSpace("Work", "💼", store.current.spaces.first().theme)
+        val home = store.createSpace("Home", "🏠", store.current.spaces.first().theme)
+        val sub = store.createSpace("Home Sub", "🛋", store.current.spaces.first().theme, shareStorageWith = home.id)
+        val private = app.privateSpace()
+        val h = app.history
+        h.recordDownload(8101, "https://work.test/report.pdf", "report.pdf", "application/pdf", work.storageId)
+        h.recordDownload(8102, "https://home.test/photo.jpg", "photo.jpg", "image/jpeg", sub.storageId)
+        h.recordDownload(8103, "https://private.test/secret.pdf", "secret.pdf", "application/pdf", private.storageId)
+        h.awaitWrites()
+        assertEquals(listOf(8101L), h.downloadIds(includePrivate = false, storageId = work.storageId))
+        // A Sub-Space's downloads show in its group.
+        assertEquals(listOf(8102L), h.downloadIds(includePrivate = false, storageId = home.storageId))
+        // Private browsing lists only its own session's.
+        assertEquals(listOf(8103L), h.downloadIds(includePrivate = true, storageId = private.storageId))
+        // Deleting a Space forgets its download records (the files stay).
+        assertTrue(app.deleteSpace(work.id))
+        h.awaitWrites()
+        assertEquals(emptyList<Long>(), h.downloadIds(includePrivate = false, storageId = work.storageId))
+        assertTrue(8101L !in h.downloadIds())
+    }
 }

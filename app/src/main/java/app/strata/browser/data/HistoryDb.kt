@@ -389,10 +389,19 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         }
     }
 
-    fun downloadIds(includePrivate: Boolean = false): List<Long> =
-        (if (includePrivate) privateDownloads.keys.toList() else emptyList()) +
-            readableDatabase.rawQuery("SELECT id FROM downloads ORDER BY created_at DESC LIMIT 200", null)
-                .use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+    /**
+     * Download ids, newest first. With [storageId], only that Space's (and its Sub-Spaces'), plus
+     * records with no Space in a normal Space; without, every Space's.
+     */
+    fun downloadIds(includePrivate: Boolean = false, storageId: String? = null): List<Long> =
+        (if (includePrivate) privateDownloads.filter { storageId == null || it.value == storageId }.keys.toList() else emptyList()) +
+            when {
+                storageId == null -> readableDatabase.rawQuery("SELECT id FROM downloads ORDER BY created_at DESC LIMIT 200", null)
+                isPrivateStorage(storageId) -> null
+                else -> readableDatabase.rawQuery(
+                    "SELECT id FROM downloads WHERE storage_id=? OR storage_id IS NULL ORDER BY created_at DESC LIMIT 200", arrayOf(storageId),
+                )
+            }?.use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }.orEmpty()
 
     fun removeDownload(id: Long) {
         privateDownloads.remove(id)
@@ -411,8 +420,8 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         db.delete("history", "storage_id=?", arrayOf(storageId))
         db.delete("site_settings", "storage_id=?", arrayOf(storageId))
         db.delete("archive", "storage_id=?", arrayOf(storageId))
-        // Private downloads recorded by older builds.
-        if (isPrivateStorage(storageId)) db.delete("downloads", "storage_id=?", arrayOf(storageId))
+        // The records only (private ones from older builds too); the files stay in Downloads.
+        db.delete("downloads", "storage_id=?", arrayOf(storageId))
         siteCache.clear()
     }
 }

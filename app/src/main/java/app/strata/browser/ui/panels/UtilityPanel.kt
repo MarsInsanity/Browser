@@ -234,12 +234,15 @@ private fun DownloadList(c: WindowController, query: String) {
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }
     val private = c.isPrivate()
-    val items by produceState(emptyList<DownloadItem>(), tick, private) {
-        value = withContext(Dispatchers.IO) { c.app.downloads.list(includePrivate = private) }
+    // Downloads from this Space (and its Sub-Spaces) only.
+    val storageId = c.currentSpace().storageId
+    val items by produceState(emptyList<DownloadItem>(), tick, private, storageId) {
+        value = withContext(Dispatchers.IO) { c.app.downloads.list(includePrivate = private, storageId = storageId) }
     }
     val filtered = items.filter { query.isBlank() || it.title.contains(query, true) }
     if (filtered.isEmpty()) {
-        EmptyState("No Downloads", "Downloads appear here. Removing download records doesn't delete the files.")
+        if (query.isNotBlank() && items.isNotEmpty()) EmptyState("No matches", "No downloads in this Space match “$query”.")
+        else EmptyState("No Downloads", "Downloads from this Space appear here. Removing download records doesn't delete the files.")
         return
     }
     val colors = LocalSpaceColors.current
