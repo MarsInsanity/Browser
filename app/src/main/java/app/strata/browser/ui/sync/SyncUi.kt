@@ -140,7 +140,13 @@ private fun SignInSheet(c: WindowController) {
                         flow == null || bridge == null -> Message("This pairing link isn't from accounts.firefox.com.")
                         error != null -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Message(error!!)
-                            Button(onClick = { error = null; busy = false }) { Text("Try Again") }
+                            if (flow.isPairing) {
+                                // A pairing code works once: loading it again only shows a dead page.
+                                Message("To try again, open Connect another device in Zen and scan its new code.")
+                                OutlinedButton(onClick = { c.syncPairingUrl = null }) { Text("Sign In with Email Instead") }
+                            } else {
+                                Button(onClick = { error = null; busy = false }) { Text("Try Again") }
+                            }
                         }
                         busy -> Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                             CircularProgressIndicator()

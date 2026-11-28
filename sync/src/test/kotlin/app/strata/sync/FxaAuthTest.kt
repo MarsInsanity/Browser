@@ -160,6 +160,48 @@ class FxaAuthTest {
         }
     }
 
+    @Test fun aSignInThatFailsAfterTheExchangeLeavesNoConnectedClient() = runBlocking {
+        val flow = auth.beginOAuthFlow()
+        handler = { req, _ ->
+            when (req.path) {
+                // An account without a password: no Sync keys are released.
+                "/auth/v1/oauth/token" -> json("""{"access_token":"at1","refresh_token":"rt-orphan","scope":"profile $OLDSYNC_SCOPE","token_type":"bearer","expires_in":21600}""")
+                "/oauth/v1/destroy" -> json("{}")
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        try {
+            auth.completeOAuthFlow(flow, "c0de", flow.state, FxaLogin("a@b.c", "uid1", "0f".repeat(32), true))
+            fail("no keys_jwe must fail")
+        } catch (e: SyncException.SignInFailed) {
+            // expected
+        }
+        assertTrue(requests.any { it.first.path == "/oauth/v1/destroy" && it.second.contains("rt-orphan") })
+    }
+
+    @Test fun aPairingSignInRetriesTheProfileForItsUid() = runBlocking {
+        val flow = auth.beginPairingFlow(config.contentUrl + "/pair#channel_id=abc123&channel_key=a2V5LWtleQ&v=2")
+        val jwk = SyncJson.parseToJsonElement(String(B64.urlDecode(query(flow.authorizeUrl).toMap()["keys_jwk"]!!))).jsonObject
+        val pub = P256.publicKeyFromXY(B64.urlDecode(jwk["x"]!!.jsonPrimitive.content), B64.urlDecode(jwk["y"]!!.jsonPrimitive.content))
+        val scoped = buildJsonObject {
+            put(OLDSYNC_SCOPE, buildJsonObject { put("kty", "oct"); put("scope", OLDSYNC_SCOPE); put("k", B64.urlEncode(kSync)); put("kid", kid) })
+        }.toString()
+        var profileCalls = 0
+        handler = { req, _ ->
+            when (req.path) {
+                "/auth/v1/oauth/token" -> json("""{"access_token":"at1","refresh_token":"rt1","scope":"profile $OLDSYNC_SCOPE","token_type":"bearer","expires_in":21600,"keys_jwe":"${Jwe.encrypt(scoped, pub, "kid1")}"}""")
+                // The profile server hiccups once; pairing never sends fxaccounts:login, so this is the only uid.
+                "/profile/v1/profile" -> if (++profileCalls == 1) json("{}", 500) else json("""{"uid":"pairuid","email":"p@example.com"}""")
+                "/oauth/v1/destroy" -> json("{}")
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        val acct = auth.completeOAuthFlow(flow, "c0de", flow.state)
+        assertEquals("pairuid", acct.uid)
+        assertEquals(2, profileCalls)
+        assertFalse(requests.any { it.first.path == "/oauth/v1/destroy" && it.second.contains("rt1") })
+    }
+
     @Test fun accessTokensAreCachedAndRefreshed() = runBlocking {
         var n = 0
         handler = { req, body ->
