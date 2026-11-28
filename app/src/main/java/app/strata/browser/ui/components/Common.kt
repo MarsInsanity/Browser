@@ -74,7 +74,9 @@ fun Modifier.browserClickable(
         val slop = viewConfiguration.touchSlop
         var lastTap = 0L
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+            // Children (buttons, rows, embedded WebViews) see events first; anything they handled is
+            // consumed and must not also trigger this element (e.g. a sheet's close-on-backdrop).
+            val down = awaitFirstDown(requireUnconsumed = true, pass = PointerEventPass.Main)
             val event = currentEvent
             if (event.buttons.isSecondaryPressed) {
                 down.consume()
@@ -95,6 +97,7 @@ fun Modifier.browserClickable(
                     val e = awaitPointerEvent()
                     val ch = e.changes.firstOrNull { it.id == down.id }
                     if (ch == null) { phase = PHASE_CANCEL; break }
+                    if (ch.isConsumed) { phase = PHASE_CANCEL; break }
                     if (!ch.pressed) { phase = PHASE_UP; up = ch; break }
                     if ((ch.position - down.position).getDistance() > slop) {
                         if (isMouse && onDrag != null) ch.consume()
@@ -141,6 +144,7 @@ fun Modifier.browserClickable(
                     while (true) {
                         val e = awaitPointerEvent()
                         val ch = e.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                        if (ch.isConsumed) return@awaitEachGesture
                         if (!ch.pressed) { ch.consume(); onContextMenu?.invoke(down.position); return@awaitEachGesture }
                         if ((ch.position - down.position).getDistance() > slop) {
                             ch.consume()

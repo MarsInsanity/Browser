@@ -128,7 +128,7 @@ class BrowserActivity : ComponentActivity(), WindowHost {
     /** First run: a few starter pins so the sidebar isn't empty. */
     private fun onboard() {
         val space = controller.currentSpace()
-        listOf("https://www.wikipedia.org" to "Wikipedia", "https://news.ycombinator.com" to "Hacker News", "https://github.com" to "GitHub")
+        listOf("https://www.youtube.com" to "YouTube", "https://www.wikipedia.org" to "Wikipedia", "https://www.google.com/maps" to "Google Maps")
             .forEach { (url, title) -> app.store.openTab(space.id, url, TabKind.PIN, title = title) }
         app.store.markOnboarded()
     }
@@ -316,6 +316,12 @@ class BrowserActivity : ComponentActivity(), WindowHost {
     }
 
     override fun onElementPicked(session: TabSession, selector: String, host: String) = controller.onElementPicked(selector, host)
+
+    override fun openLinkFromPage(session: TabSession, url: String, background: Boolean) {
+        val s = app.store.current
+        val space = s.space(s.tab(session.tabId)?.spaceId) ?: controller.currentSpace()
+        controller.openNew(url, space, select = !background, opener = s.tab(session.tabId)?.id)
+    }
 
     // ---- Input & lifecycle ----------------------------------------------------------------
 

@@ -23,6 +23,7 @@ import app.strata.browser.model.TabKind
 import app.strata.browser.model.newId
 import app.strata.browser.sync.SyncController
 import app.strata.browser.ui.theme.Palettes
+import app.strata.browser.util.Urls
 
 class StrataApp : Application() {
     lateinit var settings: Settings
@@ -74,11 +75,13 @@ class StrataApp : Application() {
             }
 
             override fun onStart(owner: LifecycleOwner) {
+                refreshIdentity()
                 runMaintenance()
                 sync.onForeground()
             }
         })
 
+        migrateDefaults()
         main.post {
             UserAgents.init(this)
             // Nothing private survives a restart: no WebView exists yet, so every private profile can go.
@@ -90,6 +93,29 @@ class StrataApp : Application() {
         }
         scheduleMaintenance()
         if (sync.signedIn) sync.scheduleBackground()
+    }
+
+    /** One-time cleanups of earlier defaults. */
+    private fun migrateDefaults() {
+        val prefs = getSharedPreferences("strata_migrations", MODE_PRIVATE)
+        if (!prefs.getBoolean("drop_default_hn_pin", false)) {
+            // Hacker News was a starter pin in early builds; the defaults are now broad sites.
+            val ids = store.current.tabs.filter {
+                it.kind == TabKind.PIN && it.homeUrl == "https://news.ycombinator.com" && Urls.host(it.url) == "news.ycombinator.com"
+            }.map { it.id }.toSet()
+            if (ids.isNotEmpty()) store.removeTabs(ids)
+            prefs.edit().putBoolean("drop_default_hn_pin", true).apply()
+        }
+    }
+
+    /** Keeps the reported Chrome version current (Google's public version history, cached). */
+    fun refreshIdentity(force: Boolean = false) {
+        UserAgents.followStable = settings.current.followChromeStable
+        if (!settings.current.followChromeStable) return
+        Thread {
+            UserAgents.init(this)
+            if (runCatching { UserAgents.refresh(this, force) }.getOrDefault(false)) main.post { engine.refreshIdentity() }
+        }.apply { name = "strata-identity"; priority = Thread.MIN_PRIORITY }.start()
     }
 
     fun levelsInUse(): Set<BlockingLevel> =

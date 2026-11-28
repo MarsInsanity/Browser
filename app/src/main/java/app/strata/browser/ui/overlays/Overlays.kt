@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
@@ -143,39 +145,52 @@ fun PeekOverlay(c: WindowController) {
     }
 }
 
-/** Link and image menu for pages (right click or long press). */
+/** Desktop-style context menu for pages (right click, two-finger click or long press). */
 @Composable
 fun PageContextMenu(c: WindowController) {
     val (session, info) = c.contextMenu ?: return
     val density = LocalDensity.current
     val state by c.store.state.collectAsState()
-    val space = c.currentSpace(state)
+    val space = state.space(state.tab(session.tabId)?.spaceId) ?: c.currentSpace(state)
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.offset(with(density) { info.x.toDp() } + pageOffsetX(c), with(density) { info.y.toDp() })) {
-            DropdownMenu(expanded = true, onDismissRequest = { c.contextMenu = null }) {
-                LinkMenuItems(c, session, info, space.id, state.orderedSpaces().filter { !it.isPrivate && it.id != space.id })
+        Box(Modifier.offset(with(density) { info.x.toDp() }, with(density) { info.y.toDp() })) {
+            DropdownMenu(expanded = true, onDismissRequest = { c.contextMenu = null }, modifier = Modifier.widthIn(min = 240.dp)) {
+                ContextMenuItems(c, session, info, space, state.orderedSpaces().filter { !it.isPrivate && it.id != space.id })
             }
         }
     }
 }
 
-private fun pageOffsetX(c: WindowController) = if (c.compact || !c.window().sidebarVisible) 0.dp else (c.app.settings.current.sidebarWidthDp).dp
-
 @Composable
-private fun LinkMenuItems(c: WindowController, session: TabSession, info: ContextInfo, spaceId: String, otherSpaces: List<app.strata.browser.model.Space>) {
+private fun ContextMenuItems(c: WindowController, session: TabSession, info: ContextInfo, space: app.strata.browser.model.Space, otherSpaces: List<app.strata.browser.model.Space>) {
     fun done(block: () -> Unit) = { c.contextMenu = null; block() }
     val link = info.linkUrl
     val image = info.imageUrl
+    val selection = info.selection?.takeIf { it.isNotBlank() }
+    val tabId = session.tabId
+    val engineName = c.app.settings.searchEngine(space.settings.searchEngine).name
+
+    // Navigation row, like desktop browsers.
+    Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        val tint = MaterialTheme.colorScheme.onSurface
+        ChromeButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", done { c.engine.goBack(tabId) }, enabled = session.canGoBack, tint = tint)
+        ChromeButton(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", done { c.engine.goForward(tabId) }, enabled = session.canGoForward, tint = tint)
+        ChromeButton(Icons.Rounded.Refresh, "Reload", done { c.engine.reload(tabId) }, tint = tint)
+        Spacer(Modifier.weight(1f))
+        ChromeButton(Icons.Rounded.Share, "Share Page", done { c.share(session.url, session.title) }, tint = tint)
+    }
+    HorizontalDivider()
+
     if (link != null) {
         Text(Urls.displayUrl(link), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp).widthIn(max = 260.dp))
-        MenuEntry("Open in New Tab", Icons.Rounded.Tab, onClick = done { c.open(link, OpenIn.NEW_TAB) })
-        MenuEntry("Open in Background", Icons.Rounded.Layers, onClick = done { c.open(link, OpenIn.BACKGROUND) })
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp).widthIn(max = 280.dp))
+        MenuEntry("Open in New Tab", Icons.Rounded.Tab, onClick = done { c.openNew(link, space, select = true, opener = tabId) })
+        MenuEntry("Open in Background", Icons.Rounded.Layers, onClick = done { c.openNew(link, space, select = false, opener = tabId) })
         MenuEntry("Peek", Icons.Rounded.Visibility, onClick = done { c.peekUrl(link, session) })
         MenuEntry("Open in Split View", Icons.Rounded.VerticalSplit, onClick = done { c.open(link, OpenIn.SPLIT) })
         MenuEntry("Open in New Window", Icons.Rounded.OpenInNew, onClick = done { c.open(link, OpenIn.NEW_WINDOW) })
         for (sp in otherSpaces.take(6)) {
-            MenuEntry("Open in ${sp.name}", Icons.Rounded.SwapHoriz, onClick = done { c.open(link, OpenIn.NEW_TAB, sp).also { c.switchSpace(sp.id) } })
+            MenuEntry("Open in ${sp.name}", Icons.Rounded.SwapHoriz, onClick = done { c.switchSpace(sp.id); c.openNew(link, sp) })
         }
         MenuEntry("Open in Private Browsing", Icons.Rounded.VisibilityOff, onClick = done {
             val p = c.app.privateSpace()
@@ -184,23 +199,62 @@ private fun LinkMenuItems(c: WindowController, session: TabSession, info: Contex
         })
         HorizontalDivider()
         MenuEntry("Copy Link", Icons.Rounded.Link, onClick = done { c.copy(link, "Link copied") })
-        info.linkTitle?.takeIf { it.isNotBlank() }?.let { t -> MenuEntry("Copy as Markdown", Icons.Rounded.Code, onClick = done { c.copy(Urls.markdownLink(t, link), "Copied as Markdown") }) }
+        MenuEntry("Copy Link as Markdown", Icons.Rounded.Code, onClick = done { c.copy(Urls.markdownLink(info.linkTitle ?: "", link), "Copied as Markdown") })
         MenuEntry("Share Link…", Icons.Rounded.Share, onClick = done { c.share(link, info.linkTitle) })
         MenuEntry("Download Linked File", Icons.Rounded.Download, onClick = done {
-            val sp = c.store.current.space(spaceId)
-            if (sp != null) c.app.downloads.start(link, session.webView?.settings?.userAgentString, null, null, app.strata.browser.engine.Profiles.cookieManager(sp), session.url, sp.storageId)
+            c.app.downloads.start(link, session.webView?.settings?.userAgentString, null, null, app.strata.browser.engine.Profiles.cookieManager(space), session.url, space.storageId)
         })
     }
     if (image != null) {
         if (link != null) HorizontalDivider()
-        MenuEntry("Open Image in New Tab", Icons.Rounded.Image, onClick = done { c.open(image, OpenIn.NEW_TAB) })
+        MenuEntry("Open Image in New Tab", Icons.Rounded.Image, onClick = done { c.openNew(image, space, select = true, opener = tabId) })
         MenuEntry("Save Image", Icons.Rounded.SaveAlt, onClick = done {
-            val sp = c.store.current.space(spaceId)
-            if (sp != null) c.app.downloads.start(image, session.webView?.settings?.userAgentString, null, null, app.strata.browser.engine.Profiles.cookieManager(sp), session.url, sp.storageId)
+            c.app.downloads.start(image, session.webView?.settings?.userAgentString, null, null, app.strata.browser.engine.Profiles.cookieManager(space), session.url, space.storageId)
         })
-        MenuEntry("Copy Image Address", Icons.Rounded.Link, onClick = done { c.copy(image, "Image address copied") })
-        MenuEntry("Share Image…", Icons.Rounded.Share, onClick = done { c.share(image, null) })
-        MenuEntry("Search with Google Lens", Icons.Rounded.ImageSearch, onClick = done { c.open("https://lens.google.com/uploadbyurl?url=" + Uri.encode(image), OpenIn.NEW_TAB) })
+        if (image.startsWith("http")) {
+            MenuEntry("Copy Image Address", Icons.Rounded.Link, onClick = done { c.copy(image, "Image address copied") })
+            MenuEntry("Search Image with Google Lens", Icons.Rounded.ImageSearch, onClick = done {
+                c.openNew("https://lens.google.com/uploadbyurl?url=" + Uri.encode(image), space, select = true, opener = tabId)
+            })
+        }
+    }
+    if (selection != null) {
+        if (link != null || image != null) HorizontalDivider()
+        val short = if (selection.length > 28) selection.take(28).trimEnd() + "…" else selection
+        MenuEntry("Copy", Icons.Rounded.ContentCopy, onClick = done { c.copy(selection, "Copied") })
+        MenuEntry("Search $engineName for “$short”", Icons.Rounded.Search, onClick = done {
+            c.openNew(Urls.searchUrl(selection, c.searchTemplate(space)), space, select = true, opener = tabId)
+        })
+        val asUrl = selection.trim().takeIf { !it.contains(' ') && (it.startsWith("http") || Regex("^[\\w-]+(\\.[\\w-]+)+(/\\S*)?$").matches(it)) }
+        if (asUrl != null) MenuEntry("Go to $short", Icons.Rounded.Public, onClick = done { c.openNew(Urls.fixup(asUrl, c.searchTemplate(space)), space, select = true, opener = tabId) })
+        MenuEntry("Translate “$short”", Icons.Rounded.Translate, onClick = done {
+            c.openNew("https://translate.google.com/?sl=auto&op=translate&text=" + Uri.encode(selection), space, select = true, opener = tabId)
+        })
+        MenuEntry("Share Text…", Icons.Rounded.Share, onClick = done { c.share(selection, null) })
+    }
+    if (info.editable) {
+        if (link != null || image != null || selection != null) HorizontalDivider()
+        val js = { cmd: String -> c.engine.evaluate(tabId, "document.execCommand('$cmd')") }
+        if (selection != null) MenuEntry("Cut", Icons.Rounded.ContentCut, onClick = done { c.copy(selection, "Cut"); js("delete") })
+        MenuEntry("Paste", Icons.Rounded.ContentPaste, onClick = done {
+            val clip = c.app.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+            val text = clip?.getItemAt(0)?.coerceToText(c.app)?.toString()
+            if (!text.isNullOrEmpty()) c.engine.evaluate(tabId, "document.execCommand('insertText', false, ${org.json.JSONObject.quote(text)})")
+        })
+        MenuEntry("Select All", Icons.Rounded.SelectAll, onClick = done { js("selectAll") })
+    }
+    if (link == null && image == null && selection == null && !info.editable) {
+        MenuEntry("Copy Page Link", Icons.Rounded.Link, onClick = done { c.copyLink(tabId = tabId) })
+        MenuEntry("Copy Link as Markdown", Icons.Rounded.Code, onClick = done { c.copyLink(markdown = true, tabId = tabId) })
+        MenuEntry("Print or Save as PDF…", Icons.Rounded.Print, onClick = done { c.print() })
+        MenuEntry("Save Web Archive", Icons.Rounded.SaveAlt, onClick = done { c.saveWebArchive() })
+        HorizontalDivider()
+        MenuEntry("Translate Page", Icons.Rounded.Translate, onClick = done { c.translatePage() })
+        MenuEntry("Show Reader", Icons.Rounded.ChromeReaderMode, onClick = done { c.toggleReader() })
+        MenuEntry(if (session.desktop) "Request Mobile Site" else "Request Desktop Site", Icons.Rounded.DesktopWindows, onClick = done { c.toggleDesktop() })
+        MenuEntry("Find in Page", Icons.Rounded.Search, onClick = done { c.openFind() })
+        MenuEntry("Block Element…", Icons.Rounded.HideSource, onClick = done { c.blockElement() })
+        MenuEntry("Page Actions…", Icons.Rounded.MoreHoriz, onClick = done { c.siteControls = true })
     }
 }
 

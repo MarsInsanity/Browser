@@ -180,11 +180,12 @@ private fun SitePermissions(c: WindowController, session: app.strata.browser.eng
 @Composable
 private fun Tile(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
     Column(
-        modifier.height(66.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).browserClickable(onClick, label = label),
+        modifier.heightIn(min = 80.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .browserClickable(onClick, label = label).padding(vertical = 14.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, null, Modifier.size(21.dp))
-        Spacer(Modifier.height(4.dp))
+        Icon(icon, null, Modifier.size(22.dp))
+        Spacer(Modifier.height(8.dp))
         Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -193,15 +194,16 @@ private fun Tile(icon: ImageVector, label: String, modifier: Modifier, onClick: 
 private fun Toggle(icon: ImageVector, label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = LocalSpaceColors.current
     Column(
-        modifier.height(72.dp).clip(RoundedCornerShape(14.dp))
+        modifier.heightIn(min = 100.dp).clip(RoundedCornerShape(16.dp))
             .background(if (on) colors.accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh)
-            .browserClickable(onClick, label = label),
+            .browserClickable(onClick, label = label).padding(vertical = 16.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, null, Modifier.size(21.dp))
+        Icon(icon, null, Modifier.size(24.dp))
+        Spacer(Modifier.height(10.dp))
+        Text(label, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(4.dp))
-        Text(label, fontSize = 11.sp, maxLines = 1)
-        Text(if (on) "On" else "Off", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(if (on) "On" else "Off", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

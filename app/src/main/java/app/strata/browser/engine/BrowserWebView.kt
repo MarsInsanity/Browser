@@ -42,7 +42,14 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
         private set
     var lastTouchY = 0f
         private set
-    var lastInputAt = 0L
+    @Volatile var lastInputAt = 0L
+        private set
+    /** Uptime of the last secondary (right / two-finger) click, for the page context menu. */
+    @Volatile var lastSecondaryAt = 0L
+        private set
+    @Volatile var lastSecondaryX = 0f
+        private set
+    @Volatile var lastSecondaryY = 0f
         private set
 
     private val density = resources.displayMetrics.density
@@ -64,6 +71,19 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
     private var wheelNavigating = false
     private val wheelReset = Runnable { endWheel(commit = true) }
 
+    private fun markSecondary(x: Float, y: Float) {
+        lastSecondaryAt = SystemClock.uptimeMillis()
+        lastSecondaryX = x
+        lastSecondaryY = y
+    }
+
+    /** A point inside this view in window coordinates (where overlays are placed). */
+    fun toWindow(x: Float, y: Float): Pair<Float, Float> {
+        val loc = IntArray(2)
+        getLocationInWindow(loc)
+        return (loc[0] + x) to (loc[1] + y)
+    }
+
     fun setBaseContext(ctx: Context) {
         (context as? MutableContextWrapper)?.baseContext = ctx
     }
@@ -83,6 +103,7 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
             lastTouchX = ev.x
             lastTouchY = ev.y
             lastInputAt = SystemClock.uptimeMillis()
+            if (ev.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) markSecondary(ev.x, ev.y)
             input?.onUserInput()
         }
         if (swipeEnabled) trackSwipe(ev)
@@ -148,6 +169,7 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
             lastInputAt = SystemClock.uptimeMillis()
             lastTouchX = event.x; lastTouchY = event.y
             input?.onUserInput()
+            if (event.actionButton == MotionEvent.BUTTON_SECONDARY) markSecondary(event.x, event.y)
             if (event.actionButton == MotionEvent.BUTTON_BACK) { input?.onSwipeNavigate(back = true); return true }
             if (event.actionButton == MotionEvent.BUTTON_FORWARD) { input?.onSwipeNavigate(back = false); return true }
         }

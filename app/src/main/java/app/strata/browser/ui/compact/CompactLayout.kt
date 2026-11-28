@@ -78,7 +78,7 @@ fun CompactLayout(c: WindowController) {
 @Composable
 private fun TabViewer(c: WindowController) {
     val colors = LocalSpaceColors.current
-    Box(Modifier.fillMaxSize().background(colors.backgroundBrush()).statusBarsPadding().navigationBarsPadding()) {
+    Box(Modifier.fillMaxSize().background(colors.backgroundBrush()).statusBarsPadding().navigationBarsPadding().padding(top = 10.dp, start = 6.dp, end = 6.dp, bottom = 4.dp)) {
         Sidebar(c, Modifier.fillMaxSize(), showNav = false)
     }
 }
@@ -103,7 +103,7 @@ private fun SplitCards(c: WindowController) {
     val selected = state.tab(c.selectedTabId(c.currentSpace(state).id, state)) ?: return
     val group = state.split(selected.splitGroupId) ?: return
     val focused = c.focusedTabId(state)
-    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
         for (id in group.tabIds) {
             val tab = state.tab(id) ?: continue
             val active = id == focused
@@ -131,17 +131,17 @@ private fun CompactToolbar(c: WindowController) {
     var dragX by remember { mutableFloatStateOf(0f) }
     val settle by animateFloatAsState(dragX, tween(150), label = "drag")
     CompositionLocalProvider(LocalContentColor provides colors.content) {
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.clip(RoundedCornerShape(22.dp)).background(colors.content.copy(alpha = 0.10f))) {
-                ChromeButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", { c.back() }, enabled = s?.canGoBack == true)
-                if (s?.canGoForward == true) ChromeButton(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", { c.forward() })
+        Row(Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.clip(RoundedCornerShape(24.dp)).background(colors.content.copy(alpha = 0.10f)).padding(2.dp)) {
+                ChromeButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", { c.back() }, enabled = s?.canGoBack == true, size = 44.dp)
+                if (s?.canGoForward == true) ChromeButton(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", { c.forward() }, size = 44.dp)
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(10.dp))
             val progress = if (s?.loading == true) (s.progress / 100f).coerceAtLeast(0.04f) else 0f
             Box(
                 Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .height(50.dp)
                     .offset { IntOffset(settle.roundToInt() / 3, 0) }
                     .clip(RoundedCornerShape(24.dp))
                     .background(colors.content.copy(alpha = 0.12f))
@@ -169,7 +169,7 @@ private fun CompactToolbar(c: WindowController) {
                     .browserClickable({ c.editAddress() }, onContextMenu = { c.newTab() }),
             ) {
                 if (progress > 0f) Box(Modifier.fillMaxSize().fillMaxWidth(progress).background(colors.accent.copy(alpha = 0.55f)))
-                Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     ChromeButton(Icons.Rounded.MoreHoriz, "Page actions", { c.siteControls = true }, size = 36.dp, iconSize = 18.dp, enabled = s != null)
                     val url = s?.url.orEmpty()
                     if (url.isEmpty() || url == Urls.NEW_TAB) {
@@ -187,10 +187,10 @@ private fun CompactToolbar(c: WindowController) {
                     else ChromeButton(Icons.Rounded.Refresh, "Reload", { c.reload() }, size = 36.dp, iconSize = 18.dp, enabled = s != null)
                 }
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(10.dp))
             val count = state.tabsIn(c.currentSpace(state).id).count { it.kind == app.strata.browser.model.TabKind.TEMP }
-            Box(Modifier.clip(RoundedCornerShape(22.dp)).background(colors.content.copy(alpha = 0.10f))) {
-                Box(Modifier.size(40.dp).browserClickable({ c.tabViewer = true }, label = "Tabs"), contentAlignment = Alignment.Center) {
+            Box(Modifier.clip(RoundedCornerShape(24.dp)).background(colors.content.copy(alpha = 0.10f)).padding(2.dp)) {
+                Box(Modifier.size(44.dp).browserClickable({ c.tabViewer = true }, label = "Tabs"), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.CropSquare, null, Modifier.size(22.dp))
                     Text(if (count > 99) ":D" else "$count", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.offset(1.dp, (-1).dp))
                 }

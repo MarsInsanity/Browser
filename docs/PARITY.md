@@ -52,7 +52,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | --- | --- | --- |
 | Command palette: top hit, intent, tabs, pinned & saved, history, actions, Spaces, suggestions [4.1] | ✅ | Inline completion, calculator, Ctrl/Shift/Alt+Enter routing. Provider shortcuts (`yt cats`, `w`, `gh`, `maps`, `claude`, … 28 providers). Provider chips/Tab completion, @ scopes, learning ⏳. |
 | Peek (hold link; cross-site links from pins/saved) [4.4] | ✅ | Open in Space / other Space, link menu. |
-| Link & image context menus incl. Open in Other Space [4.6] | ✅ | Right click and long press. |
+| Link & image context menus incl. Open in Other Space [4.6] | ✅ | Desktop-style menu on right click / two-finger click anywhere: navigation row, link, image, selected text (copy, search, translate), editable fields (cut, paste, select all) and page actions. Pages that handle contextmenu keep their own menu. |
 | Quick Window / link routing [4.5] | 🟡 | Host routes per Space + default Space for external links. Quick Window card ⏳. |
 | Site Controls [4.11] | ✅ | Actions, blocking switch, Reader/Desktop/Block Element, zoom, permissions. QR code, translate ⏳. |
 | Per-site permissions (camera, mic, location, pop-ups) | ✅ | Remembered per Space storage. |

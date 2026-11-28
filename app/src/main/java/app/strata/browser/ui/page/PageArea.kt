@@ -51,6 +51,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import app.strata.browser.ui.components.SpaceIcon
+import app.strata.browser.ui.theme.backgroundBrush
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -324,93 +328,155 @@ private fun FindBar(c: WindowController, tabId: String, modifier: Modifier) {
     }
 }
 
-/** Empty tab: the Space's banner with a search field and frequently visited sites. */
+/** Empty tab: greeting, search and frequently visited sites, wearing the Space's colors. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun StartPage(c: WindowController, modifier: Modifier = Modifier) {
     val colors = LocalSpaceColors.current
     val space = c.currentSpace()
+    val compact = c.compact
+    val scheme = MaterialTheme.colorScheme
+    val engine = c.app.settings.searchEngine(space.settings.searchEngine).name
     val top by produceState(emptyList<app.strata.browser.data.HistoryItem>(), space.storageId) {
         value = withContext(Dispatchers.IO) {
-            runCatching { c.app.history.recent(space.storageId, 200) }.getOrDefault(emptyList())
-                .groupBy { Urls.host(it.url) }.mapNotNull { (_, v) -> v.maxByOrNull { it.visits } }
-                .sortedByDescending { it.visits }.take(8)
+            runCatching { c.app.history.recent(space.storageId, 300) }.getOrDefault(emptyList())
+                .filter { Urls.isHttp(it.url) && !Urls.displayHost(it.url).startsWith("accounts.") }
+                .groupBy { Urls.baseDomain(Urls.host(it.url)) }
+                .mapNotNull { (_, v) -> v.maxByOrNull { it.visits }?.let { best -> best to v.sumOf { it.visits } } }
+                .sortedByDescending { it.second }.map { it.first }.take(if (compact) 8 else 12)
         }
     }
-    Box(modifier.background(colors.base.copy(alpha = 0.06f)).background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.TopCenter) {
+    val greeting = remember {
+        when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+            in 5..11 -> "Good morning"
+            in 12..17 -> "Good afternoon"
+            else -> "Good evening"
+        }
+    }
+    Box(modifier.background(scheme.surface)) {
+        // A soft wash of the Space's colors behind the header.
+        Box(
+            Modifier.fillMaxWidth().height(if (compact) 220.dp else 300.dp)
+                .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(colors.base.copy(alpha = 0.28f), Color.Transparent))),
+        )
         Column(
-            Modifier.widthIn(max = 820.dp).fillMaxWidth().padding(horizontal = 40.dp, vertical = 64.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(horizontal = if (compact) 20.dp else 48.dp, vertical = if (compact) 32.dp else 64.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(space.icon.ifBlank { "✦" }, fontSize = 40.sp)
-            Spacer(Modifier.height(16.dp))
-            Text(if (space.isPrivate) "Private Browsing" else space.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            if (space.isPrivate) {
-                Spacer(Modifier.height(8.dp))
+            Column(Modifier.widthIn(max = 760.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(if (compact) 60.dp else 72.dp).shadow(10.dp, RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(22.dp)).background(colors.backgroundBrush()),
+                    contentAlignment = Alignment.Center,
+                ) { SpaceIcon(space.icon, space.name, if (compact) 36.dp else 44.dp, colors.content) }
+                Spacer(Modifier.height(18.dp))
                 Text(
-                    "Strata doesn't save this session. Website data stays in memory only.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                    if (space.isPrivate) "Private Browsing" else greeting,
+                    color = scheme.onSurface, fontSize = if (compact) 26.sp else 32.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
                 )
-            }
-            Spacer(Modifier.height(28.dp))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .shadow(4.dp, RoundedCornerShape(20.dp))
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .browserClickable({ c.paletteText = ""; c.palette = PaletteMode.NEW_TAB })
-                    .padding(horizontal = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.width(12.dp))
-                Text("Search or enter address", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp)
-            }
-            if (!c.app.settings.current.gettingStartedShown && !space.isPrivate) {
-                Spacer(Modifier.height(24.dp))
-                TipsCard { c.app.settings.update { it.copy(gettingStartedShown = true) } }
-            }
-            if (top.isNotEmpty() && !space.isPrivate) {
-                Spacer(Modifier.height(32.dp))
-                LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.heightIn(max = 280.dp), userScrollEnabled = false) {
-                    items(top, key = { it.id }) { item ->
-                        Column(
-                            Modifier.padding(6.dp).clip(RoundedCornerShape(14.dp)).browserClickable({ c.openFromNewTab(item.url, app.strata.browser.ui.OpenIn.CURRENT) }).padding(8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-                                Favicon(item.url, null, 28.dp, colors.accent)
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text(Urls.displayHost(item.url), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (space.isPrivate) "Strata doesn't save this session. Website data stays in memory only." else space.name,
+                    color = scheme.onSurfaceVariant, fontSize = 15.sp, textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(if (compact) 24.dp else 32.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(if (compact) 54.dp else 60.dp)
+                        .shadow(6.dp, RoundedCornerShape(30.dp))
+                        .clip(RoundedCornerShape(30.dp))
+                        .background(scheme.surfaceContainerHigh)
+                        .border(1.dp, colors.accent.copy(alpha = 0.35f), RoundedCornerShape(30.dp))
+                        .browserClickable({ c.paletteText = ""; c.palette = PaletteMode.NEW_TAB }, label = "Search or enter address")
+                        .padding(start = 22.dp, end = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Search, null, tint = colors.accent.takeIf { colors.accent.luminanceSafe() > 0.2f } ?: scheme.primary)
+                    Spacer(Modifier.width(14.dp))
+                    Text(if (compact) "Search or enter address" else "Search with $engine or enter an address", color = scheme.onSurfaceVariant, fontSize = 16.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (!compact) {
+                        Text("Ctrl T", fontSize = 12.sp, color = scheme.onSurfaceVariant,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(scheme.onSurface.copy(alpha = 0.07f)).padding(horizontal = 8.dp, vertical = 4.dp))
                     }
+                }
+                if (top.isNotEmpty() && !space.isPrivate) {
+                    Spacer(Modifier.height(if (compact) 28.dp else 40.dp))
+                    Text("FREQUENTLY VISITED", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, color = scheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 12.dp))
+                    androidx.compose.foundation.layout.FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        for (item in top) TopSiteTile(c, item, compact)
+                    }
+                }
+                if (!c.app.settings.current.gettingStartedShown && !space.isPrivate) {
+                    Spacer(Modifier.height(if (compact) 28.dp else 40.dp))
+                    TipsCard { c.app.settings.update { it.copy(gettingStartedShown = true) } }
                 }
             }
         }
     }
 }
 
+private fun Color.luminanceSafe(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
+
+@Composable
+private fun TopSiteTile(c: WindowController, item: app.strata.browser.data.HistoryItem, compact: Boolean) {
+    val colors = LocalSpaceColors.current
+    val scheme = MaterialTheme.colorScheme
+    val (hover, hovered) = rememberHover()
+    Column(
+        Modifier
+            .width(if (compact) 76.dp else 92.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (hovered) scheme.onSurface.copy(alpha = 0.06f) else Color.Transparent)
+            .hoverable(hover)
+            .browserClickable({ c.openFromNewTab(item.url, app.strata.browser.ui.OpenIn.CURRENT) }, label = Urls.displayHost(item.url))
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(if (compact) 52.dp else 58.dp).clip(RoundedCornerShape(18.dp)).background(scheme.surfaceContainerHighest),
+            contentAlignment = Alignment.Center,
+        ) { Favicon(item.url, null, if (compact) 26.dp else 30.dp, colors.accent, fetch = true) }
+        Spacer(Modifier.height(8.dp))
+        Text(siteName(item), fontSize = 12.sp, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+    }
+}
+
+/** "youtube.com" → "YouTube"-ish label: the registrable name, capitalised. */
+private fun siteName(item: app.strata.browser.data.HistoryItem): String {
+    val host = Urls.displayHost(item.url)
+    val base = Urls.baseDomain(host) ?: host
+    return base.substringBefore('.').replaceFirstChar { it.uppercase() }
+}
+
 @Composable
 private fun TipsCard(onDismiss: () -> Unit) {
     val tips = listOf(
-        Icons.Rounded.TouchApp to "Hold a link to Peek at it. Hold a tab for its menu, or hold and drag to move it, file it in a folder, pin it, or drop it on the page for Split View.",
-        Icons.Rounded.Swipe to "Swipe two fingers sideways on a trackpad to go back and forward. Right-click works everywhere.",
+        Icons.Rounded.TouchApp to "Hold a link to Peek, or Alt-click it with a mouse. Hold a tab for its menu, or hold and drag it into a folder, the pins, or onto the page for Split View.",
+        Icons.Rounded.Mouse to "Right-click or two-finger click anywhere for the page menu. Swipe two fingers sideways to go back and forward.",
         Icons.Rounded.Keyboard to "Ctrl+T searches and opens, Ctrl+S hides the sidebar, Alt+1…9 switches Spaces. Press Meta+/ for every shortcut.",
         Icons.Rounded.Layers to "Spaces keep their own sign-ins and history. Pinned and saved tabs stay above the line; open tabs below it are archived when idle.",
     )
-    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(18.dp)) {
+    var expanded by remember { mutableStateOf(true) }
+    Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Getting started", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Text("Getting started", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f).browserClickable({ expanded = !expanded }))
                 TextButton(onClick = onDismiss) { Text("Got it") }
             }
-            for ((icon, text) in tips) {
-                Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.Top) {
+            if (expanded) for ((icon, text) in tips) {
+                Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.Top) {
                     Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(12.dp))
-                    Text(text, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(14.dp))
+                    Text(text, fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

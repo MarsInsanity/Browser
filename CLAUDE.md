@@ -68,11 +68,17 @@ Version = `0.1.<run number>`.
   otherwise a renderer OOM kill takes the whole app down.
 - `MediaService` must call `startForeground` before it can stop; only the tracked tab may stop it.
 - Never rely on `resolveActivity` for external links (Android 11+ package visibility); try and catch.
+- `browserClickable` ignores events a child consumed. Sheets close on a backdrop tap, so this is what
+  keeps taps inside a sheet (or inside an embedded WebView) from closing it — don't loosen it.
+- Identity (`engine/UserAgents`) must look exactly like Google Chrome: brand list from Chromium's
+  GREASE algorithm with "Google Chrome", the current stable version (versionhistory API, cached),
+  `window.chrome` from `content.js`, no `X-Requested-With`. Embedded-looking identities get captchas
+  and "This browser or app may not be secure". Google sign-in falls back to a Firefox identity once.
 - Don't add analytics or network calls beyond the page, filter list updates, search suggestions (opt-in)
   and sync.
 
 ## Known gaps (see docs/PARITY.md)
 
-Translation, passwords/autofill, Quick Window card, drag onto the page for Split View, pin reordering,
-hover previews, Getting Started guide, heraldic crest builder and sidebar patterns, grain texture,
-custom filter-list URLs, Firefox Sync passwords UI.
+On-device translation (interim: Google Translate proxy), passwords/autofill, Quick Window card, drag
+onto the Space picker, folder hover cards, interactive Getting Started workspace, heraldic crest builder
+and sidebar patterns, grain texture, custom filter-list URLs, Firefox Sync passwords UI.

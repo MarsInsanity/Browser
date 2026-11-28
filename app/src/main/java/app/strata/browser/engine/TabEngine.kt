@@ -65,8 +65,10 @@ interface WindowHost {
     fun requestAndroidPermissions(permissions: Array<String>, onResult: (Boolean) -> Unit)
     fun onSwipeNavigate(session: TabSession, back: Boolean)
     fun onElementPicked(session: TabSession, selector: String, host: String)
+    fun openLinkFromPage(session: TabSession, url: String, background: Boolean)
 }
 
+/** What was right-clicked or long-pressed. [x]/[y] are window coordinates for placing the menu. */
 data class ContextInfo(
     val linkUrl: String?,
     val linkTitle: String?,
@@ -74,6 +76,8 @@ data class ContextInfo(
     val x: Float,
     val y: Float,
     val fromMouse: Boolean,
+    val selection: String? = null,
+    val editable: Boolean = false,
 )
 
 class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
@@ -89,6 +93,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private val contentScript: String by lazy {
         app.assets.open("js/content.js").bufferedReader().use { it.readText() }.replace("__BRIDGE__", JsBridge.NAME)
     }
+    private var swHeaderCleared = false
     private val transparentPoster: Bitmap by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
 
     val maxLive: Int
@@ -269,6 +274,13 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) {
             runCatching { WebSettingsCompat.setBackForwardCacheEnabled(wv.settings, true) }
         }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST) && !swHeaderCleared) {
+            swHeaderCleared = true
+            runCatching {
+                androidx.webkit.ServiceWorkerControllerCompat.getInstance().serviceWorkerWebSettings
+                    .setRequestedWithHeaderOriginAllowList(emptySet<String>())
+            }
+        }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
             WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet())
         }
@@ -286,7 +298,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         cookies.setAcceptThirdPartyCookies(wv, prefs.thirdPartyCookies && !isPrivate)
 
         s.desktop = desktopFor(s, host)
-        UserAgents.apply(wv, s.desktop, host?.isCompact == true)
+        UserAgents.apply(wv, s.desktop, host?.isCompact == true, s.compatIdentity)
 
         wv.isFocusable = true
         wv.isFocusableInTouchMode = true
@@ -358,6 +370,23 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val foreground = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
             if (spaceOf(session.tabId)?.isPrivate == true && !session.media.playing) return
             MediaService.update(app, session, foreground)
+        }
+
+        override fun onContextMenuRequest(session: TabSession, link: String?, linkText: String?, image: String?, selection: String?, editable: Boolean) {
+            val wv = session.webView ?: return
+            val host = hostFor(session) ?: return
+            session.lastJsMenuAt = SystemClock.uptimeMillis()
+            val (x, y) = wv.toWindow(wv.lastSecondaryX, wv.lastSecondaryY)
+            host.showContextMenu(session, ContextInfo(link, linkText, image, x, y, fromMouse = true, selection = selection, editable = editable))
+        }
+
+        override fun onLinkAction(session: TabSession, action: String, url: String) {
+            val host = hostFor(session) ?: return
+            when (action) {
+                "peek" -> host.peek(url, session)
+                "background" -> host.openLinkFromPage(session, url, background = true)
+                "foreground" -> host.openLinkFromPage(session, url, background = false)
+            }
         }
 
         override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {
@@ -457,6 +486,44 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             "json" -> AdblockNative.TYPE_XHR
             "html", "htm" -> AdblockNative.TYPE_SUBDOCUMENT
             else -> AdblockNative.TYPE_OTHER
+        }
+    }
+
+    // ---- Sign-in compatibility ------------------------------------------------------------
+
+    private fun isSignInHost(url: String?): Boolean = Urls.host(url) in SIGN_IN_HOSTS
+
+    /** Google sign-in for this Space was refused once before: go straight to the fallback identity. */
+    private fun wantsCompatIdentity(s: TabSession, url: String): Boolean {
+        if (!isSignInHost(url)) return false
+        if (s.compatIdentity) return true
+        val storage = spaceOf(s.tabId)?.storageId ?: return false
+        return app.history.siteSettings(storage, "accounts.google.com")["identity"] == "compat"
+    }
+
+    /**
+     * Google refuses sign-in from browsers it considers embedded ("This browser or app may not
+     * be secure"). When that page appears, retry the sign-in once with the Firefox identity, which
+     * Google accepts, and remember the choice for this Space.
+     */
+    private fun handleSignInRejection(s: TabSession, view: WebView, url: String): Boolean {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        if (uri.host != "accounts.google.com" || uri.path?.contains("/signin/rejected") != true) return false
+        if (s.compatIdentity) return false
+        s.compatIdentity = true
+        spaceOf(s.tabId)?.let { app.history.setSiteSetting(it.storageId, "accounts.google.com", "identity", "compat") }
+        UserAgents.apply(view, s.desktop, hostFor(s)?.isCompact == true, true)
+        val next = uri.getQueryParameter("continue")?.takeIf { Urls.isHttp(it) }
+        val retry = if (next != null) "https://accounts.google.com/ServiceLogin?continue=" + Uri.encode(next) else "https://accounts.google.com/"
+        main.post { view.loadUrl(retry, extraHeaders()) }
+        return true
+    }
+
+    /** Re-applies identity after the Chrome version changed (takes effect on the next navigation). */
+    fun refreshIdentity() {
+        for (s in sessions.values) {
+            val wv = s.webView ?: continue
+            UserAgents.apply(wv, s.desktop, hostFor(s)?.isCompact == true, s.compatIdentity)
         }
     }
 
@@ -604,7 +671,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val desktop = desktopFor(s, host)
         if (desktop != s.desktop && !s.loading && s.progress == 0) {
             s.desktop = desktop
-            UserAgents.apply(wv, desktop, host.isCompact)
+            UserAgents.apply(wv, desktop, host.isCompact, s.compatIdentity)
         }
     }
 
@@ -615,7 +682,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val space = spaceOf(tabId)
         val host = Urls.host(s.url)
         if (space != null && host != null) app.history.setSiteSetting(space.storageId, host, "desktop", if (s.desktop) "on" else "off")
-        UserAgents.apply(wv, s.desktop, hostFor(s)?.isCompact == true)
+        UserAgents.apply(wv, s.desktop, hostFor(s)?.isCompact == true, s.compatIdentity)
         wv.reload()
     }
 
@@ -798,9 +865,23 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun handleLongPress(s: TabSession, wv: BrowserWebView): Boolean =
         showContextMenu(s, wv, wv.lastTouchX, wv.lastTouchY, fromMouse = false)
 
-    private fun showContextMenu(s: TabSession, wv: BrowserWebView, x: Float, y: Float, fromMouse: Boolean): Boolean {
+    private fun showContextMenu(s: TabSession, wv: BrowserWebView, localX: Float, localY: Float, fromMouse: Boolean): Boolean {
         val hit = wv.hitTestResult
         val host = hostFor(s) ?: return false
+        val (x, y) = wv.toWindow(localX, localY)
+        if (fromMouse) {
+            // The page script reports right clicks with richer context; use this path only if it didn't.
+            val type = hit.type
+            if (type != WebView.HitTestResult.SRC_ANCHOR_TYPE && type != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE && type != WebView.HitTestResult.IMAGE_TYPE) return false
+            main.postDelayed({
+                if (SystemClock.uptimeMillis() - s.lastJsMenuAt > 600) {
+                    val link = if (type == WebView.HitTestResult.SRC_ANCHOR_TYPE) hit.extra else null
+                    val image = if (type != WebView.HitTestResult.SRC_ANCHOR_TYPE) hit.extra else null
+                    host.showContextMenu(s, ContextInfo(link, null, image, x, y, fromMouse = true))
+                }
+            }, 250)
+            return true
+        }
         return when (hit.type) {
             WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
                 val url = hit.extra ?: return false
@@ -856,6 +937,15 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     ) {
                         hostFor(s)?.let { it.peek(url, s); return true }
                     }
+                    // Sign-in compatibility: switch identity before the request is made (cancel and reload).
+                    val wantCompat = wantsCompatIdentity(s, url)
+                    if (wantCompat != s.compatIdentity) {
+                        s.compatIdentity = wantCompat
+                        UserAgents.apply(view as BrowserWebView, s.desktop, hostFor(s)?.isCompact == true, wantCompat)
+                        prepareScriptlets(s, url)
+                        view.loadUrl(url, extraHeaders())
+                        return true
+                    }
                     prepareScriptlets(s, url)
                     return false
                 }
@@ -868,6 +958,12 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            if (handleSignInRejection(s, view, url)) return
+            if (s.compatIdentity && !isSignInHost(url)) {
+                // Left the sign-in pages: back to the normal identity for everything else.
+                s.compatIdentity = false
+                UserAgents.apply(view, s.desktop, hostFor(s)?.isCompact == true, false)
+            }
             s.resetForNavigation(url)
             s.levelCache = levelFor(s.tabId, url)
             s.loading = true
@@ -1197,6 +1293,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     companion object {
         private const val TAG = "TabEngine"
+        private val SIGN_IN_HOSTS = setOf("accounts.google.com")
         private val BRIDGE_TAG = app.strata.browser.R.id.strata_bridge
     }
 }

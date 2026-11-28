@@ -6,6 +6,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.click
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.model.TabKind
@@ -130,6 +133,53 @@ class ScreenshotTest {
             org.junit.Assert.assertNotNull(group)
             org.junit.Assert.assertTrue(selected.id in group!!.tabIds)
         }
+    }
+
+    @Test
+    fun tapsInsideSheetsDontCloseThem() {
+        val c = seeded()
+        c.studioSpaceId = c.currentSpace().id
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithText("Blossom").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertNotNull("Studio closed after a tap inside it", c.studioSpaceId)
+        org.junit.Assert.assertEquals("blossom", c.currentSpace().theme.paletteId)
+        // A tap on the backdrop still closes it.
+        compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(width - 20f, height - 20f)) }
+        compose.waitForIdle()
+        org.junit.Assert.assertNull(c.studioSpaceId)
+    }
+
+    @Test
+    fun rightClickMenu() {
+        val c = seeded()
+        val tab = c.store.current.tabs.first { it.title == "The Verge" }
+        compose.runOnUiThread { c.select(tab.id) }
+        val session = c.engine.session(tab.id)
+        c.contextMenu = session to app.strata.browser.engine.ContextInfo(
+            "https://www.theverge.com/tech", "Tech news", null, 700f, 220f, fromMouse = true, selection = "Android tablets",
+        )
+        compose.setContent { BrowserScreen(c) }
+        compose.onRoot().captureRoboImage("screenshots/wide-context-menu.png")
+    }
+
+    @Test
+    fun siteControls() {
+        val c = seeded()
+        val tab = c.store.current.tabs.first { it.title == "The Verge" }
+        compose.runOnUiThread { c.select(tab.id) }
+        c.engine.session(tab.id).url = tab.url
+        c.siteControls = true
+        compose.setContent { BrowserScreen(c) }
+        compose.onRoot().captureRoboImage("screenshots/wide-site-controls.png")
+    }
+
+    @Test
+    fun darkStartPage() {
+        RuntimeEnvironment.setQualifiers("+night")
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        compose.onRoot().captureRoboImage("screenshots/wide-start-dark.png")
     }
 
     @Test

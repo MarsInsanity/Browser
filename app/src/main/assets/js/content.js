@@ -9,6 +9,98 @@
   try { Object.defineProperty(window, FLAG, { value: true }); } catch (e) { return; }
 
   const isTop = window === window.top;
+
+  // ---- window.chrome --------------------------------------------------------------------------
+  // Chrome defines window.chrome; Android WebView doesn't. Pages and sign-in checks that see a
+  // Chrome user agent without it treat the browser as an embedded or automated one.
+  if (!('chrome' in window)) {
+    try {
+      const native = (fn) => new Proxy(fn, {});
+      const nav = () => (performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || {};
+      const origin = performance.timeOrigin || Date.now();
+      const chromeObject = {
+        app: {
+          isInstalled: false,
+          InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' },
+          RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' },
+          getDetails: native(function getDetails() { return null; }),
+          getIsInstalled: native(function getIsInstalled() { return false; }),
+          installState: native(function installState(cb) { if (typeof cb === 'function') setTimeout(() => cb('not_installed'), 0); }),
+          runningState: native(function runningState() { return 'cannot_run'; }),
+        },
+        csi: native(function csi() {
+          const n = nav();
+          return { startE: Math.round(origin), onloadT: Math.round(origin + (n.loadEventEnd || 0)), pageT: performance.now(), tran: 15 };
+        }),
+        loadTimes: native(function loadTimes() {
+          const n = nav();
+          const t = (v) => (origin + (v || 0)) / 1000;
+          return {
+            requestTime: t(n.requestStart), startLoadTime: t(n.startTime), commitLoadTime: t(n.responseStart),
+            finishDocumentLoadTime: t(n.domContentLoadedEventEnd), finishLoadTime: t(n.loadEventEnd),
+            firstPaintTime: t(n.responseEnd), firstPaintAfterLoadTime: 0, navigationType: 'Other',
+            wasFetchedViaSpdy: n.nextHopProtocol === 'h2' || n.nextHopProtocol === 'h3',
+            wasNpnNegotiated: true, npnNegotiatedProtocol: n.nextHopProtocol || 'h2',
+            wasAlternateProtocolAvailable: false, connectionInfo: n.nextHopProtocol || 'h2',
+          };
+        }),
+      };
+      Object.defineProperty(window, 'chrome', { value: chromeObject, writable: true, configurable: true, enumerable: true });
+    } catch (e) {}
+  }
+
+  // ---- Right click (mouse / two-finger trackpad click) ---------------------------------------
+  // The page gets the contextmenu event first; if it doesn't handle it, the browser's menu opens.
+  document.addEventListener('contextmenu', (e) => {
+    if (!e.isTrusted) return;
+    setTimeout(() => {
+      if (e.defaultPrevented) return;
+      const t = e.target && e.target.nodeType === 1 ? e.target : null;
+      const a = t && t.closest ? t.closest('a[href]') : null;
+      const img = t && t.closest ? t.closest('img') : null;
+      const tag = t ? t.tagName : '';
+      const editable = !!t && (t.isContentEditable || ((tag === 'INPUT' || tag === 'TEXTAREA') && !t.readOnly && !t.disabled &&
+        !/^(button|checkbox|radio|submit|reset|file|image|range|color)$/i.test(t.type || '')));
+      let selection = '';
+      try { selection = String(window.getSelection() || '').trim().slice(0, 2000); } catch (err) {}
+      if (!selection && editable && typeof t.selectionStart === 'number' && t.selectionEnd > t.selectionStart) {
+        selection = String(t.value || '').slice(t.selectionStart, t.selectionEnd).slice(0, 2000);
+      }
+      try {
+        B.menu(JSON.stringify({
+          link: a ? a.href : null,
+          linkText: a ? (a.innerText || a.title || '').trim().slice(0, 300) : null,
+          image: img ? (img.currentSrc || img.src || null) : null,
+          selection: selection || null,
+          editable: editable,
+        }));
+      } catch (err) {}
+    }, 0);
+  }, true);
+
+  // ---- Modifier clicks on links (mouse) ---------------------------------------------------------
+  const linkOf = (e) => {
+    const t = e.target && e.target.nodeType === 1 ? e.target : (e.target && e.target.parentElement);
+    const a = t && t.closest ? t.closest('a[href]') : null;
+    return a && /^https?:/i.test(a.href) ? a : null;
+  };
+  document.addEventListener('click', (e) => {
+    if (!e.isTrusted || e.button !== 0 || !(e.altKey || e.shiftKey || e.ctrlKey || e.metaKey)) return;
+    const a = linkOf(e);
+    if (!a) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const action = ctrl && e.shiftKey ? 'foreground' : ctrl ? 'background' : 'peek';
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    try { B.link(action, a.href); } catch (err) {}
+  }, true);
+  document.addEventListener('auxclick', (e) => {
+    if (!e.isTrusted || e.button !== 1) return;
+    const a = linkOf(e);
+    if (!a) return;
+    e.preventDefault();
+    try { B.link('background', a.href); } catch (err) {}
+  }, true);
   const root = () => document.documentElement || document.head || document.body;
 
   function whenRoot(fn) {

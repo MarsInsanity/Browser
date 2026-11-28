@@ -27,6 +27,8 @@ class JsBridge(
         fun onElementPicked(session: TabSession, selector: String, host: String)
         fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String)
         fun onMediaChanged(session: TabSession) {}
+        fun onContextMenuRequest(session: TabSession, link: String?, linkText: String?, image: String?, selection: String?, editable: Boolean) {}
+        fun onLinkAction(session: TabSession, action: String, url: String) {}
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -82,6 +84,28 @@ class JsBridge(
         val icon = o.optString("icon").takeIf { it.startsWith("http") }
         val size = o.optInt("iconSize", -1)
         main.post { events.onPageInfo(session, color, icon, size) }
+    }
+
+    /** Right-click menu for the page. Only honoured right after a real secondary click. */
+    @JavascriptInterface
+    fun menu(json: String?) {
+        val wv = session.webView ?: return
+        if (android.os.SystemClock.uptimeMillis() - wv.lastSecondaryAt > 2000) return
+        val o = runCatching { JSONObject(json ?: return) }.getOrNull() ?: return
+        fun str(k: String) = o.optString(k).takeIf { it.isNotBlank() && it != "null" }?.take(4096)
+        val link = str("link")?.takeIf { it.startsWith("http") }
+        val image = str("image")?.takeIf { it.startsWith("http") || it.startsWith("data:") }
+        main.post { events.onContextMenuRequest(session, link, str("linkText"), image, str("selection"), o.optBoolean("editable")) }
+    }
+
+    /** Modifier clicks on links (Alt/Shift = Peek, Ctrl = background tab, middle click). */
+    @JavascriptInterface
+    fun link(action: String?, url: String?) {
+        val wv = session.webView ?: return
+        if (android.os.SystemClock.uptimeMillis() - wv.lastInputAt > 2000) return
+        if (url == null || !(url.startsWith("http://") || url.startsWith("https://")) || url.length > 8192) return
+        val a = action?.takeIf { it in setOf("peek", "background", "foreground") } ?: return
+        main.post { events.onLinkAction(session, a, url) }
     }
 
     @JavascriptInterface

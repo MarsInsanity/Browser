@@ -84,6 +84,7 @@ import app.strata.browser.data.SidebarEdge
 import app.strata.browser.data.SpaceIconStyle
 import app.strata.browser.data.ThemeMode
 import app.strata.browser.engine.Profiles
+import app.strata.browser.engine.UserAgents
 import app.strata.browser.model.BlockingLevel
 import app.strata.browser.model.SessionState
 import app.strata.browser.ui.components.ConfirmDialog
@@ -650,6 +651,11 @@ private fun Advanced(app: StrataApp, s: AppSettings, set: ((AppSettings) -> AppS
         Toggle("Show link addresses on hover", s.linkStatus) { v -> set { it.copy(linkStatus = v) } }
         Divider()
         Toggle("JavaScript", s.javascript) { v -> set { it.copy(javascript = v) } }
+        Divider()
+        Toggle(
+            "Report the current Chrome version", s.followChromeStable,
+            "Sites see the latest Chrome stable release (${UserAgents.fullVersion(false)}) even when Android System WebView (${UserAgents.webViewVersion}) hasn't updated yet",
+        ) { v -> set { it.copy(followChromeStable = v) }; app.refreshIdentity(force = true) }
     }
     Section("Trackpad and mouse") {
         Toggle("Two-finger swipe to go back and forward", s.trackpadSwipeNavigation) { v -> set { it.copy(trackpadSwipeNavigation = v) } }

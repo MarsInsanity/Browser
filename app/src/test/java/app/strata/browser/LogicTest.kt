@@ -47,6 +47,24 @@ class LogicTest {
     }
 
     @Test
+    fun chromeIdentity() {
+        val ua = app.strata.browser.engine.UserAgents
+        // Brand lists real Chrome sends (GREASE brand and order depend on the major version).
+        assertEquals(
+            listOf("Not_A Brand" to "8", "Chromium" to "120", "Google Chrome" to "120"),
+            ua.brandList(120, full = false, fullVersion = "120.0.6099.230").map { it.brand to it.version },
+        )
+        assertEquals(
+            listOf("Not(A:Brand" to "99", "Google Chrome" to "133", "Chromium" to "133"),
+            ua.brandList(133, full = false, fullVersion = "133.0.6943.49").map { it.brand to it.version },
+        )
+        assertTrue(ua.compare("159.0.8154.33", "157.0.7000.1") > 0)
+        assertTrue(ua.compare("158.0.1.2", "158.0.1.10") < 0)
+        // 2026-11-28 → Firefox 159 on the four-week cadence.
+        assertEquals(159, ua.firefoxVersion(1_795_824_000_000L))
+    }
+
+    @Test
     fun searchProviders() {
         val (yt, terms) = app.strata.browser.ui.command.providerFor("yt lofi beats")!!
         assertEquals("YouTube", yt.name)

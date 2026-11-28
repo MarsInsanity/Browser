@@ -61,6 +61,8 @@ data class AppSettings(
     val autoplay: Boolean = true,
     val linkStatus: Boolean = true,
     val remoteDebugging: Boolean = false,
+    /** Report the current Chrome stable version even when the installed WebView lags behind. */
+    val followChromeStable: Boolean = true,
     val javascript: Boolean = true,
     // Appearance (defaults follow the Crest design tokens)
     val themeMode: ThemeMode = ThemeMode.SYSTEM,

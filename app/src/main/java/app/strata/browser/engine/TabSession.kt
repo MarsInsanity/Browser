@@ -79,6 +79,9 @@ class TabSession(val tabId: String) {
     internal var scriptletKey: String? = null
     internal var lastLoadedAt: Long = 0
     internal var lastCrashAt: Long = 0
+    @Volatile var lastJsMenuAt: Long = 0
+    /** Using the sign-in compatibility identity (see TabEngine.handleSignInRejection). */
+    @Volatile var compatIdentity: Boolean = false
     var lastHiddenAt: Long = System.currentTimeMillis()
 
     fun resetForNavigation(newUrl: String) {
