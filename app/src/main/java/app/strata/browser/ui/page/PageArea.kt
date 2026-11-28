@@ -131,7 +131,9 @@ fun PageSlot(c: WindowController, tabId: String, focused: Boolean, modifier: Mod
     val state by c.store.state.collectAsState()
     val tab = state.tab(tabId) ?: state.tab(c.peek?.session?.tabId)
     val session = c.engine.session(tabId)
-    val host = c.activity ?: return
+    // Null only without a window to attach a WebView to (screenshot tests): the page card, start
+    // page and overlays still draw.
+    val host = c.activity
     val elsewhere = session.hostWindowId != null && session.hostWindowId != c.windowId
     var steal by remember(tabId) { mutableStateOf(false) }
     // Also what shows beside a page held at its earlier size while the area grows (PageContainer).
@@ -142,6 +144,7 @@ fun PageSlot(c: WindowController, tabId: String, focused: Boolean, modifier: Mod
         when {
             isStart -> StartPage(c, Modifier.fillMaxSize())
             elsewhere && !steal -> ElsewherePlaceholder { steal = true }
+            host == null -> {}
             else -> key(tabId) {
                 AndroidView(
                     // Holds the page's size while a drag or animation keeps resizing it (see PageContainer).

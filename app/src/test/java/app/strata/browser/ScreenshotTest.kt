@@ -462,6 +462,72 @@ class ScreenshotTest {
         compose.onRoot().captureRoboImage("screenshots/wide-site-controls.png")
     }
 
+    private fun selectTheVerge(c: WindowController): app.strata.browser.engine.TabSession {
+        val tab = c.store.current.tabs.first { it.title == "The Verge" }
+        compose.runOnUiThread { c.select(tab.id) }
+        return c.engine.session(tab.id).also { it.url = tab.url }
+    }
+
+    @Test
+    fun thePageCardIsDrawnWithoutAWindow() {
+        // No activity here, so no WebView: the selected page's card is still drawn (white, not the
+        // window's gradient), so the images show the page area and what draws over it.
+        val c = seeded()
+        selectTheVerge(c)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val root = compose.activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0)
+        val image = android.graphics.Bitmap.createBitmap(root.width, root.height, android.graphics.Bitmap.Config.ARGB_8888)
+        compose.runOnUiThread { root.draw(android.graphics.Canvas(image)) }
+        org.junit.Assert.assertEquals(android.graphics.Color.WHITE, image.getPixel(image.width * 7 / 10, image.height / 2))
+    }
+
+    @Test
+    fun findBar() {
+        val c = seeded()
+        selectTheVerge(c)
+        c.findOpen = true
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Find in page").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/wide-find.png")
+        compose.onAllNodesWithContentDescription("Done").onFirst().performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertFalse(c.findOpen)
+        compose.onNodeWithText("Find in page").assertDoesNotExist()
+    }
+
+    @Test
+    fun pageError() {
+        val c = seeded()
+        val s = selectTheVerge(c)
+        s.error = app.strata.browser.engine.PageError.Network(-2, "net::ERR_NAME_NOT_RESOLVED", s.url)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Can't open this page").assertExists()
+        compose.onNodeWithText("Reload").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/wide-page-error.png")
+    }
+
+    @Test
+    fun permissionPrompt() {
+        val c = seeded()
+        val s = selectTheVerge(c)
+        var answer: Pair<Boolean, Boolean>? = null
+        s.prompt = app.strata.browser.engine.PagePrompt.Permission("https://www.theverge.com", listOf("camera")) { allow, remember ->
+            answer = allow to remember
+            s.prompt = null
+        }
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Use your camera?").assertExists()
+        com.github.takahirom.roborazzi.captureScreenRoboImage("screenshots/wide-permission.png")
+        compose.onNodeWithText("Allow").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(true to true, answer)
+        compose.onNodeWithText("Use your camera?").assertDoesNotExist()
+    }
+
     @Test
     fun darkStartPage() {
         RuntimeEnvironment.setQualifiers("+night")
