@@ -256,7 +256,9 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     val openTabs = s.tabs.filter { t ->
         val sp = s.space(t.spaceId)
         if (t.hidden) return@filter false
-        sp != null && (!sp.isPrivate || sp.id == space.id) && (t.displayTitle.lowercase().contains(lower) || t.url.lowercase().contains(lower))
+        // Never a locked Space's tabs (their titles and addresses are what the lock hides).
+        sp != null && (!sp.isPrivate || sp.id == space.id) && !c.app.isLocked(sp, s) &&
+            (t.displayTitle.lowercase().contains(lower) || t.url.lowercase().contains(lower))
     }
     val inSpace = openTabs.filter { it.spaceId == space.id }
     val tabMatch = inSpace.firstOrNull { Urls.displayHost(it.url).startsWith(lower) || it.displayTitle.lowercase().startsWith(lower) }

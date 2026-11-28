@@ -525,8 +525,10 @@ private fun Spaces(app: StrataApp, session: SessionState) {
     Section(null) {
         spaces.forEachIndexed { i, sp ->
             val parent = spaces.firstOrNull { it.id != sp.id && it.storageId == sp.storageId && it.storageId == it.id }
+            // Settings can't ask for the device lock: a locked Space is edited or deleted once unlocked.
+            val locked = app.isLocked(sp, session)
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 60.dp).browserClickable({ editing = sp.id }, label = "Edit ${sp.name}")
+                Modifier.fillMaxWidth().heightIn(min = 60.dp).browserClickable({ if (!locked) editing = sp.id }, label = "Edit ${sp.name}")
                     .padding(start = if (parent != null) 44.dp else 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -537,7 +539,7 @@ private fun Spaces(app: StrataApp, session: SessionState) {
                     Text(
                         listOfNotNull(
                             parent?.let { "Sub-Space of ${it.name}" },
-                            "${session.tabsIn(sp.id).size} tabs",
+                            if (locked) "Locked" else "${session.tabsIn(sp.id).size} tabs",
                             sp.settings.blocking?.let { "Blocking ${it.name.lowercase()}" },
                         ).joinToString(" · "),
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -550,18 +552,19 @@ private fun Spaces(app: StrataApp, session: SessionState) {
                 androidx.compose.material3.IconButton(onClick = { app.store.moveSpace(sp.id, i + 1) }, enabled = i < spaces.lastIndex) {
                     Icon(Icons.Rounded.ArrowDownward, "Move ${sp.name} down", tint = if (i < spaces.lastIndex) muted else muted.copy(alpha = 0.3f))
                 }
-                androidx.compose.material3.IconButton(onClick = { editing = sp.id }) {
-                    Icon(Icons.Rounded.Edit, "Edit ${sp.name}", tint = MaterialTheme.colorScheme.primary)
+                androidx.compose.material3.IconButton(onClick = { editing = sp.id }, enabled = !locked) {
+                    Icon(Icons.Rounded.Edit, "Edit ${sp.name}", tint = if (!locked) MaterialTheme.colorScheme.primary else muted.copy(alpha = 0.3f))
                 }
                 // Asks first (DeleteSpaceDialog); the last Space can't go.
-                androidx.compose.material3.IconButton(onClick = { deleting = sp }, enabled = app.canDeleteSpace(sp.id)) {
-                    Icon(Icons.Rounded.Delete, "Delete ${sp.name}", tint = if (app.canDeleteSpace(sp.id)) MaterialTheme.colorScheme.error else muted.copy(alpha = 0.3f))
+                val deletable = app.canDeleteSpace(sp.id) && !locked
+                androidx.compose.material3.IconButton(onClick = { deleting = sp }, enabled = deletable) {
+                    Icon(Icons.Rounded.Delete, "Delete ${sp.name}", tint = if (deletable) MaterialTheme.colorScheme.error else muted.copy(alpha = 0.3f))
                 }
             }
             if (i < spaces.lastIndex) Divider()
         }
     }
-    Note("Tap a Space, or its pencil, to edit its look, search engine, blocking level, cleanup schedule, Sub-Space sharing and lock. The bin deletes it (after asking).")
+    Note("Tap a Space, or its pencil, to edit its look, search engine, blocking level, cleanup schedule, Sub-Space sharing and lock. The bin deletes it (after asking). A locked Space can be edited or deleted after you unlock it in a browser window.")
     if (!Profiles.supported) {
         Note("⚠️ This Android System WebView can't isolate Spaces yet, so they share website data. Update Android System WebView to enable isolation.")
     }

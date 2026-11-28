@@ -5,6 +5,8 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
@@ -18,6 +20,8 @@ import app.strata.browser.ui.BrowserScreen
 import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.SidebarItem
 import app.strata.browser.ui.Utility
+import app.strata.browser.ui.command.PaletteItem
+import app.strata.browser.ui.command.buildSections
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.settings.Page
 import app.strata.browser.ui.settings.SettingsRoot
@@ -212,11 +216,11 @@ class ParityTest {
         val c = WindowController(app, "parity-lock-group")
         c.switchSpace(sub.id)
         compose.setContent { BrowserScreen(c) }
-        compose.onNodeWithText("Space Locked").assertExists()
+        compose.onNodeWithText("Unlock to view your tabs.").assertExists()
         // One profile, one history: unlocking a member unlocks the group.
         compose.runOnUiThread { app.unlock(primary) }
         compose.waitForIdle()
-        compose.onNodeWithText("Space Locked").assertDoesNotExist()
+        compose.onNodeWithText("Unlock to view your tabs.").assertDoesNotExist()
     }
 
     @Test
@@ -237,5 +241,31 @@ class ParityTest {
         compose.waitForIdle()
         assertTrue(store.current.spaces.filter { it.storageId == primary.storageId }.none { it.settings.lockWithBiometrics })
         assertTrue(!app.lockRequired(primary) && !app.lockRequired(sub))
+    }
+
+    @Test
+    fun aLockedSpaceStaysHiddenFromOtherSpaces() {
+        val store = app.store
+        val open = store.createSpace("Open", "📂", store.current.spaces.first().theme)
+        val locked = store.createSpace("Vault", "🔐", store.current.spaces.first().theme)
+        store.openTab(locked.id, "https://secret.test/inbox", TabKind.TEMP, title = "Secret inbox")
+        store.updateSpaceSettings(locked.id) { it.copy(lockWithBiometrics = true) }
+        val c = WindowController(app, "parity-lock-hidden")
+        c.switchSpace(open.id)
+        // The palette doesn't list its tabs.
+        val found = buildSections(c, "secret", emptyList(), emptyList()).flatMap { it.items }
+        assertTrue(found.none { it is PaletteItem.SwitchTab })
+        compose.setContent { BrowserScreen(c) }
+        // Its menu doesn't open the Studio without the device lock (none in tests).
+        compose.onNodeWithContentDescription("Vault").performMouseInput { rightClick() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Edit Space…").performClick()
+        compose.waitForIdle()
+        assertNull(c.studioSpaceId)
+        // Its page in the Space pager shows only its name.
+        compose.runOnUiThread { c.switchSpace(locked.id) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Unlock Vault").assertExists()
+        compose.onAllNodesWithText("Secret inbox").assertCountEquals(0)
     }
 }

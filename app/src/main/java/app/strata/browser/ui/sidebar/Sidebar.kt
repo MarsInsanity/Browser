@@ -398,7 +398,31 @@ private fun SpacePager(c: WindowController, state: SessionState, modifier: Modif
             if (creatable) NewSpacePage(c)
             return@HorizontalPager
         }
-        SpaceList(c, state, space)
+        // A locked Space shows only its name, even while swiping past it.
+        if (c.app.isLocked(space, state)) LockedSpacePage(c, space) else SpaceList(c, state, space)
+    }
+}
+
+@Composable
+private fun LockedSpacePage(c: WindowController, space: Space) {
+    val colors = LocalSpaceColors.current
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(Icons.Rounded.Lock, null, Modifier.size(28.dp), tint = colors.content)
+        Spacer(Modifier.height(10.dp))
+        Text(space.name, color = colors.content, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(4.dp))
+        Text("Space Locked", color = colors.contentSecondary, fontSize = 12.sp)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Unlock", color = colors.content, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(colors.content.copy(alpha = 0.10f))
+                .browserClickable({ c.activity?.authenticate("Unlock ${space.name}") { c.app.unlock(space) } }, label = "Unlock ${space.name}")
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+        )
     }
 }
 
@@ -1108,20 +1132,25 @@ fun SpaceMenu(c: WindowController, space: Space, expanded: Boolean, onDismiss: (
     if (!expanded) return
     DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
         fun act(block: () -> Unit) = { onDismiss(); block() }
+        // What reaches into a locked Space from another one (its look and lock, its tabs, deleting
+        // it) asks for the device lock first.
+        fun unlocked(block: () -> Unit) {
+            if (!c.app.isLocked(space)) block() else c.activity?.authenticate("Unlock ${space.name}") { c.app.unlock(space); block() }
+        }
         MenuEntry("New Tab", Icons.Rounded.Add, onClick = act { c.switchSpace(space.id); c.newTab() })
         MenuEntry("New Window", Icons.Rounded.OpenInNew, onClick = act { c.newWindow() })
         MenuEntry("All Windows…", Icons.Rounded.FilterNone, onClick = act { c.windowsDialog = true })
         MenuEntry("New Folder", Icons.Rounded.CreateNewFolder, onClick = act { c.switchSpace(space.id); c.newFolder(saved = true) })
         MenuEntry("Collapse All Folders", Icons.Rounded.UnfoldLess, onClick = act { c.collapseAllFolders() })
         MenuEntry("Show History", Icons.Rounded.History, onClick = act { c.utility = Utility.HISTORY })
-        if (!space.isPrivate) MenuEntry("Edit Space…", Icons.Rounded.Palette, onClick = act { c.studioSpaceId = space.id })
+        if (!space.isPrivate) MenuEntry("Edit Space…", Icons.Rounded.Palette, onClick = act { unlocked { c.studioSpaceId = space.id } })
         if (space.isPrivate) {
             MenuEntry("Search Engine: ${c.app.settings.searchEngineFor(space).name}…", Icons.Rounded.Search, onClick = { enginePicker = true })
             MenuEntry("Close Private Tabs", Icons.Rounded.Close, onClick = act { c.app.closePrivateTabs() })
         }
         HorizontalDivider()
-        MenuEntry("Clear Other Tabs", Icons.Rounded.ClearAll, onClick = act { c.clearOtherTabs(space.id) })
-        MenuEntry("Clear All Tabs", Icons.Rounded.DeleteSweep, onClick = act { c.clearOtherTabs(space.id, all = true) })
+        MenuEntry("Clear Other Tabs", Icons.Rounded.ClearAll, onClick = act { unlocked { c.clearOtherTabs(space.id) } })
+        MenuEntry("Clear All Tabs", Icons.Rounded.DeleteSweep, onClick = act { unlocked { c.clearOtherTabs(space.id, all = true) } })
         if (!space.isPrivate) {
             val spaces = c.store.current.orderedSpaces().filter { !it.isPrivate }
             val idx = spaces.indexOfFirst { it.id == space.id }
@@ -1131,7 +1160,9 @@ fun SpaceMenu(c: WindowController, space: Space, expanded: Boolean, onDismiss: (
         if (c.app.canDeleteSpace(space.id)) {
             HorizontalDivider()
             // Asks first (DeleteSpaceDialog).
-            MenuEntry("Delete Space…", Icons.Rounded.Delete, danger = true, onClick = { confirmDelete = true })
+            MenuEntry("Delete Space…", Icons.Rounded.Delete, danger = true, onClick = {
+                if (c.app.isLocked(space)) { onDismiss(); unlocked { confirmDelete = true } } else confirmDelete = true
+            })
         }
     }
 }
