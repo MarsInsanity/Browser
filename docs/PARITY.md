@@ -33,8 +33,8 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Address field: two lines host/path, loading fill [2.3] | ✅ | |
 | Now Playing widget [4.15] | ✅ | Play/pause, mute, jump to tab. |
 | Tab status badges (playing/muted) | ✅ | Audio visualizer ⏳. |
-| Hover previews (tab/folder cards) | ⏳ | |
-| Getting Started interactive guide [4.17] | ⏳ | First run seeds starter pins instead. |
+| Hover previews (tab/folder cards) | 🟡 | Tab hover cards with title, address and state (pointer only). Folder cards ⏳. |
+| Getting Started interactive guide [4.17] | 🟡 | First run seeds starter pins and the Start Page shows a dismissible tips card. Interactive practice workspace ⏳. |
 
 ## Crest Studio / Appearance
 
@@ -50,7 +50,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Command palette: top hit, intent, tabs, pinned & saved, history, actions, Spaces, suggestions [4.1] | ✅ | Inline completion, calculator, Ctrl/Shift/Alt+Enter routing. Provider shortcuts (`yt`+Tab), @ scopes, learning ⏳. |
+| Command palette: top hit, intent, tabs, pinned & saved, history, actions, Spaces, suggestions [4.1] | ✅ | Inline completion, calculator, Ctrl/Shift/Alt+Enter routing. Provider shortcuts (`yt cats`, `w`, `gh`, `maps`, `claude`, … 28 providers). Provider chips/Tab completion, @ scopes, learning ⏳. |
 | Peek (hold link; cross-site links from pins/saved) [4.4] | ✅ | Open in Space / other Space, link menu. |
 | Link & image context menus incl. Open in Other Space [4.6] | ✅ | Right click and long press. |
 | Quick Window / link routing [4.5] | 🟡 | Host routes per Space + default Space for external links. Quick Window card ⏳. |
