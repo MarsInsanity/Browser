@@ -155,11 +155,12 @@ class WindowController(val app: StrataApp, val windowId: String) {
     fun searchTemplate(space: Space = currentSpace()) = app.settings.searchEngineFor(space).template
 
     fun pins(spaceId: String, s: SessionState = store.current) =
-        s.tabs.filter { it.spaceId == spaceId && it.kind == TabKind.PIN }.sortedBy { it.order }
+        s.tabs.filter { it.spaceId == spaceId && it.kind == TabKind.PIN && !it.hidden }.sortedBy { it.order }
 
     fun sidebarItems(spaceId: String, s: SessionState, savedCollapsed: Boolean): List<SidebarItem> {
         val out = mutableListOf<SidebarItem>()
-        val tabs = s.tabs.filter { it.spaceId == spaceId && it.kind != TabKind.PIN }
+        // Custom Tab pages (hidden) belong to the other app's sheet: never listed, never cycled to.
+        val tabs = s.tabs.filter { it.spaceId == spaceId && it.kind != TabKind.PIN && !it.hidden }
         val folders = s.folders.filter { it.spaceId == spaceId }
         val emittedSplits = mutableSetOf<String>()
 

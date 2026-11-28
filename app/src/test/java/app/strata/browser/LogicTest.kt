@@ -112,6 +112,11 @@ class LogicTest {
         assertTrue(page.hidden)
         assertTrue("its window is a Custom Tab", app.store.current.window(c.windowId)!!.customTab)
         org.junit.Assert.assertFalse("never listed in the sidebar", app.store.current.tabsIn(page.spaceId).any { it.id == page.id })
+        // The main window never shows or cycles to it, and Sync never uploads it.
+        val main = WindowController(app, "ct-main-window")
+        org.junit.Assert.assertFalse(main.sidebarItems(page.spaceId, app.store.current, false).any { it is SidebarItem.TabRow && it.tab.id == page.id })
+        org.junit.Assert.assertFalse(main.orderedTabs(page.spaceId).any { it.id == page.id })
+        org.junit.Assert.assertFalse(app.sync.localTabs().any { page.url in it.urlHistory })
         // Closing leaves nothing behind.
         ct.get().finish()
         ct.pause().stop().destroy()

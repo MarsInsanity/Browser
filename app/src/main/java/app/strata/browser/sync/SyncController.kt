@@ -231,11 +231,11 @@ class SyncController(private val app: StrataApp) {
         return s.space(_prefs.value.historySpaceId) ?: s.orderedSpaces().firstOrNull { !it.isPrivate }
     }
 
-    private fun localTabs(): List<LocalTab> {
+    internal fun localTabs(): List<LocalTab> {
         val s = app.store.current
         val private = s.spaces.filter { it.isPrivate }.map { it.id }.toSet()
         return s.tabs.asSequence()
-            .filter { it.spaceId !in private && Urls.isHttp(it.url) }
+            .filter { it.spaceId !in private && !it.hidden && Urls.isHttp(it.url) }
             .sortedByDescending { it.lastActiveAt }
             .take(200)
             .map { LocalTab(title = it.displayTitle.take(200), urlHistory = listOf(it.url), icon = null, lastUsedMs = it.lastActiveAt, pinned = it.kind == TabKind.PIN) }
