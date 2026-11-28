@@ -242,6 +242,21 @@ class SyncClientTest {
         assertEquals("https://new.strata/", tabs[0].jsonObject["urlHistory"]!!.jsonArray[0].jsonPrimitive.content)
     }
 
+    @Test fun forceDownloadFetchesUnchangedCollectionsAgain() = runBlocking {
+        populateZenAccount()
+        val first = client.sync(fake.account(), localData())
+        now += 60_000
+        // The app lost its copies (process restart): the server data has not changed, but it is needed again.
+        val again = client.sync(first.account, localData().copy(forceDownload = setOf("bookmarks", "spaces")))
+        assertEquals(EngineStatus.SYNCED, again.engineStatus["bookmarks"])
+        assertNotNull(first.bookmarks)
+        assertEquals(first.bookmarks, again.bookmarks)
+        assertEquals(EngineStatus.SYNCED, again.engineStatus["spaces"])
+        assertEquals(first.zenSpaces, again.zenSpaces)
+        // Only what was asked for: history is not downloaded again.
+        assertEquals(emptyList<RemoteVisit>(), again.remoteHistory)
+    }
+
     @Test fun missingCryptoKeysRefusesWithoutWriting() = runBlocking {
         fake.setupMetaAndKeys(withKeys = false)
         fake.putRecord("clients", """{"id":"zenClient001","name":"Zen","type":"desktop","fxaDeviceId":"z","commands":[]}""")

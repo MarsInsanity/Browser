@@ -415,7 +415,7 @@ private class SyncPass(
 
     /** True if [collection] must be downloaded in full this pass. */
     private fun changed(collection: String): Boolean {
-        if (local.forceFullDownload) return true
+        if (local.forceFullDownload || collection in local.forceDownload) return true
         val last = s.account.sync.engines[collection]?.lastSync ?: return true
         return ServerTs.isNewer(info[collection], last)
     }

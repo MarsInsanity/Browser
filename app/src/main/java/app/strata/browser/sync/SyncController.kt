@@ -2,6 +2,7 @@ package app.strata.browser.sync
 
 import android.content.Context
 import android.os.Build
+import android.util.AtomicFile
 import android.util.Log
 import android.widget.Toast
 import androidx.work.Constraints
@@ -45,7 +46,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 data class SyncStatus(val running: Boolean = false, val lastSyncMs: Long = 0, val error: String? = null, val needsSignIn: Boolean = false)
@@ -92,6 +97,17 @@ class SyncController(private val app: StrataApp) {
     private val _bookmarks = MutableStateFlow<BookmarkNode?>(null)
     val bookmarks: StateFlow<BookmarkNode?> = _bookmarks
 
+    // The server sends spaces and bookmarks again only when they change, so the last download is kept
+    // on disk: without it the imports would stay unavailable after every process restart.
+    private val zenFile = AtomicFile(File(app.filesDir, "sync-zen-spaces.json"))
+    private val bookmarksFile = AtomicFile(File(app.filesDir, "sync-zen-bookmarks.json"))
+    private val savedDownloads = scope.launch {
+        read(zenFile)?.let { t -> runCatching { ZenSpaces.fromRecords(json.parseToJsonElement(t).jsonArray.map { it.jsonObject }) }.getOrNull() }
+            ?.let { _zen.compareAndSet(null, it) }
+        read(bookmarksFile)?.let { runCatching { json.decodeFromString(BookmarkNode.serializer(), it) }.getOrNull() }
+            ?.let { _bookmarks.compareAndSet(null, it) }
+    }
+
     private val _prefs = MutableStateFlow(
         prefsFile.getString("prefs", null)?.let { runCatching { json.decodeFromString(SyncPrefs.serializer(), it) }.getOrNull() } ?: SyncPrefs(),
     )
@@ -109,6 +125,39 @@ class SyncController(private val app: StrataApp) {
         runCatching { secure.write(account?.toJson()) }.onFailure { Log.e(TAG, "Could not store account", it) }
     }
 
+    private fun read(file: AtomicFile): String? = runCatching { if (file.baseFile.exists()) String(file.readFully()) else null }.getOrNull()
+
+    private fun write(file: AtomicFile, text: String?) {
+        if (text == null) { file.delete(); return }
+        runCatching {
+            val out = file.startWrite()
+            try {
+                out.write(text.toByteArray())
+                file.finishWrite(out)
+            } catch (t: Throwable) {
+                file.failWrite(out)
+                throw t
+            }
+        }.onFailure { Log.w(TAG, "Could not save ${file.baseFile.name}", it) }
+    }
+
+    internal fun keepZenSpaces(zen: ZenSpaces) {
+        _zen.value = zen
+        write(zenFile, JsonArray(zen.buildUploadRecords()).toString())
+    }
+
+    internal fun keepBookmarks(root: BookmarkNode) {
+        _bookmarks.value = root
+        write(bookmarksFile, json.encodeToString(BookmarkNode.serializer(), root))
+    }
+
+    private fun forgetDownloads() {
+        _zen.value = null
+        _bookmarks.value = null
+        write(zenFile, null)
+        write(bookmarksFile, null)
+    }
+
     val deviceName: String
         get() = _prefs.value.deviceName ?: "Strata on ${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
 
@@ -122,6 +171,8 @@ class SyncController(private val app: StrataApp) {
     suspend fun completeSignIn(flow: OAuthFlow, outcome: WebChannelBridge.Outcome.OAuthCode): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             var acct = auth.completeOAuthFlow(flow, outcome)
+            savedDownloads.join()
+            if (_account.value?.uid != acct.uid) forgetDownloads()
             persist(acct)
             acct = runCatching { auth.registerOrUpdateDevice(acct, deviceName, "tablet") }.getOrElse { acct }
             persist(acct)
@@ -137,8 +188,7 @@ class SyncController(private val app: StrataApp) {
             runCatching { client.signOut(acct) }
             persist(null)
             _clients.value = emptyList()
-            _zen.value = null
-            _bookmarks.value = null
+            forgetDownloads()
             _status.value = SyncStatus()
             WorkManager.getInstance(app).cancelUniqueWork(WORK)
         }
@@ -156,6 +206,7 @@ class SyncController(private val app: StrataApp) {
         if (!mutex.tryLock()) return
         try {
             _status.value = _status.value.copy(running = true, error = null)
+            savedDownloads.join()
             val historySpace = historySpace()
             val unsynced = historySpace?.let { app.history.unsyncedHistory(it.storageId, 400) }.orEmpty()
             val local = LocalData(
@@ -165,13 +216,18 @@ class SyncController(private val app: StrataApp) {
                 historySince = if (acct.sync.lastSyncedAtMs == 0L) System.currentTimeMillis() - 30L * 86_400_000 else null,
                 engines = _prefs.value.engines,
                 clientInfo = ClientInfo(appPackage = app.packageName, device = Build.MODEL, version = BuildConfig.VERSION_NAME),
+                // No copy (e.g. saved by an older version): download again even though the server's is unchanged.
+                forceDownload = buildSet {
+                    if (_zen.value == null) add(ZenSpaces.COLLECTION)
+                    if (_bookmarks.value == null) add("bookmarks")
+                },
             )
             val sync = SyncClient(http, auth, SyncOptions(ignoreBackoff = manual))
             val result = sync.sync(acct, local)
             persist(result.account)
             _clients.value = result.remoteClients.filter { !it.isStale }
-            if (result.engineStatus["spaces"] != EngineStatus.UNCHANGED) result.zenSpaces?.let { _zen.value = it }
-            if (result.engineStatus["bookmarks"] != EngineStatus.UNCHANGED) result.bookmarks?.let { _bookmarks.value = it }
+            if (result.engineStatus["spaces"] != EngineStatus.UNCHANGED) result.zenSpaces?.let { keepZenSpaces(it) }
+            if (result.engineStatus["bookmarks"] != EngineStatus.UNCHANGED) result.bookmarks?.let { keepBookmarks(it) }
             historySpace?.let { sp ->
                 for (v in result.remoteHistory) app.history.mergeRemoteVisit(sp.storageId, v.url, v.title, v.lastVisitMs)
                 app.history.markSynced(result.uploadedHistoryIds)

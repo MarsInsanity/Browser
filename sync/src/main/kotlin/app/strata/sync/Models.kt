@@ -170,6 +170,8 @@ data class LocalData(
     val clientInfo: ClientInfo = ClientInfo(),
     /** Re-download bookmarks/passwords/spaces even if the server says they did not change. */
     val forceFullDownload: Boolean = false,
+    /** Collections ("bookmarks", "passwords", "spaces") to download in full this pass even if unchanged, e.g. when the app lost its copy. */
+    val forceDownload: Set<String> = emptySet(),
     /** Experimental, only used when [SyncOptions.enableZenSpacesWrites] is true. Cleartexts from [ZenSpaces.buildUploadRecords]. */
     val zenSpacesToUpload: List<kotlinx.serialization.json.JsonObject> = emptyList(),
 )
@@ -327,6 +329,7 @@ data class ClientCommand(val command: String, val args: List<String?>, val flowI
 
 enum class BookmarkType { FOLDER, BOOKMARK, QUERY, SEPARATOR }
 
+@Serializable
 data class BookmarkNode(
     /** Server record id ("places", "menu", "toolbar", "unfiled", "mobile", or a 12-char guid). */
     val guid: String,

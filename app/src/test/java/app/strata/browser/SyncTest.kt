@@ -9,11 +9,19 @@ import app.strata.browser.model.TabKind
 import app.strata.browser.sync.SyncController
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.sync.DevicesList
+import app.strata.sync.BookmarkNode
+import app.strata.sync.BookmarkType
 import app.strata.sync.FxaAccount
 import app.strata.sync.RemoteClient
 import app.strata.sync.RemoteTab
 import app.strata.sync.ScopedKey
+import app.strata.sync.ZenSpaces
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -64,5 +72,36 @@ class SyncTest {
         compose.setContent { DevicesList(c) }
         compose.onNodeWithText("GitHub").assertExists()
         assertEquals(1, compose.onAllNodesWithText("YouTube").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun zenSpacesAndBookmarksAreStillThereAfterARestart() {
+        // The server only sends them again once they change, so the copy from the last download must last.
+        val zen = ZenSpaces.fromRecords(
+            listOf(
+                """{"id":"{aaaa}","kind":"space","data":{"uuid":"{aaaa}","name":"Work","icon":"💼","theme":{"type":"gradient"},"containerGuid":null,"children":["T1"]}}""",
+                """{"id":"T1","kind":"tab","data":{"tabId":"T1","url":"https://zen-browser.app/","title":"Zen","pinned":true,"workspaceUuid":"{aaaa}","staticLabel":"Home"}}""",
+                """{"id":"layout","kind":"layout","data":{"spaces":["{aaaa}"],"essentials":{}}}""",
+            ).map { Json.parseToJsonElement(it).jsonObject },
+        )
+        val bookmarks = BookmarkNode(
+            BookmarkNode.ROOT, BookmarkType.FOLDER, null, null, null,
+            listOf(
+                BookmarkNode(
+                    BookmarkNode.TOOLBAR, BookmarkType.FOLDER, "Bookmarks Toolbar", null, BookmarkNode.ROOT,
+                    listOf(BookmarkNode("bmk000000001", BookmarkType.BOOKMARK, "Mozilla", "https://www.mozilla.org/", BookmarkNode.TOOLBAR, tags = listOf("web"))),
+                ),
+            ),
+        )
+        app.sync.keepZenSpaces(zen)
+        app.sync.keepBookmarks(bookmarks)
+
+        val restarted = SyncController(app)
+        runBlocking {
+            withTimeout(5_000) {
+                assertEquals(zen, restarted.zenSpaces.first { it != null })
+                assertEquals(bookmarks, restarted.bookmarks.first { it != null })
+            }
+        }
     }
 }
