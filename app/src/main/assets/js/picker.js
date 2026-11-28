@@ -121,6 +121,12 @@
     else if (a === 'block' && target) {
       const s = selectorFor(target);
       target.style.setProperty('display', 'none', 'important');
+      // The new rule applies to the whole page right away: single-page apps re-create the element.
+      try {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(s + '{display:none!important}');
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+      } catch (err) {}
       try { B.picked(NONCE, s, location.hostname); } catch (err) {}
       cleanup();
     }
