@@ -365,14 +365,17 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     // ---- Closing --------------------------------------------------------------------------
 
-    fun close(tabId: String) {
+    fun close(tabId: String, archive: Boolean = true) {
         val s = store.current
         val tab = s.tab(tabId) ?: return
         val wasSelected = selectedTabId(tab.spaceId) == tabId || focusedTabId() == tabId
         val order = orderedTabs(tab.spaceId).map { it.id }
         val idx = order.indexOf(tabId)
         if (tab.kind == TabKind.TEMP) {
-            app.closeTab(tabId)
+            if (archive) app.closeTab(tabId) else {
+                engine.close(tabId)
+                store.closeTab(tabId, archiveIt = false)
+            }
             if (wasSelected) {
                 val opener = tab.openerId?.let { store.current.tab(it) }
                 val candidates = orderedTabs(tab.spaceId).filter { it.kind == TabKind.TEMP }
@@ -380,12 +383,23 @@ class WindowController(val app: StrataApp, val windowId: String) {
                     ?: candidates.getOrNull(candidates.indexOfFirst { o -> order.indexOf(o.id) > idx }.takeIf { it >= 0 } ?: candidates.lastIndex)
                 if (next != null) select(next.id) else store.clearSelection(windowId, tab.spaceId)
             }
-            notice = Notice("Tab archived", "Undo") { reopenClosed() }
+            if (archive) notice = Notice("Tab archived", "Undo") { reopenClosed() }
         } else {
             // Pins and saved tabs unload and return to their home URL.
             app.closeTab(tabId)
             if (wasSelected) store.clearSelection(windowId, tab.spaceId)
         }
+    }
+
+    /**
+     * A page closed itself (window.close): a pop-up that finished (Sign in with Google, PayPal)
+     * goes, unarchived, and its opener is shown again.
+     */
+    fun onPageClosedItself(tabId: String) {
+        val tab = store.current.tab(tabId)
+        // Custom Tab pages leave its stack; pins and saved tabs go back to their home page.
+        if (tab == null || tab.hidden || tab.kind != TabKind.TEMP) { app.closeTab(tabId); return }
+        close(tabId, archive = tab.openerId?.let { store.current.tab(it) } == null)
     }
 
     fun closeFocused() {

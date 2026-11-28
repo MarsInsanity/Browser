@@ -578,6 +578,11 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         permissionLauncher.launch(missing.toTypedArray())
     }
 
+    override fun onPageClosedItself(tabId: String): Boolean {
+        controller.onPageClosedItself(tabId)
+        return true
+    }
+
     override fun onSwipeNavigate(session: TabSession, back: Boolean) {
         if (back) app.engine.goBack(session.tabId) else app.engine.goForward(session.tabId)
     }

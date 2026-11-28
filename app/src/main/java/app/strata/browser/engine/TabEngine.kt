@@ -76,6 +76,8 @@ interface WindowHost {
     fun onSwipeNavigate(session: TabSession, back: Boolean)
     fun onElementPicked(session: TabSession, selector: String, host: String)
     fun openLinkFromPage(session: TabSession, url: String, background: Boolean)
+    /** A page closed itself (window.close). Returns false when the window doesn't handle it. */
+    fun onPageClosedItself(tabId: String): Boolean = false
     /** A container that stays attached to the window but is never drawn or touched (background playback). */
     val mediaHolder: ViewGroup? get() = null
 }
@@ -1281,7 +1283,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onCloseWindow(window: WebView) {
-            app.closeTab(s.tabId)
+            // A sign-in or payment pop-up that finished: its window goes back to the page that opened it.
+            if (hostFor(s)?.onPageClosedItself(s.tabId) != true) app.closeTab(s.tabId)
         }
 
         override fun onShowCustomView(view: View, callback: CustomViewCallback) {

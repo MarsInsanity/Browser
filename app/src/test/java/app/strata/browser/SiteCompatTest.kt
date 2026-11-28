@@ -13,6 +13,7 @@ import app.strata.browser.engine.PagePrompt
 import app.strata.browser.engine.TabSession
 import app.strata.browser.engine.WindowHost
 import app.strata.browser.model.TabKind
+import app.strata.browser.ui.WindowController
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -168,6 +169,36 @@ class SiteCompatTest {
         chrome.onGeolocationPermissionsShowPrompt("https://maps.example", callback)
         assertEquals(false, allowed)
         app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun aSignInPopUpThatClosesItselfShowsItsOpenerAgain() {
+        val c = WindowController(app, "popup-window")
+        val space = c.currentSpace()
+        val site = app.store.openTab(space.id, "https://shop.example/", TabKind.TEMP)
+        c.select(site.id)
+        val popup = app.store.openTab(space.id, "https://accounts.example/signin", TabKind.TEMP, openerId = site.id)
+        c.select(popup.id)
+        c.onPageClosedItself(popup.id)
+        assertNull(app.store.current.tab(popup.id))
+        assertEquals("the window shows the site again, not the Start Page", site.id, c.selectedTabId(space.id))
+        assertNull("no 'Tab archived' notice", c.notice)
+        Thread.sleep(300) // the Archive is written on a background thread
+        org.junit.Assert.assertFalse("the pop-up isn't archived", app.history.archived(null, limit = 500).any { it.id == popup.id })
+
+        // The engine hands window.close() to the window showing the page.
+        val closed = mutableListOf<String>()
+        val host = object : TestHost("popup-host") {
+            override fun onPageClosedItself(tabId: String): Boolean { closed += tabId; return true }
+        }
+        app.engine.registerHost(host)
+        val other = app.store.openTab(space.id, "https://accounts.example/oauth", TabKind.TEMP, openerId = site.id)
+        app.engine.attach(other.id, android.widget.FrameLayout(app), host)
+        val wv = app.engine.session(other.id).webView!!
+        shadowOf(wv).webChromeClient.onCloseWindow(wv)
+        assertEquals(listOf(other.id), closed)
+        app.engine.close(other.id)
         app.engine.unregisterHost(host)
     }
 }
