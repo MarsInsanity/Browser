@@ -178,6 +178,12 @@ object UserAgents {
         }.onFailure { Log.w(TAG, "UA metadata", it) }
     }
 
+    /** The client hints Chrome sends with every request (tablet identity), for requests made outside WebView. */
+    fun lowEntropyHints(): Map<String, String> {
+        val brands = brandList(major(), full = false, fullVersion = fullVersion(false)).joinToString(", ") { "\"${it.brand}\";v=\"${it.version}\"" }
+        return mapOf("sec-ch-ua" to brands, "sec-ch-ua-mobile" to "?0", "sec-ch-ua-platform" to "\"Android\"")
+    }
+
     /** Android's version the way Chrome reports it in sec-ch-ua-platform-version: "17" → "17.0.0". */
     fun platformVersion(release: String?): String {
         val parts = release.orEmpty().split('.').map { p -> p.filter(Char::isDigit).toIntOrNull() ?: 0 }

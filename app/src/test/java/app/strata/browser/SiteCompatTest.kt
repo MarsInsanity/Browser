@@ -651,4 +651,14 @@ class SiteCompatTest {
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
     }
+
+    @Test
+    fun iconRequestsCarryTheBrowserIdentity() {
+        val hints = UserAgents.lowEntropyHints()
+        val major = UserAgents.major()
+        assertEquals(true, hints["sec-ch-ua"]!!.contains("\"Google Chrome\";v=\"$major\""))
+        assertEquals("?0", hints["sec-ch-ua-mobile"])
+        assertEquals("\"Android\"", hints["sec-ch-ua-platform"])
+        org.junit.Assert.assertFalse(UserAgents.tablet().contains("okhttp"))
+    }
 }

@@ -27,7 +27,18 @@ class Favicons(context: Context) {
     private val sizes = ConcurrentHashMap<String, Int>()
     private val accents = ConcurrentHashMap<String, Int>()
     private val io = Executors.newFixedThreadPool(2)
-    private val client by lazy { OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build() }
+    // Icons are requested the way the page's own images are: with the browser's identity, never
+    // okhttp's, which bot managers treat as automation (and answer with 403s or challenges).
+    private val client by lazy {
+        OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).addInterceptor { chain ->
+            val request = chain.request().newBuilder()
+                .header("User-Agent", UserAgents.tablet())
+                .header("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+                .header("Sec-Fetch-Dest", "image")
+            UserAgents.lowEntropyHints().forEach { (k, v) -> request.header(k, v) }
+            chain.proceed(request.build())
+        }.build()
+    }
     private val inflight = ConcurrentHashMap.newKeySet<String>()
 
     /** Bumped whenever a new icon lands, so Compose can re-read. */
