@@ -395,6 +395,9 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
 
     val dragScope = androidx.compose.runtime.rememberCoroutineScope()
     val drag = remember { app.strata.browser.ui.components.SheetDrag(dragScope) }
+    // Dragged closed, the sheet stays out of view through the exit; opened again, it starts in place.
+    val open = c.palette != null
+    androidx.compose.runtime.LaunchedEffect(open) { if (open) drag.reset() }
     val close = { c.palette = null }
     val dragDown = remember(drag) { drag.nestedScroll(close) }
     val dragState = androidx.compose.foundation.gestures.rememberDraggableState { dy -> drag.dragBy(dy) }

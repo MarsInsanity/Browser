@@ -108,14 +108,20 @@ class SheetDrag(private val scope: kotlinx.coroutines.CoroutineScope) {
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { offset.snapTo(next) }
     }
 
+    /** Back in place: the sheet opened again (also while its closing animation was still running). */
+    fun reset() {
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { offset.snapTo(0f) }
+    }
+
     /** [velocityY] in px/s, positive downward. Returns true when the sheet should close. */
     fun release(velocityY: Float, onClose: () -> Unit) {
         val close = velocityY > 1100f || (velocityY > -600f && offset.value > height * 0.3f)
         scope.launch {
             if (close) {
                 offset.animateTo(height, androidx.compose.animation.core.tween(160), initialVelocity = velocityY)
+                // It stays down there while the overlay's exit runs: snapping back to 0 here showed the
+                // sheet again for a moment before it slid away. [reset] puts it back when it opens again.
                 onClose()
-                offset.snapTo(0f)
             } else {
                 offset.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 500f), initialVelocity = velocityY)
             }

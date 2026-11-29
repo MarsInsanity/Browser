@@ -1168,6 +1168,43 @@ class ScreenshotTest {
     }
 
     @Test
+    fun aSheetDraggedClosedNeverComesBackBeforeItLeaves() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.runOnUiThread { c.editAddress() }
+        compose.waitForIdle()
+        fun top() = compose.onAllNodesWithTag("palette-sheet").fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.top
+        val start = compose.onNodeWithTag("palette-sheet").fetchSemanticsNode().boundsInRoot
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(androidx.compose.ui.geometry.Offset(start.center.x, start.top + 30f))
+            repeat(6) { moveBy(androidx.compose.ui.geometry.Offset(0f, start.height / 6f), delayMillis = 16) }
+        }
+        repeat(2) { compose.mainClock.advanceTimeByFrame() }
+        val held = top()!!
+        compose.onRoot().performTouchInput { up() }
+        // Frame by frame until it's gone: it only ever moves down (it used to jump back to where it
+        // opened, then slide away).
+        val tops = mutableListOf(held)
+        repeat(40) {
+            compose.mainClock.advanceTimeByFrame()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            top()?.let { tops += it }
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        org.junit.Assert.assertNull(c.palette)
+        org.junit.Assert.assertTrue("held at ${held - start.top} below its place", held - start.top > start.height * 0.3f)
+        tops.zipWithNext().forEach { (a, b) -> org.junit.Assert.assertTrue("came back up: $tops", b >= a - 1f) }
+        // Opened again, it is back in place.
+        compose.runOnUiThread { c.editAddress() }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(start.top, top()!!, 2f)
+    }
+
+    @Test
     fun holdingATabOpensItsMenuBeforeLifting() {
         val c = seeded()
         compose.setContent { BrowserScreen(c) }
