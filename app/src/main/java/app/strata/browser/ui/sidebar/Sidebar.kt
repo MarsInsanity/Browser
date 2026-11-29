@@ -430,6 +430,8 @@ private fun SpacePager(c: WindowController, state: SessionState, modifier: Modif
     }
 }
 
+private fun unlockTitle(space: Space) = if (space.isPrivate) "Unlock Private Browsing" else "Unlock ${space.name}"
+
 @Composable
 private fun LockedSpacePage(c: WindowController, space: Space) {
     val colors = LocalSpaceColors.current
@@ -440,14 +442,14 @@ private fun LockedSpacePage(c: WindowController, space: Space) {
     ) {
         Icon(Icons.Rounded.Lock, null, Modifier.size(28.dp), tint = colors.content)
         Spacer(Modifier.height(10.dp))
-        Text(space.name, color = colors.content, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(if (space.isPrivate) "Private Browsing" else space.name, color = colors.content, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(4.dp))
-        Text("Space Locked", color = colors.contentSecondary, fontSize = 12.sp)
+        Text(if (space.isPrivate) "Locked" else "Space Locked", color = colors.contentSecondary, fontSize = 12.sp)
         Spacer(Modifier.height(12.dp))
         Text(
             "Unlock", color = colors.content, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(colors.content.copy(alpha = 0.10f))
-                .browserClickable({ c.activity?.authenticate("Unlock ${space.name}") { c.app.unlock(space) } }, label = "Unlock ${space.name}")
+                .browserClickable({ c.activity?.authenticate(unlockTitle(space)) { c.app.unlock(space) } }, label = unlockTitle(space))
                 .padding(horizontal = 14.dp, vertical = 8.dp),
         )
     }

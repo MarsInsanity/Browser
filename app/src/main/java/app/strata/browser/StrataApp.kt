@@ -58,9 +58,13 @@ open class StrataApp : Application() {
     /** Windows shown since the app started (Settings > Startup > Start on new tab applies to each once). */
     internal val windowsShownThisRun = mutableSetOf<String>()
 
-    /** A lock covers the whole Sub-Space group: set on any member, it locks every member. */
+    /**
+     * A lock covers the whole Sub-Space group: set on any member, it locks every member. Private
+     * browsing locks with Settings > Privacy > Lock private browsing.
+     */
     fun lockRequired(space: Space, s: app.strata.browser.model.SessionState = store.current): Boolean =
-        !space.isPrivate && s.spaces.any { it.storageId == space.storageId && it.settings.lockWithBiometrics }
+        if (space.isPrivate) settings.current.lockPrivate
+        else s.spaces.any { it.storageId == space.storageId && it.settings.lockWithBiometrics }
 
     /** Locked and not unlocked since Strata last went to the background. */
     fun isLocked(space: Space, s: app.strata.browser.model.SessionState = store.current): Boolean =

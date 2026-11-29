@@ -85,6 +85,9 @@ Version = `0.1.<run number>`.
   otherwise a renderer OOM kill takes the whole app down.
 - Media bars: `TabEngine.nowPlaying` (newest first) shown as one swipeable bar (`NowPlaying`, a pager with
   dots) in the sidebar and the compact tab sheet; a tab that starts playing comes to the front.
+- Locks: `StrataApp.lockRequired` (a Space's `lockWithBiometrics`, shared by its Sub-Space group; private
+  browsing by `AppSettings.lockPrivate`) and `isLocked` (not unlocked since the app last went to the
+  background: `unlockedSpaces` holds storage ids). Entering private browsing with no private tabs unlocks it.
 - Crash reports (`util/CrashReports`): uncaught exceptions are written to `filesDir/crashes`, and Android's
   `ApplicationExitInfo` adds native crashes, ANRs and low-memory kills; Settings > About lists them with
   Copy. Local only, never sent. Ask for one when a crash can't be reproduced.

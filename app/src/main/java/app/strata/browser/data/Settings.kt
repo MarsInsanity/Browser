@@ -45,6 +45,8 @@ data class AppSettings(
     val searchEngine: String = "duckduckgo",
     /** Search engine of private browsing (Crest: DuckDuckGo). */
     val privateSearchEngine: String = "duckduckgo",
+    /** Private browsing needs the fingerprint, face or screen lock again each time Strata comes back (as a locked Space). */
+    val lockPrivate: Boolean = false,
     val customEngines: List<SearchEngine> = emptyList(),
     val searchSuggestions: Boolean = false,
     // Privacy & blocking

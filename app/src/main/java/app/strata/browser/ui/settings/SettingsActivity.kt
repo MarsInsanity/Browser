@@ -649,6 +649,14 @@ private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: 
             }
         }
     }
+    Section("Private browsing") {
+        val secure = remember { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true }
+        Toggle(
+            "Lock private browsing", s.lockPrivate,
+            if (secure) "Your fingerprint, face or screen lock is needed to see private tabs again after leaving Strata"
+            else "Set up a screen lock in Android's settings first: without one there is nothing to unlock with",
+        ) { v -> set { it.copy(lockPrivate = v) } }
+    }
     Section("Protection") {
         Toggle("Strip tracking parameters from links", s.stripTrackingParams) { v -> set { it.copy(stripTrackingParams = v) } }
         Divider()

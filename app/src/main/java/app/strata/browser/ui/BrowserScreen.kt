@@ -455,13 +455,20 @@ private fun LockedOverlay(c: WindowController) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Lock, null, Modifier.padding(8.dp), tint = colors.content)
-        Text("Space Locked", color = colors.content, style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
-        Text("Unlock to view your tabs.", color = colors.contentSecondary, modifier = Modifier.padding(top = 4.dp, bottom = 20.dp))
+        val private = space.isPrivate
+        Text(if (private) "Private Browsing Locked" else "Space Locked", color = colors.content, style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
+        Text(if (private) "Unlock to view your private tabs." else "Unlock to view your tabs.", color = colors.contentSecondary, modifier = Modifier.padding(top = 4.dp, bottom = 20.dp))
+        val title = if (private) "Unlock Private Browsing" else "Unlock ${space.name}"
         androidx.compose.material3.Button(onClick = {
-            c.activity?.authenticate("Unlock ${space.name}") { c.app.unlock(space) }
-        }, Modifier.focusRequester(unlock)) { Text("Unlock ${space.name}") }
-        val other = c.store.current.orderedSpaces().firstOrNull { !it.isPrivate && it.id != space.id && !c.app.lockRequired(it) }
-        if (other != null) TextButton(onClick = { c.switchSpace(other.id) }) { Text("Switch Space", color = colors.content) }
+            c.activity?.authenticate(title) { c.app.unlock(space) }
+        }, Modifier.focusRequester(unlock)) { Text(title) }
+        if (private) {
+            // Back to the Space before private browsing; the private tabs stay, locked.
+            TextButton(onClick = { c.togglePrivate() }) { Text("Leave Private Browsing", color = colors.content) }
+        } else {
+            val other = c.store.current.orderedSpaces().firstOrNull { !it.isPrivate && it.id != space.id && !c.app.lockRequired(it) }
+            if (other != null) TextButton(onClick = { c.switchSpace(other.id) }) { Text("Switch Space", color = colors.content) }
+        }
     }
 }
 

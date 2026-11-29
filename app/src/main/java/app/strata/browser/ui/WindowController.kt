@@ -1052,6 +1052,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
             store.updateWindow(windowId) { it.copy(spaceId = back, beforePrivateSpaceId = null) }
         } else {
             val sp = app.privateSpace()
+            // Nothing to protect yet: no lock screen over the first private tab while it's being typed.
+            if (store.current.tabsIn(sp.id).isEmpty()) app.unlock(sp)
             store.updateWindow(windowId) { it.copy(beforePrivateSpaceId = currentSpace().id, spaceId = sp.id) }
             if (openStartPage && store.current.tabsIn(sp.id).isEmpty()) newTab()
         }
