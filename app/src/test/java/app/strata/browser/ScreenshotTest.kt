@@ -1284,6 +1284,34 @@ class ScreenshotTest {
     }
 
     @Test
+    fun closingTabsInTheCompactTabViewerKeepsItOpen() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = seeded()
+        val first = c.orderedTabs().first { it.kind == TabKind.TEMP }
+        compose.runOnUiThread { c.select(first.id); c.tabViewer = true }
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val temps = { c.store.current.tabsIn(c.currentSpace().id).count { it.kind == TabKind.TEMP } }
+        val before = temps()
+        // Close the shown tab, then the next (a Split View card), with their X buttons: the viewer stays
+        // open each time.
+        repeat(2) { i ->
+            compose.onAllNodesWithContentDescription("Close tab").onFirst().performClick()
+            compose.waitForIdle()
+            org.junit.Assert.assertEquals(before - i - 1, temps())
+            org.junit.Assert.assertTrue("the tab viewer stays open after closing tab ${i + 1}", c.tabViewer)
+            compose.onNodeWithTag("tab-sheet").assertExists()
+        }
+        org.junit.Assert.assertNotEquals("the next tab is shown", first.id, c.selectedTabId())
+        // Picking a tab still puts it away.
+        val pick = c.orderedTabs().first { it.kind == TabKind.TEMP && it.id != c.selectedTabId() }
+        compose.onAllNodesWithContentDescription(pick.displayTitle).onFirst().performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(pick.id, c.selectedTabId())
+        org.junit.Assert.assertFalse(c.tabViewer)
+    }
+
+    @Test
     fun compactTabSheetShowsOneMediaBar() {
         RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
         val c = seeded()

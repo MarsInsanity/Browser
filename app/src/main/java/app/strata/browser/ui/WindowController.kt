@@ -327,12 +327,18 @@ class WindowController(val app: StrataApp, val windowId: String) {
         ids.forEach { moveToSpace(it, spaceId) }
     }
 
-    fun select(tabId: String) {
+    /**
+     * Shows [tabId]. Picking a tab also puts away the compact tab viewer and a floating sidebar;
+     * [keepTabList]: not when the tab is chosen for the user (the next one after a close, an Undo),
+     * so closing tabs one after another in the tab viewer doesn't keep closing it.
+     */
+    fun select(tabId: String, keepTabList: Boolean = false) {
         // A plain click (or anything else that opens a tab) ends a multiple selection.
         if (multiSelection.isNotEmpty()) clearMultiSelection()
         val tab = store.current.tab(tabId) ?: return
         store.selectTab(windowId, tabId)
         tab.splitGroupId?.let { store.focusInSplit(it, tabId) }
+        if (keepTabList) return
         tabViewer = false
         if (compact || floatingSticky || sidebarOverlaysPage) hideFloatingSidebar()
         if (palette == PaletteMode.NEW_TAB) palette = null
@@ -532,20 +538,20 @@ class WindowController(val app: StrataApp, val windowId: String) {
                 store.closeTab(tabId, archiveIt = false)
             }
             val sibling = if (wasSelected) partner() else null
-            if (sibling != null) select(sibling)
+            if (sibling != null) select(sibling, keepTabList = true)
             else if (wasSelected) {
                 val opener = tab.openerId?.let { store.current.tab(it) }
                 val candidates = orderedTabs(tab.spaceId).filter { it.kind == TabKind.TEMP }
                 val next = opener?.takeIf { it.spaceId == tab.spaceId }
                     ?: candidates.getOrNull(candidates.indexOfFirst { o -> order.indexOf(o.id) > idx }.takeIf { it >= 0 } ?: candidates.lastIndex)
-                if (next != null) select(next.id) else store.clearSelection(windowId, tab.spaceId)
+                if (next != null) select(next.id, keepTabList = true) else store.clearSelection(windowId, tab.spaceId)
             }
             if (archive) notice = Notice("Tab archived", "Undo", restoresTabs = true) { undoDelete(tab, folders, wasSelected) }
         } else {
             // Pins and saved tabs unload and return to their home URL (and leave a split they were in).
             app.closeTab(tabId)
             val sibling = if (wasSelected) partner() else null
-            if (sibling != null) { store.removeFromSplit(tabId); select(sibling) }
+            if (sibling != null) { store.removeFromSplit(tabId); select(sibling, keepTabList = true) }
             else if (wasSelected) store.clearSelection(windowId, tab.spaceId)
         }
     }
@@ -615,7 +621,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             st.copy(folders = all, tabs = st.tabs + tab.copy(splitGroupId = null, folderId = tab.folderId?.takeIf { id -> all.any { it.id == id } }))
         }
         app.history.removeArchived(tab.id)
-        if (select && tab.spaceId == currentSpace().id) select(tab.id)
+        if (select && tab.spaceId == currentSpace().id) select(tab.id, keepTabList = true)
     }
 
     fun reopenClosed() {
