@@ -98,6 +98,8 @@ object Shortcuts {
         val ctrl = e.isCtrlPressed || e.isMetaPressed
         val shift = e.isShiftPressed
         val alt = e.isAltPressed
+        // The palette's field uses Esc (reject the gray completion, then close) and Ctrl+N/P (move the selection).
+        if (c.palette != null && (e.keyCode == KeyEvent.KEYCODE_ESCAPE || (ctrl && !shift && !alt && e.keyCode in setOf(KeyEvent.KEYCODE_N, KeyEvent.KEYCODE_P)))) return false
         // Tab and Space selection by number.
         if (e.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 && !shift) {
             val n = e.keyCode - KeyEvent.KEYCODE_1

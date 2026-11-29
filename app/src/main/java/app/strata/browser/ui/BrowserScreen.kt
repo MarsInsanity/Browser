@@ -210,9 +210,13 @@ private fun WideLayout(c: WindowController, width: Dp) {
             }
             if (!left) DockedSidebar(c, docked, sidebarWidth, left = false)
         }
+        // Too narrow to dock a shown sidebar: it floats over the page until a tab is picked or it's tapped away.
+        val overlays = window?.sidebarVisible != false && !fits
+        SideEffect { c.sidebarOverlaysPage = overlays }
+        LaunchedEffect(fits) { if (fits) c.overlayDismissed = false }
         if (!docked) {
             val edge = if (left) Alignment.CenterStart else Alignment.CenterEnd
-            val floatingShown = c.floatingSidebar || (window?.sidebarVisible != false && !fits)
+            val floatingShown = c.floatingSidebar || (overlays && !c.overlayDismissed)
             // Hover the window edge with a pointer to reveal the sidebar as a floating card.
             Box(
                 Modifier
@@ -233,8 +237,8 @@ private fun WideLayout(c: WindowController, width: Dp) {
             AnimatedVisibility(!floatingShown, Modifier.align(edge), enter = fadeIn(tween(200, delayMillis = 220)), exit = fadeOut(tween(100))) {
                 SidebarRevealHandle(c, left, Modifier)
             }
-            // Opened on purpose: a tap anywhere outside the card closes it.
-            if (c.floatingSidebar && c.floatingSticky) {
+            // Opened on purpose (or floating over a narrow window): a tap anywhere outside the card closes it.
+            if ((c.floatingSidebar && c.floatingSticky) || (floatingShown && !c.floatingSidebar)) {
                 Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { c.hideFloatingSidebar() } })
             }
             AnimatedVisibility(
@@ -256,7 +260,7 @@ private fun WideLayout(c: WindowController, width: Dp) {
                             awaitPointerEventScope {
                                 while (true) {
                                     val e = awaitPointerEvent()
-                                    val hidden = c.store.current.window(c.windowId)?.sidebarVisible == false
+                                    val hidden = c.store.current.window(c.windowId)?.sidebarVisible == false || c.overlayDismissed
                                     if (e.type == PointerEventType.Exit && hidden && !c.floatingSticky) c.hideFloatingSidebar()
                                 }
                             }
@@ -436,7 +440,7 @@ private fun TabUrlDialog(c: WindowController) {
 @Composable
 private fun LockedOverlay(c: WindowController) {
     val space = c.currentSpace()
-    if (!space.settings.lockWithBiometrics || space.id in c.app.unlockedSpaces) return
+    if (!c.app.isLocked(space)) return
     val colors = LocalSpaceColors.current
     // Keyboard focus moves to Unlock, and the page's keyboard goes away with its page.
     val unlock = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -454,9 +458,9 @@ private fun LockedOverlay(c: WindowController) {
         Text("Space Locked", color = colors.content, style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
         Text("Unlock to view your tabs.", color = colors.contentSecondary, modifier = Modifier.padding(top = 4.dp, bottom = 20.dp))
         androidx.compose.material3.Button(onClick = {
-            c.activity?.authenticate("Unlock ${space.name}") { c.app.unlockedSpaces.add(space.id) }
+            c.activity?.authenticate("Unlock ${space.name}") { c.app.unlock(space) }
         }, Modifier.focusRequester(unlock)) { Text("Unlock ${space.name}") }
-        val other = c.store.current.orderedSpaces().firstOrNull { !it.isPrivate && it.id != space.id && !it.settings.lockWithBiometrics }
+        val other = c.store.current.orderedSpaces().firstOrNull { !it.isPrivate && it.id != space.id && !c.app.lockRequired(it) }
         if (other != null) TextButton(onClick = { c.switchSpace(other.id) }) { Text("Switch Space", color = colors.content) }
     }
 }

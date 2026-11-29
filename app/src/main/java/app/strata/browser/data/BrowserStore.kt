@@ -156,6 +156,15 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
 
     fun setSpaceBlocking(id: String, level: BlockingLevel?) = updateSpaceSettings(id) { it.copy(blocking = level) }
 
+    /** For a group setting (one shared profile and history): every Space sharing [id]'s storage. */
+    fun updateGroupSettings(id: String, transform: (SpaceSettings) -> SpaceSettings) = update { s ->
+        val storage = s.space(id)?.storageId ?: return@update s
+        s.copy(spaces = s.spaces.map { if (it.storageId == storage) it.copy(settings = transform(it.settings)) else it })
+    }
+
+    /** The Space whose group settings a Sub-Space follows: its primary, or itself. */
+    fun groupPrimary(space: Space, s: SessionState = current): Space = s.spaces.firstOrNull { it.id == space.storageId } ?: space
+
     fun deleteSpace(id: String) {
         if (current.spaces.size <= 1) return
         update { s ->
@@ -188,11 +197,20 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         s.copy(spaces = s.spaces.map { reordered[it.id] ?: it })
     }
 
-    /** Makes [id] share website storage with [withId] (a Sub-Space), or gives it its own again. */
-    fun setSharedStorage(id: String, withId: String?) = updateSpace(id) { sp ->
-        val target = withId?.let { current.space(it)?.storageId } ?: sp.id
-        sp.copy(storageId = target)
+    /**
+     * Makes [id] share website storage with [withId] (a Sub-Space), or gives it its own again. A
+     * Space that leads Sub-Spaces can't join another group: they would stay behind on its old profile.
+     */
+    fun setSharedStorage(id: String, withId: String?) {
+        if (withId != null && leadsSubSpaces(id)) return
+        updateSpace(id) { sp ->
+            val target = withId?.let { current.space(it)?.storageId } ?: sp.id
+            sp.copy(storageId = target)
+        }
     }
+
+    /** Other Spaces share [id]'s website storage (it is their primary). */
+    fun leadsSubSpaces(id: String, s: SessionState = current) = s.spaces.any { it.id != id && it.storageId == id }
 
     // ---- Tabs -----------------------------------------------------------------------------
 
@@ -205,6 +223,8 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         folderId: String? = null,
         nextToOpener: Boolean = true,
         hidden: Boolean = false,
+        /** A current tab goes to the top of Current (Settings > Tabs > Open new tabs at), else to the bottom. */
+        atTop: Boolean = true,
     ): Tab {
         val s = current
         val siblings = s.tabs.filter { it.spaceId == spaceId && it.kind == kind && it.folderId == folderId }
@@ -212,7 +232,7 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         val order = if (nextToOpener && opener != null && opener.kind == kind && opener.folderId == folderId) {
             val next = siblings.filter { it.order > opener.order }.minOfOrNull { it.order }
             if (next == null) opener.order + 1 else (opener.order + next) / 2
-        } else if (kind == TabKind.TEMP) {
+        } else if (kind == TabKind.TEMP && atTop) {
             (siblings.minOfOrNull { it.order } ?: 0.0) - 1
         } else {
             (siblings.maxOfOrNull { it.order } ?: 0.0) + 1
@@ -276,11 +296,27 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
     fun removeTabs(ids: Set<String>) = update { s ->
         val splits = s.splits.mapNotNull { g -> g.retaining(g.tabIds.toSet() - ids) }
         val splitIds = splits.map { it.id }.toSet()
+        val tabs = s.tabs.filter { it.id !in ids }.map { if (it.splitGroupId != null && it.splitGroupId !in splitIds) it.copy(splitGroupId = null) else it }
         s.copy(
-            tabs = s.tabs.filter { it.id !in ids }.map { if (it.splitGroupId != null && it.splitGroupId !in splitIds) it.copy(splitGroupId = null) else it },
+            tabs = tabs,
+            folders = withoutEmptiedCurrentFolders(s, tabs, ids),
             splits = splits,
             windows = s.windows.map { w -> w.copy(selectedTabs = w.selectedTabs.filterValues { it !in ids }) },
         )
+    }
+
+    /** Folders of open tabs go when their last tab does, and so does a parent that leaves empty. */
+    private fun withoutEmptiedCurrentFolders(s: SessionState, tabs: List<Tab>, removed: Set<String>): List<Folder> {
+        var folders = s.folders
+        val check = ArrayDeque(s.tabs.filter { it.id in removed }.mapNotNull { it.folderId }.distinct())
+        while (check.isNotEmpty()) {
+            val id = check.removeFirst()
+            val f = folders.firstOrNull { it.id == id } ?: continue
+            if (f.saved || tabs.any { it.folderId == f.id } || folders.any { it.parentId == f.id }) continue
+            folders = folders - f
+            f.parentId?.let { check += it }
+        }
+        return folders
     }
 
     /** Moves a tab between kinds/folders/Spaces, placing it before [beforeId] (or at the end). */
@@ -289,12 +325,15 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         val targetSpace = spaceId ?: tab.spaceId
         val siblings = s.tabs.filter { it.spaceId == targetSpace && it.kind == kind && it.folderId == folderId && it.id != id }.sortedBy { it.order }
         val order = orderBefore(siblings.map { it.id to it.order }, beforeId)
+        // Pins and tabs moved to another Space leave their split (the rest stays split if 2+ remain).
+        val leavesSplit = tab.splitGroupId != null && (kind == TabKind.PIN || targetSpace != tab.spaceId)
+        val base = if (leavesSplit) withoutSplitMember(s, id) else s
         val moved = tab.copy(
             kind = kind, folderId = if (kind == TabKind.PIN) null else folderId, order = order, spaceId = targetSpace,
             homeUrl = if (kind == TabKind.TEMP) null else (tab.homeUrl ?: tab.url),
-            splitGroupId = if (targetSpace != tab.spaceId) null else tab.splitGroupId,
+            splitGroupId = if (leavesSplit) null else tab.splitGroupId,
         )
-        s.copy(tabs = s.tabs.map { if (it.id == id) moved else it })
+        base.copy(tabs = base.tabs.map { if (it.id == id) moved else it })
     }
 
     fun setHomeUrl(id: String, url: String) = updateTab(id) { it.copy(homeUrl = url) }
@@ -476,11 +515,13 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         }
     }
 
-    fun removeFromSplit(tabId: String) = update { s ->
-        val tab = s.tab(tabId) ?: return@update s
-        val g = s.split(tab.splitGroupId) ?: return@update s
+    fun removeFromSplit(tabId: String) = update { s -> withoutSplitMember(s, tabId) }
+
+    private fun withoutSplitMember(s: SessionState, tabId: String): SessionState {
+        val tab = s.tab(tabId) ?: return s
+        val g = s.split(tab.splitGroupId) ?: return s
         val left = g.tabIds.filter { it != tabId }
-        if (left.size < 2) {
+        return if (left.size < 2) {
             s.copy(splits = s.splits.filter { it.id != g.id }, tabs = s.tabs.map { if (it.splitGroupId == g.id) it.copy(splitGroupId = null) else it })
         } else {
             val rest = g.retaining(left.toSet())!!

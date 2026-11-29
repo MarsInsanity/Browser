@@ -54,8 +54,10 @@ import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.Utility
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.ChromeButton
+import app.strata.browser.ui.components.ConfirmDialog
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.sharedClearNote
 import app.strata.browser.ui.theme.LocalSpaceColors
 import app.strata.browser.util.Urls
 import kotlinx.coroutines.Dispatchers
@@ -150,6 +152,7 @@ private fun timeSection(t: Long): String {
 @Composable
 private fun ArchiveList(c: WindowController, query: String) {
     val space = c.currentSpace()
+    var confirmClear by remember { mutableStateOf(false) }
     val version by c.app.history.archiveVersion.collectAsState()
     val items by produceState(emptyList<ArchivedTab>(), space.id, query, version) {
         value = withContext(Dispatchers.IO) { c.app.history.archived(space.id, query.ifBlank { null }) }
@@ -173,14 +176,23 @@ private fun ArchiveList(c: WindowController, query: String) {
             }
         }
         item(key = "clear") {
-            ClearAction("Clear Archive") { c.app.history.clearArchive(space.id) }
+            ClearAction("Clear Archive…") { confirmClear = true }
         }
+    }
+    if (confirmClear) {
+        ConfirmDialog(
+            "Clear the Archive of ${space.name}?", "Every archived tab of this Space is deleted. This can't be undone.",
+            confirm = "Clear", danger = true,
+            onConfirm = { c.app.history.clearArchive(space.id) },
+            onDismiss = { confirmClear = false },
+        )
     }
 }
 
 @Composable
 private fun HistoryList(c: WindowController, query: String) {
     val space = c.currentSpace()
+    var confirmClear by remember { mutableStateOf(false) }
     val version by c.app.history.historyVersion.collectAsState()
     val items by produceState(emptyList<HistoryItem>(), space.storageId, query, version) {
         delay(if (query.isBlank()) 0 else 120)
@@ -206,8 +218,17 @@ private fun HistoryList(c: WindowController, query: String) {
             }
         }
         item(key = "clear") {
-            ClearAction("Clear History…") { c.app.history.clearHistory(space.storageId) }
+            ClearAction("Clear History…") { confirmClear = true }
         }
+    }
+    if (confirmClear) {
+        ConfirmDialog(
+            "Clear history in ${space.name}?",
+            "Completed visits in this Space are deleted. This can't be undone." + sharedClearNote(c.store.current, space),
+            confirm = "Clear", danger = true,
+            onConfirm = { c.app.history.clearHistory(space.storageId) },
+            onDismiss = { confirmClear = false },
+        )
     }
 }
 
@@ -216,12 +237,15 @@ private fun DownloadList(c: WindowController, query: String) {
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }
     val private = c.isPrivate()
-    val items by produceState(emptyList<DownloadItem>(), tick, private) {
-        value = withContext(Dispatchers.IO) { c.app.downloads.list(includePrivate = private) }
+    // Downloads from this Space (and its Sub-Spaces) only.
+    val storageId = c.currentSpace().storageId
+    val items by produceState(emptyList<DownloadItem>(), tick, private, storageId) {
+        value = withContext(Dispatchers.IO) { c.app.downloads.list(includePrivate = private, storageId = storageId) }
     }
     val filtered = items.filter { query.isBlank() || it.title.contains(query, true) }
     if (filtered.isEmpty()) {
-        EmptyState("No Downloads", "Downloads appear here. Removing download records doesn't delete the files.")
+        if (query.isNotBlank() && items.isNotEmpty()) EmptyState("No matches", "No downloads in this Space match “$query”.")
+        else EmptyState("No Downloads", "Downloads from this Space appear here. Removing download records doesn't delete the files.")
         return
     }
     val colors = LocalSpaceColors.current

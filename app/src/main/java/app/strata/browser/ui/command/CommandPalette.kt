@@ -251,7 +251,8 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     val focused = c.focusedTabId()
     if (q.isEmpty()) {
         val recent = s.tabsIn(space.id).filter { it.id != focused && it.url != Urls.NEW_TAB }.sortedByDescending { it.lastActiveAt }.take(5)
-        val actions = paletteActions(c).filter { it.name in setOf("Reopen Closed Tab", "Show History", "Show Downloads", "New Window", "Show or Hide Sidebar") }
+        // The first three in the design's priority order (New Window, Reopen Closed Tab, Show History).
+        val actions = paletteActions(c).filter { it.name in setOf("Reopen Closed Tab", "Show History", "Show Downloads", "New Window", "Show or Hide Sidebar") }.take(3)
         return listOfNotNull(
             PaletteSection("Recent Tabs", recent.map { PaletteItem.SwitchTab(it, null) }).takeIf { recent.isNotEmpty() },
             PaletteSection("Actions", actions),
@@ -268,7 +269,9 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     val openTabs = s.tabs.filter { t ->
         val sp = s.space(t.spaceId)
         if (t.hidden) return@filter false
-        sp != null && (!sp.isPrivate || sp.id == space.id) && (t.displayTitle.lowercase().contains(lower) || t.url.lowercase().contains(lower))
+        // Never a locked Space's tabs (their titles and addresses are what the lock hides).
+        sp != null && (!sp.isPrivate || sp.id == space.id) && !c.app.isLocked(sp, s) &&
+            (t.displayTitle.lowercase().contains(lower) || t.url.lowercase().contains(lower))
     }
     val inSpace = openTabs.filter { it.spaceId == space.id }
     val tabMatch = inSpace.firstOrNull { Urls.displayHost(it.url).startsWith(lower) || it.displayTitle.lowercase().startsWith(lower) }
@@ -327,6 +330,8 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
     val listState = rememberLazyListState()
     val query = field.text
     val typedSinceOpen = query != c.paletteText
+    // Esc or Delete rejects the gray completion (Return then runs what was typed); typing brings it back.
+    var allowCompletion by remember(mode) { mutableStateOf(true) }
 
     LaunchedEffect(query, space.storageId) {
         history = if (query.isBlank() || space.isPrivate) emptyList()
@@ -354,7 +359,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
         if (mode == PaletteMode.EDIT && !typedSinceOpen) buildSections(c, "", history, emptyList()) else buildSections(c, query, history, suggestions)
     }
     val flat = sections.flatMap { it.items }
-    val completion = if (typedSinceOpen && field.selection.collapsed && field.selection.end == query.length) completionFor(query, history, c.store.current.tabsIn(space.id)) else null
+    val completion = if (allowCompletion && typedSinceOpen && field.selection.collapsed && field.selection.end == query.length) completionFor(query, history, c.store.current.tabsIn(space.id)) else null
 
     fun run(item: PaletteItem, where: OpenIn) {
         c.palette = null
@@ -368,11 +373,12 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
             is PaletteItem.SwitchTab -> {
                 if (where == OpenIn.SPLIT) c.selectedTabId()?.let { c.splitWith(it, item.tab.id) }
                 else {
+                    // An empty Start Page tab that was only used to search is discarded (read before switching).
+                    val blank = c.store.current.tab(c.selectedTabId())
+                        ?.takeIf { newTab && it.id != item.tab.id && it.url == Urls.NEW_TAB && it.kind == TabKind.TEMP && !c.engine.isLoaded(it.id) }
                     if (item.tab.spaceId != c.currentSpace().id) c.switchSpace(item.tab.spaceId)
                     c.select(item.tab.id)
-                    // An empty Start Page tab that was only used to search is discarded.
-                    val sel = c.store.current.tab(c.selectedTabId())
-                    if (newTab && sel != null && sel.id != item.tab.id && sel.url == Urls.NEW_TAB) c.app.closeTab(sel.id)
+                    blank?.let { c.app.closeTab(it.id) }
                 }
             }
             is PaletteItem.FromHistory -> if (newTab) c.openFromNewTab(item.item.url, where) else c.open(item.item.url, where)
@@ -447,7 +453,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
                         }
                         BasicTextField(
                             field,
-                            { field = it },
+                            { if (it.text != field.text) allowCompletion = it.text.length > field.text.length; field = it },
                             singleLine = true,
                             textStyle = TextStyle(fontSize = 19.sp, color = MaterialTheme.colorScheme.onSurface),
                             cursorBrush = SolidColor(colors.accentOn(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.primary)),
@@ -466,7 +472,8 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
                                         Key.Tab, Key.DirectionRight, Key.MoveEnd -> if (completion != null) {
                                             field = TextFieldValue(completion, TextRange(completion.length)); true
                                         } else false
-                                        Key.Escape -> { c.palette = null; true }
+                                        Key.Escape -> { if (completion != null) allowCompletion = false else c.palette = null; true }
+                                        Key.Backspace -> if (completion != null) { allowCompletion = false; true } else false
                                         Key.Enter, Key.NumPadEnter -> {
                                             submit(
                                                 when {

@@ -111,14 +111,24 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
     var tab by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<String?>(null) } // "bg0".."bg2", "accent"
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
     val dark = isDark(LocalAppSettings.current)
     val resolved = SpaceThemes.resolve(space.theme, dark = dark)
-    // A Material You theme shows (and edits from) the colors it has right now.
+    // A Material You theme shows (and edits from) the colors it has right now, without the fade drawn over them.
+    val raw = if (space.theme.readabilityFade > 0f) SpaceThemes.resolve(space.theme.copy(readabilityFade = 0f), dark = dark) else resolved
     val theme = if (space.theme.paletteId != Palettes.MATERIAL_ID) space.theme else space.theme.copy(
-        background = resolved.background.map { it.toArgb().toLong() and 0xFFFFFFFFL },
+        background = raw.background.map { it.toArgb().toLong() and 0xFFFFFFFFL },
         accent = listOf(resolved.accent.toArgb().toLong() and 0xFFFFFFFFL),
     )
-    fun setTheme(t: SpaceTheme) = strata.store.updateSpace(space.id) { it.copy(theme = t) }
+    // Undo steps back through edits; a slider drag (changes less than 600 ms apart) counts as one.
+    val undo = remember(space.id) { androidx.compose.runtime.mutableStateListOf<SpaceTheme>() }
+    var lastSlideAt by remember(space.id) { androidx.compose.runtime.mutableLongStateOf(0L) }
+    fun setTheme(t: SpaceTheme, sliding: Boolean = false) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!sliding || now - lastSlideAt > 600) strata.store.current.space(space.id)?.theme?.let { undo += it; if (undo.size > 20) undo.removeAt(0) }
+        lastSlideAt = if (sliding) now else 0L
+        strata.store.updateSpace(space.id) { it.copy(theme = t) }
+    }
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
         // Stage
@@ -134,7 +144,13 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
             }
             Row(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                 TextButton(onClick = {
-                    val p = Palettes.all.random()
+                    val t = undo.removeAt(undo.lastIndex)
+                    lastSlideAt = 0
+                    strata.store.updateSpace(space.id) { it.copy(theme = t) }
+                }, enabled = undo.isNotEmpty()) { Text("Undo", color = resolved.content.copy(alpha = if (undo.isNotEmpty()) 1f else 0.4f)) }
+                TextButton(onClick = {
+                    // Always a different color set.
+                    val p = Palettes.all.filter { it.id != theme.paletteId }.random()
                     setTheme(Palettes.themeFor(p).copy(pattern = theme.pattern))
                 }) { Text("Shuffle", color = resolved.content) }
                 TextButton(onClick = { onDone() }) { Text("Done", color = resolved.content, fontWeight = FontWeight.Bold) }
@@ -175,10 +191,10 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                         val current = if (which == "accent") theme.accent.first() else theme.background[which.removePrefix("bg").toInt().coerceAtMost(theme.background.lastIndex)]
                         ColorPicker(Color(current)) { picked ->
                             val v = picked.toArgb().toLong() and 0xFFFFFFFFL
-                            if (which == "accent") setTheme(theme.copy(accent = listOf(v), paletteId = null))
+                            if (which == "accent") setTheme(theme.copy(accent = listOf(v), paletteId = null), sliding = true)
                             else {
                                 val idx = which.removePrefix("bg").toInt()
-                                setTheme(theme.copy(background = theme.background.toMutableList().also { if (idx < it.size) it[idx] = v }, paletteId = null))
+                                setTheme(theme.copy(background = theme.background.toMutableList().also { if (idx < it.size) it[idx] = v }, paletteId = null), sliding = true)
                             }
                         }
                     }
@@ -209,9 +225,9 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                     }
                     Spacer(Modifier.height(16.dp))
                     Label("More Customization")
-                    SliderRow("Texture", theme.texture) { setTheme(theme.copy(texture = it)) }
-                    SliderRow("Readability fade", theme.readabilityFade) { setTheme(theme.copy(readabilityFade = it)) }
-                    SliderRow("Gradient angle", theme.angle / 180f, "${theme.angle.roundToInt()}°") { setTheme(theme.copy(angle = it * 180f)) }
+                    SliderRow("Texture", theme.texture) { setTheme(theme.copy(texture = it), sliding = true) }
+                    SliderRow("Readability fade", theme.readabilityFade) { setTheme(theme.copy(readabilityFade = it), sliding = true) }
+                    SliderRow("Gradient angle", theme.angle / 180f, "${theme.angle.roundToInt()}°") { setTheme(theme.copy(angle = it * 180f), sliding = true) }
                     Text("Text", fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                         val opts = listOf<Pair<String, Boolean?>>("Automatic" to null, "Light" to true, "Dark" to false)
@@ -254,14 +270,27 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                     }
                     Spacer(Modifier.height(12.dp))
                     Label("Keep history")
+                    var shorter by remember { mutableStateOf<Int?>(null) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever").forEach { (d, label) ->
-                            CheckChip(space.settings.retentionDays == d, { strata.store.updateSpaceSettings(space.id) { it.copy(retentionDays = d) } }, label = { Text(label) })
+                        app.strata.browser.ui.components.RETENTION_CHOICES.forEach { (d, label) ->
+                            // Shared by a Sub-Space group, as its history is.
+                            val kept = strata.store.groupPrimary(space).settings.retentionDays
+                            CheckChip(kept == d, {
+                                if (app.strata.browser.ui.components.shortensRetention(d, kept)) shorter = d
+                                else strata.store.updateGroupSettings(space.id) { it.copy(retentionDays = d) }
+                            }, label = { Text(label) })
                         }
+                    }
+                    shorter?.let { d ->
+                        app.strata.browser.ui.components.ShorterRetentionDialog("history", d, onConfirm = { strata.store.updateGroupSettings(space.id) { it.copy(retentionDays = d) } }, onDismiss = { shorter = null })
                     }
                 }
                 else -> {
-                    val others = strata.store.current.orderedSpaces().filter { !it.isPrivate && it.id != space.id }
+                    // Not the Space's own Sub-Spaces or fellow members (only the primary it shares with).
+                    val others = strata.store.current.orderedSpaces().filter {
+                        !it.isPrivate && it.id != space.id && (it.storageId != space.storageId || it.id == it.storageId)
+                    }
+                    val leads = strata.store.leadsSubSpaces(space.id)
                     Label("Sub-Space")
                     Text("Sub-Spaces share sign-ins, cookies, history and site permissions with another Space while keeping their own tabs and look.",
                         fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -270,11 +299,15 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                         CheckChip(space.storageId == space.id, { strata.store.setSharedStorage(space.id, null); strata.engine.let { e -> strata.store.current.tabsIn(space.id).forEach { e.unload(it.id) } } },
                             label = { Text("Own website data") })
                         for (o in others) {
-                            CheckChip(space.storageId == o.storageId && space.storageId != space.id, {
+                            CheckChip(space.storageId == o.storageId && space.storageId != space.id, enabled = !leads, onClick = {
                                 strata.store.setSharedStorage(space.id, o.id)
                                 strata.store.current.tabsIn(space.id).forEach { strata.engine.unload(it.id) }
                             }, label = { Text("Share with ${o.name}") })
                         }
+                    }
+                    if (leads && others.isNotEmpty()) {
+                        Text("Other Spaces share this Space's website data. Give them their own first to share another Space's.",
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                     }
                     if (!app.strata.browser.engine.Profiles.supported) {
                         Text("Your Android System WebView doesn't support separate profiles yet; update it from the Play Store to isolate Spaces.",
@@ -282,21 +315,23 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                     }
                     Spacer(Modifier.height(16.dp))
                     Row(
-                        Modifier.toggleable(space.settings.lockWithBiometrics, role = Role.Switch) { v -> strata.store.updateSpaceSettings(space.id) { it.copy(lockWithBiometrics = v) } },
+                        Modifier.toggleable(strata.lockRequired(space), role = Role.Switch) { v -> strata.store.updateGroupSettings(space.id) { it.copy(lockWithBiometrics = v) } },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text("Require fingerprint or screen lock", fontSize = 14.sp)
                             Text("Locks again when Strata goes to the background.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Switch(space.settings.lockWithBiometrics, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize())
+                        // The whole Sub-Space group locks together (one profile, one history).
+                        Switch(strata.lockRequired(space), onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize())
+                    }
+                    val group = strata.store.current.orderedSpaces().filter { it.id != space.id && it.storageId == space.storageId }
+                    if (group.isNotEmpty()) {
+                        Text("Also locks ${group.joinToString(", ") { it.name }}, which share${if (group.size == 1) "s" else ""} its sign-ins and history.",
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                     }
                     Spacer(Modifier.height(16.dp))
-                    TextButton(onClick = {
-                        app.strata.browser.engine.Profiles.clearData(space)
-                        strata.history.clearHistory(space.storageId)
-                        notify("Website data cleared for ${space.name}")
-                    }) { Text("Clear Website Data and History") }
+                    TextButton(onClick = { confirmClear = true }) { Text("Clear Website Data and History…") }
                 }
             }
             // On every tab, so it's easy to find.
@@ -314,6 +349,19 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+    if (confirmClear) {
+        ConfirmDialog(
+            "Clear website data and history in ${space.name}?",
+            "You'll be signed out of every site in this Space, and its history is deleted." + app.strata.browser.ui.components.sharedClearNote(strata.store.current, space),
+            confirm = "Clear", danger = true,
+            onConfirm = {
+                app.strata.browser.engine.Profiles.clearData(space)
+                strata.history.clearHistory(space.storageId)
+                notify("Website data cleared for ${space.name}")
+            },
+            onDismiss = { confirmClear = false },
+        )
     }
     if (confirmDelete) {
         app.strata.browser.ui.components.DeleteSpaceDialog(
@@ -387,6 +435,10 @@ fun ColorPicker(initial: Color, onPick: (Color) -> Unit) {
     }
 }
 
+/** "Space N" for an unnamed new Space: the next number after the Spaces there are, not taken by another. */
+internal fun defaultSpaceName(s: app.strata.browser.model.SessionState): String =
+    generateSequence(s.spaces.count { !it.isPrivate } + 1) { it + 1 }.map { "Space $it" }.first { n -> s.spaces.none { it.name == n } }
+
 /** First step for a new Space: name, icon and color set. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -429,7 +481,7 @@ fun NewSpaceDialog(c: WindowController) {
         },
         confirmButton = {
             TextButton(onClick = {
-                val sp = c.store.createSpace(name.ifBlank { "Space" }, icon, Palettes.themeFor(palette), shareStorageWith = shareWith)
+                val sp = c.store.createSpace(name.ifBlank { defaultSpaceName(c.store.current) }, icon, Palettes.themeFor(palette), shareStorageWith = shareWith)
                 c.newSpaceDialog = false
                 c.switchSpace(sp.id)
             }) { Text("Create") }

@@ -418,10 +418,10 @@ fun ChromeButton(
  * than the surface. With [swatch], the chip leads with that color and the check moves to the end.
  */
 @Composable
-fun CheckChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, modifier: Modifier = Modifier, swatch: Color? = null) {
+fun CheckChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, modifier: Modifier = Modifier, swatch: Color? = null, enabled: Boolean = true) {
     val check: @Composable () -> Unit = { Icon(androidx.compose.material.icons.Icons.Rounded.Check, null, Modifier.size(androidx.compose.material3.FilterChipDefaults.IconSize)) }
     androidx.compose.material3.FilterChip(
-        selected, onClick, label, modifier,
+        selected, onClick, label, modifier, enabled = enabled,
         leadingIcon = when {
             swatch != null -> { {
                 Box(

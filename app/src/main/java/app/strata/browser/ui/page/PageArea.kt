@@ -87,6 +87,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -134,7 +136,7 @@ fun PageArea(c: WindowController, modifier: Modifier = Modifier, onShown: ((Stri
     }
     // Under the lock screen (LockedOverlay) the page isn't attached: a focused page would still
     // take typing, Enter, Space and Tab from a hardware keyboard.
-    val locked = space.settings.lockWithBiometrics && space.id !in c.app.unlockedSpaces
+    val locked = c.app.isLocked(space, state)
     Box(modifier) {
         when {
             locked -> {}
@@ -202,7 +204,7 @@ fun PageSlot(c: WindowController, tabId: String, focused: Boolean, modifier: Mod
         }
         SwipeIndicator(session.swipeProgress)
         PullIndicator(session.pullProgress, session.pullRefreshing)
-        LinkStatus(session.hoverUrl, Modifier.align(Alignment.BottomStart))
+        LinkStatus(session.hoverUrl.takeIf { settings.linkStatus }, Modifier.align(Alignment.BottomStart))
         AnimatedVisibility(
             focused && c.findOpen, Modifier.align(Alignment.TopCenter),
             enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 600f)) { -it } + fadeIn(),
@@ -321,14 +323,22 @@ fun SplitView(c: WindowController, group: SplitGroup, modifier: Modifier = Modif
                         Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            // A press anywhere on an unfocused card focuses it. Watched on the way down and
+                            // never consumed, so the page still gets it (and its scrolls, hovers and clicks).
+                            // Ahead of the focus border, so gaining focus doesn't restart it.
+                            .pointerInput(c, group.id, id) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val e = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (e.type == PointerEventType.Press && c.focusedTabId() != id) c.focusSplitTab(group.id, id)
+                                    }
+                                }
+                            }
                             .clip(RoundedCornerShape(10.dp))
                             .then(if (isFocused) Modifier.border(2.dp, colors.accent.copy(alpha = 0.9f), RoundedCornerShape(10.dp)) else Modifier),
                     ) {
                         PageSlot(c, id, focused = isFocused, Modifier.fillMaxSize())
-                        if (!isFocused) {
-                            // A tap anywhere on an unfocused card focuses it.
-                            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.04f)).browserClickable({ c.focusSplitTab(group.id, id) }))
-                        }
+                        if (!isFocused) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.04f)))
                     }
                 }
             }

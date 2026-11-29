@@ -142,6 +142,12 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         // A closed window reopened from Recents relaunches with its original intent: restore the
         // window as it was instead of repeating what that intent asked for.
         val fresh = savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+        // Start on new tab: a window's first showing since the app started is the Start Page (its tabs
+        // stay). Not when the system brings back a window it closed in the background (saved state).
+        val firstShowing = app.windowsShownThisRun.add(windowId)
+        if (firstShowing && savedInstanceState == null && !app.settings.current.restoreSession) {
+            app.store.clearSelection(windowId, controller.currentSpace().id)
+        }
         if (fresh && intent.getBooleanExtra(EXTRA_NEW, false) && !isInMultiWindowMode) {
             // Full screen: the new window replaces the old one on screen, so say what happened.
             controller.notice = Notice("New window", "All Windows") { controller.windowsDialog = true }
@@ -172,7 +178,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         )
         // The system keeps a screenshot of each task for Recents, on disk: none of a private or locked Space.
         lifecycleScope.launch {
-            app.store.state.map { s -> controller.currentSpace(s).let { it.isPrivate || it.settings.lockWithBiometrics } }
+            app.store.state.map { s -> controller.currentSpace(s).let { it.isPrivate || app.lockRequired(it, s) } }
                 .distinctUntilChanged().collect { hideFromRecents(it) }
         }
     }
@@ -288,12 +294,13 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     private fun spaceForExternalLink(url: String): Space {
         val s = app.store.current
         val host = Urls.host(url)
-        val routed = host?.let { h -> s.spaces.firstOrNull { sp -> !sp.isPrivate && sp.settings.routedHosts.any { h == it || h.endsWith(".$it") } } }
+        // The first matching Space in the sidebar's order wins (as Settings > Links says), not the oldest.
+        val routed = host?.let { h -> s.orderedSpaces().firstOrNull { sp -> !sp.isPrivate && sp.settings.routedHosts.any { h == it || h.endsWith(".$it") } } }
         val mainSpace = mainWindowIdOrNull()?.let { s.window(it) }?.spaceId?.let { s.space(it) }
         val current = if (::controller.isInitialized && controller.customTab == null) controller.currentSpace() else mainSpace
         // Not a Space locked with biometrics either, unless the user routes links there: another app's
         // link would ask to unlock, then load with that Space's cookies and go into its history.
-        val open = { sp: Space -> !sp.isPrivate && !sp.settings.lockWithBiometrics }
+        val open = { sp: Space -> !sp.isPrivate && !app.lockRequired(sp, s) }
         return routed ?: app.settings.current.openExternalInSpace?.let { s.space(it) } ?: current?.takeIf(open)
             ?: s.orderedSpaces().firstOrNull(open) ?: s.orderedSpaces().first { !it.isPrivate }
     }
@@ -679,7 +686,26 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (::controller.isInitialized && Shortcuts.handle(controller, event)) return true
-        return super.dispatchKeyEvent(event)
+        if (super.dispatchKeyEvent(event)) return true
+        // Esc the palette's field didn't get (focus was elsewhere) still closes it.
+        return ::controller.isInitialized && controller.palette != null && event.action == KeyEvent.ACTION_DOWN &&
+            event.keyCode == KeyEvent.KEYCODE_ESCAPE && controller.handleBack()
+    }
+
+    // Touch or pointer: buttons that only show on hover with a mouse or trackpad are always there after a touch.
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN && ::controller.isInitialized) {
+            val pointer = ev.isFromSource(android.view.InputDevice.SOURCE_MOUSE)
+            if (controller.pointerInUse != pointer) controller.pointerInUse = pointer
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_HOVER_MOVE && ev.isFromSource(android.view.InputDevice.SOURCE_MOUSE) &&
+            ::controller.isInitialized && !controller.pointerInUse
+        ) controller.pointerInUse = true
+        return super.dispatchGenericMotionEvent(ev)
     }
 
     override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {

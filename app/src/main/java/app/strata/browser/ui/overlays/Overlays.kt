@@ -143,6 +143,14 @@ fun PeekOverlay(c: WindowController) {
                             MenuEntry("Open in Split View", Icons.Rounded.VerticalSplit) { menu = false; c.closePeek(); c.open(url, OpenIn.SPLIT) }
                             MenuEntry("Copy Link", Icons.Rounded.Link) { menu = false; c.copy(url, "Link copied") }
                             MenuEntry("Share…", Icons.Rounded.Share) { menu = false; c.share(url, peek.session.title) }
+                            // With the Peek's Space profile (its sign-ins), from the page the link was on.
+                            MenuEntry("Download Linked File", Icons.Rounded.Download) {
+                                menu = false
+                                c.app.downloads.start(
+                                    url, peek.session.webView?.settings?.userAgentString, null, null, app.strata.browser.engine.Profiles.cookieManager(space),
+                                    peek.sourceTabId?.let { c.engine.peekSession(it)?.url }, space.storageId,
+                                )
+                            }
                         }
                     }
                 }

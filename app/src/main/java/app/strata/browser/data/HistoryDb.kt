@@ -295,7 +295,20 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         }
     }
 
-    fun lastArchived(spaceId: String): ArchivedTab? = archived(spaceId, limit = 1).firstOrNull()
+    /** Not on the main thread: waits for the archive writes queued so far (a tab archived a moment ago is found). */
+    fun lastArchived(spaceId: String): ArchivedTab? { writer.submit {}.get(); return archived(spaceId, limit = 1).firstOrNull() }
+
+    /** One Archive row, however old (not on the main thread; waits for queued writes like [lastArchived]). */
+    fun archivedById(id: String): ArchivedTab? {
+        writer.submit {}.get()
+        return readableDatabase.rawQuery("SELECT id, storage_id, space_id, url, title, closed_at, tab_json FROM archive WHERE id=?", arrayOf(id)).use { c ->
+            if (!c.moveToFirst()) null
+            else ArchivedTab(
+                c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getLong(5),
+                c.getString(6)?.let { runCatching { json.decodeFromString(Tab.serializer(), it) }.getOrNull() },
+            )
+        }
+    }
 
     fun removeArchived(id: String) = writer.execute {
         writableDatabase.delete("archive", "id=?", arrayOf(id))
@@ -389,10 +402,19 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         }
     }
 
-    fun downloadIds(includePrivate: Boolean = false): List<Long> =
-        (if (includePrivate) privateDownloads.keys.toList() else emptyList()) +
-            readableDatabase.rawQuery("SELECT id FROM downloads ORDER BY created_at DESC LIMIT 200", null)
-                .use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+    /**
+     * Download ids, newest first. With [storageId], only that Space's (and its Sub-Spaces'), plus
+     * records with no Space in a normal Space; without, every Space's.
+     */
+    fun downloadIds(includePrivate: Boolean = false, storageId: String? = null): List<Long> =
+        (if (includePrivate) privateDownloads.filter { storageId == null || it.value == storageId }.keys.toList() else emptyList()) +
+            when {
+                storageId == null -> readableDatabase.rawQuery("SELECT id FROM downloads ORDER BY created_at DESC LIMIT 200", null)
+                isPrivateStorage(storageId) -> null
+                else -> readableDatabase.rawQuery(
+                    "SELECT id FROM downloads WHERE storage_id=? OR storage_id IS NULL ORDER BY created_at DESC LIMIT 200", arrayOf(storageId),
+                )
+            }?.use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }.orEmpty()
 
     fun removeDownload(id: Long) {
         privateDownloads.remove(id)
@@ -411,8 +433,8 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         db.delete("history", "storage_id=?", arrayOf(storageId))
         db.delete("site_settings", "storage_id=?", arrayOf(storageId))
         db.delete("archive", "storage_id=?", arrayOf(storageId))
-        // Private downloads recorded by older builds.
-        if (isPrivateStorage(storageId)) db.delete("downloads", "storage_id=?", arrayOf(storageId))
+        // The records only (private ones from older builds too); the files stay in Downloads.
+        db.delete("downloads", "storage_id=?", arrayOf(storageId))
         siteCache.clear()
     }
 }

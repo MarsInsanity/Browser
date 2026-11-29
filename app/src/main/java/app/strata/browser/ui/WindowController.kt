@@ -97,6 +97,10 @@ class WindowController(val app: StrataApp, val windowId: String) {
     var customTabExpanded by mutableStateOf(false)
     /** The floating sidebar was opened on purpose (edge handle tap or swipe), not by hovering: it stays until dismissed. */
     var floatingSticky by mutableStateOf(false)
+    /** The sidebar is shown but the window is too narrow to dock it: it floats over the page (set by the wide layout). */
+    var sidebarOverlaysPage by mutableStateOf(false)
+    /** That floating sidebar was put away (a tab was picked, or a tap outside); the edge handle brings it back. */
+    var overlayDismissed by mutableStateOf(false)
     var renameTarget by mutableStateOf<MenuTarget?>(null)
     /** The pinned or saved tab whose own address is being typed in. */
     var editUrlTabId by mutableStateOf<String?>(null)
@@ -114,6 +118,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
     var syncPairingUrl by mutableStateOf<String?>(null)
     var splitDropHint by mutableStateOf(false)
     val savedCollapsed = mutableStateMapOf<String, Boolean>()
+    /** The last input was a mouse or trackpad: tab rows then show their close button on hover only (touch: always). */
+    var pointerInUse by mutableStateOf(false)
 
     init {
         store.ensureWindow(windowId)
@@ -181,10 +187,11 @@ class WindowController(val app: StrataApp, val windowId: String) {
                     is Tab -> {
                         val gid = item.splitGroupId
                         val group = s.split(gid)
-                        if (group != null) {
+                        val members = group?.tabIds?.mapNotNull { id -> tabs.firstOrNull { it.id == id } }.orEmpty()
+                        // A split with fewer than two members listed here shows as plain tabs.
+                        if (group != null && members.size >= 2) {
                             if (gid in emittedSplits) continue
                             emittedSplits += gid!!
-                            val members = group.tabIds.mapNotNull { id -> tabs.firstOrNull { it.id == id } }
                             out += SidebarItem.SplitRow(group.id, members, depth)
                         } else {
                             out += SidebarItem.TabRow(item, depth)
@@ -327,7 +334,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         store.selectTab(windowId, tabId)
         tab.splitGroupId?.let { store.focusInSplit(it, tabId) }
         tabViewer = false
-        if (compact || floatingSticky) hideFloatingSidebar()
+        if (compact || floatingSticky || sidebarOverlaysPage) hideFloatingSidebar()
         if (palette == PaletteMode.NEW_TAB) palette = null
     }
 
@@ -383,7 +390,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     fun newTab() {
         if (compact) {
-            val tab = store.openTab(currentSpace().id, Urls.NEW_TAB, TabKind.TEMP, nextToOpener = false)
+            val tab = store.openTab(currentSpace().id, Urls.NEW_TAB, TabKind.TEMP, nextToOpener = false, atTop = app.settings.current.newTabsAtTop)
             select(tab.id)
         }
         paletteText = ""
@@ -411,8 +418,9 @@ class WindowController(val app: StrataApp, val windowId: String) {
             OpenIn.NEW_TAB -> openNew(url, space, select = true)
             OpenIn.BACKGROUND -> openNew(url, space, select = false)
             OpenIn.SPLIT -> {
-                val t = openNew(url, space, select = false)
-                current?.let { splitWith(it, t.id) } ?: select(t.id)
+                // Shown at once beside the current page: no "Opened in background" notice.
+                if (current == null || customTab != null) openNew(url, space, select = true)
+                else splitWith(current, store.openTab(space.id, url, TabKind.TEMP, atTop = app.settings.current.newTabsAtTop).id)
             }
             OpenIn.PEEK -> peekUrl(url, current?.let { engine.session(it) })
             OpenIn.NEW_WINDOW -> {
@@ -455,7 +463,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             return tab
         }
         val settings = app.settings.current
-        val tab = store.openTab(space.id, url, TabKind.TEMP, openerId = opener, nextToOpener = opener != null || !settings.newTabsAtTop)
+        val tab = store.openTab(space.id, url, TabKind.TEMP, openerId = opener, atTop = settings.newTabsAtTop)
         if (select) select(tab.id) else notice = Notice("Opened in background", "Show") { select(tab.id) }
         return tab
     }
@@ -509,23 +517,36 @@ class WindowController(val app: StrataApp, val windowId: String) {
         val wasSelected = selectedTabId(tab.spaceId) == tabId || focusedTabId() == tabId
         val order = orderedTabs(tab.spaceId).map { it.id }
         val idx = order.indexOf(tabId)
+        // Closing a card of a Split View keeps the rest of the split on screen: the card that
+        // takes its place, else the one before it.
+        val cards = s.split(tab.splitGroupId)?.tabIds.orEmpty()
+        fun partner(): String? {
+            val left = cards.filter { it != tabId && store.current.tab(it) != null }
+            return left.getOrNull(cards.indexOf(tabId).coerceAtMost(left.lastIndex))
+        }
         if (tab.kind == TabKind.TEMP) {
+            // For Undo: a folder of open tabs goes with its last tab.
+            val folders = folderChains(s, listOf(tab))
             if (archive) app.closeTab(tabId) else {
                 engine.close(tabId)
                 store.closeTab(tabId, archiveIt = false)
             }
-            if (wasSelected) {
+            val sibling = if (wasSelected) partner() else null
+            if (sibling != null) select(sibling)
+            else if (wasSelected) {
                 val opener = tab.openerId?.let { store.current.tab(it) }
                 val candidates = orderedTabs(tab.spaceId).filter { it.kind == TabKind.TEMP }
                 val next = opener?.takeIf { it.spaceId == tab.spaceId }
                     ?: candidates.getOrNull(candidates.indexOfFirst { o -> order.indexOf(o.id) > idx }.takeIf { it >= 0 } ?: candidates.lastIndex)
                 if (next != null) select(next.id) else store.clearSelection(windowId, tab.spaceId)
             }
-            if (archive) notice = Notice("Tab archived", "Undo", restoresTabs = true) { reopenClosed() }
+            if (archive) notice = Notice("Tab archived", "Undo", restoresTabs = true) { undoDelete(tab, folders, wasSelected) }
         } else {
-            // Pins and saved tabs unload and return to their home URL.
+            // Pins and saved tabs unload and return to their home URL (and leave a split they were in).
             app.closeTab(tabId)
-            if (wasSelected) store.clearSelection(windowId, tab.spaceId)
+            val sibling = if (wasSelected) partner() else null
+            if (sibling != null) { store.removeFromSplit(tabId); select(sibling) }
+            else if (wasSelected) store.clearSelection(windowId, tab.spaceId)
         }
     }
 
@@ -573,23 +594,44 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     fun delete(tabId: String) {
+        val tab = store.current.tab(tabId) ?: return
+        val folders = folderChains(store.current, listOf(tab))
         val wasSelected = selectedTabId() == tabId
         app.deleteTab(tabId)
         if (wasSelected) store.clearSelection(windowId, currentSpace().id)
-        notice = Notice("Tab deleted", "Undo", restoresTabs = true) { reopenClosed() }
+        notice = Notice("Tab deleted", "Undo", restoresTabs = true) { undoDelete(tab, folders, wasSelected) }
+    }
+
+    /** The folders [tabs] are in, up to the top level: Undo brings back those that emptied away. */
+    private fun folderChains(s: SessionState, tabs: List<Tab>): List<Folder> =
+        tabs.flatMap { t -> generateSequence(s.folder(t.folderId)) { s.folder(it.parentId) }.toList() }.distinctBy { it.id }
+
+    /** Puts a closed or deleted tab back as it was: a pin stays a pin, with its home address, folder and place. */
+    private fun undoDelete(tab: Tab, folders: List<Folder>, select: Boolean) {
+        if (store.current.space(tab.spaceId) == null) return
+        store.update { st ->
+            if (st.tab(tab.id) != null) return@update st
+            val all = st.folders + folders.filter { st.folder(it.id) == null }
+            st.copy(folders = all, tabs = st.tabs + tab.copy(splitGroupId = null, folderId = tab.folderId?.takeIf { id -> all.any { it.id == id } }))
+        }
+        app.history.removeArchived(tab.id)
+        if (select && tab.spaceId == currentSpace().id) select(tab.id)
     }
 
     fun reopenClosed() {
         val space = currentSpace()
-        val last = app.history.lastArchived(space.id) ?: return
-        restoreArchived(last.id)
+        scope.launch { withContext(Dispatchers.IO) { app.history.lastArchived(space.id) }?.let { restoreArchived(it) } }
     }
 
+    /** An Archive row, looked up off the main thread (the Archive can hold many thousands). */
     fun restoreArchived(id: String) {
-        val item = app.history.archived(null, limit = 500).firstOrNull { it.id == id } ?: return
+        scope.launch { withContext(Dispatchers.IO) { app.history.archivedById(id) }?.let { restoreArchived(it) } }
+    }
+
+    private fun restoreArchived(item: app.strata.browser.data.ArchivedTab) {
         val space = store.current.space(item.spaceId) ?: currentSpace()
         val tab = store.openTab(space.id, item.url, TabKind.TEMP, title = item.title, nextToOpener = false)
-        app.history.removeArchived(id)
+        app.history.removeArchived(item.id)
         if (space.id != currentSpace().id) switchSpace(space.id)
         select(tab.id)
     }
@@ -611,10 +653,28 @@ class WindowController(val app: StrataApp, val windowId: String) {
             engine.close(t.id)
         }
         val snapshot = victims
-        store.removeTabs(victims.map { it.id }.toSet())
+        val ids = victims.map { it.id }.toSet()
+        val splits = s.splits.filter { g -> g.tabIds.any { it in ids } }
+        // Folders of open tabs go with their last tab: Undo puts them back with the tabs.
+        val folders = folderChains(s, victims)
+        store.removeTabs(ids)
         if (all) store.clearSelection(windowId, spaceId)
         notice = Notice("${snapshot.size} tabs cleared", "Undo", restoresTabs = true) {
-            store.update { st -> st.copy(tabs = st.tabs + snapshot.filter { st.tab(it.id) == null }.map { it.copy(splitGroupId = null) }) }
+            store.update { st ->
+                val allFolders = st.folders + folders.filter { st.folder(it.id) == null }
+                val tabs = st.tabs + snapshot.filter { st.tab(it.id) == null }
+                    .map { t -> t.copy(splitGroupId = null, folderId = t.folderId?.takeIf { id -> allFolders.any { it.id == id } }) }
+                // Splits come back too, when all their cards are still there and in no other split.
+                val back = splits.filter { g ->
+                    g.tabIds.all { id -> tabs.any { it.id == id && it.spaceId == g.spaceId && it.kind != TabKind.PIN && (it.splitGroupId == null || it.splitGroupId == g.id) } }
+                }
+                val groupOf = back.flatMap { g -> g.tabIds.map { it to g.id } }.toMap()
+                st.copy(
+                    tabs = tabs.map { t -> groupOf[t.id]?.let { t.copy(splitGroupId = it) } ?: t },
+                    folders = allFolders,
+                    splits = st.splits.filter { g -> back.none { it.id == g.id } } + back,
+                )
+            }
             snapshot.forEach { app.history.removeArchived(it.id) }
         }
     }
@@ -743,9 +803,10 @@ class WindowController(val app: StrataApp, val windowId: String) {
         if (!covered) engine.peekSession(tabId)?.webView?.let { v -> v.post { if (v.isAttachedToWindow) v.requestFocus() } }
     }
 
-    fun moveSplitCard(delta: Int) {
+    /** Moves a Split View card (the focused one by default) left or right. */
+    fun moveSplitCard(delta: Int, tabId: String? = focusedTabId()) {
         val s = store.current
-        val focused = focusedTabId() ?: return
+        val focused = tabId ?: return
         val group = s.split(s.tab(focused)?.splitGroupId) ?: return
         val ids = group.tabIds.toMutableList()
         val idx = ids.indexOf(focused)
@@ -1004,6 +1065,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
     fun toggleSidebar(hint: Boolean = false) {
         if (compact) { tabViewer = !tabViewer; return }
         val w = window()
+        // Floating over a narrow window and put away: show it again rather than hiding it for good.
+        if (w.sidebarVisible && sidebarOverlaysPage && overlayDismissed && !floatingSidebar) { overlayDismissed = false; return }
         if (w.sidebarVisible) {
             store.updateWindow(windowId) { it.copy(sidebarVisible = false) }
             if (hint) {
@@ -1026,6 +1089,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
     fun hideFloatingSidebar() {
         floatingSidebar = false
         floatingSticky = false
+        if (sidebarOverlaysPage) overlayDismissed = true
     }
 
     fun toast(text: String) {

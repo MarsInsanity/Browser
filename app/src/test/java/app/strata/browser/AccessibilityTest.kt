@@ -1,5 +1,6 @@
 package app.strata.browser
 
+import androidx.compose.ui.test.onFirst
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.compositeOver
@@ -103,7 +104,7 @@ class AccessibilityTest {
     @Test
     fun settingsSwitchesReadTheirTitle() {
         compose.setContent { SettingsRoot(app, Page.GENERAL) {} }
-        compose.onNode(isToggleable() and hasText("Restore tabs and windows")).assertExists()
+        compose.onNode(isToggleable() and hasText("Start on new tab")).assertExists()
     }
 
     @Test
@@ -225,7 +226,8 @@ class AccessibilityTest {
             inputModes!!.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard)
             app.unlockedSpaces.remove(space.id)
         }
-        compose.onNodeWithText("Space Locked").assertExists()
+        // Over the page (and in the sidebar's Space list).
+        compose.onAllNodesWithText("Space Locked").onFirst().assertExists()
         compose.onNodeWithText("Unlock ${space.name}").assertIsFocused()
         // The start page (the page of an empty Space) isn't composed under the lock screen.
         compose.onNodeWithText("or enter an address", substring = true).assertDoesNotExist()
@@ -244,7 +246,7 @@ class AccessibilityTest {
         general.assertIsFocused()
         general.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
         compose.waitForIdle()
-        compose.onNode(isToggleable() and hasText("Restore tabs and windows")).assertExists()
+        compose.onNode(isToggleable() and hasText("Start on new tab")).assertExists()
     }
 
     @Test

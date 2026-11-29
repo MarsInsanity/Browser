@@ -55,7 +55,12 @@ sealed interface PagePrompt {
 @Stable
 class TabSession(val tabId: String) {
     var webView: BrowserWebView? = null
-        internal set
+        internal set(value) {
+            field = value
+            if (hasWebView != (value != null)) hasWebView = value != null
+        }
+    /** Snapshot state, so what shows the loaded state (a row's unload or delete button) follows LRU unloads. */
+    private var hasWebView by mutableStateOf(false)
 
     var url by mutableStateOf("")
     var title by mutableStateOf("")
@@ -107,7 +112,7 @@ class TabSession(val tabId: String) {
     var fullscreenView: View? by mutableStateOf(null)
     var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
 
-    val loaded: Boolean get() = webView != null
+    val loaded: Boolean get() = hasWebView
 
     // Thread-safe bits read from the network thread.
     @Volatile var pageUrlForBlocking: String = ""

@@ -425,7 +425,31 @@ private fun SpacePager(c: WindowController, state: SessionState, modifier: Modif
             if (creatable) NewSpacePage(c)
             return@HorizontalPager
         }
-        SpaceList(c, state, space)
+        // A locked Space shows only its name, even while swiping past it.
+        if (c.app.isLocked(space, state)) LockedSpacePage(c, space) else SpaceList(c, state, space)
+    }
+}
+
+@Composable
+private fun LockedSpacePage(c: WindowController, space: Space) {
+    val colors = LocalSpaceColors.current
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(Icons.Rounded.Lock, null, Modifier.size(28.dp), tint = colors.content)
+        Spacer(Modifier.height(10.dp))
+        Text(space.name, color = colors.content, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(4.dp))
+        Text("Space Locked", color = colors.contentSecondary, fontSize = 12.sp)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Unlock", color = colors.content, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(colors.content.copy(alpha = 0.10f))
+                .browserClickable({ c.activity?.authenticate("Unlock ${space.name}") { c.app.unlock(space) } }, label = "Unlock ${space.name}")
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+        )
     }
 }
 
@@ -462,6 +486,12 @@ fun SpaceList(c: WindowController, state: SessionState, space: Space) {
     val pins = remember(state, space.id) { c.pins(space.id, state) }
     val selected = c.selectedTabId(space.id, state)
     val focused = c.focusedTabId(state)
+    // Whether Clear has anything to archive: current tabs besides the open one and its split
+    // (read from the collected state, so the button follows every change; Custom Tab pages don't count).
+    val canClear = remember(state, space.id, selected) {
+        val keep = selected?.let { sel -> setOf(sel) + state.split(state.tab(sel)?.splitGroupId)?.tabIds.orEmpty() }.orEmpty()
+        state.tabsIn(space.id).any { it.kind == TabKind.TEMP && it.id !in keep }
+    }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val splitPx = with(LocalDensity.current) { 140.dp.toPx() }
     val dragState = remember(space.id) { SidebarDragState(c, listState, splitPx) }
@@ -495,7 +525,7 @@ fun SpaceList(c: WindowController, state: SessionState, space: Space) {
                         is SidebarItem.TabRow -> TabRowItem(c, item.tab, item.depth, item.tab.id == selected, drag = dragHandler)
                         is SidebarItem.FolderRow -> FolderRowItem(c, item.folder, item.depth, item.count, drag = dragHandler)
                         is SidebarItem.SplitRow -> SplitRowItem(c, item, selected, focused)
-                        SidebarItem.Divider -> DividerRow(c, space)
+                        SidebarItem.Divider -> DividerRow(c, space, canClear)
                         SidebarItem.NewTab -> NewTabRow(c)
                     }
                 }
@@ -627,9 +657,9 @@ private fun SpaceHeader(c: WindowController, space: Space, collapsed: Boolean) {
         }
         Spacer(Modifier.width(8.dp))
         Text(space.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (space.settings.lockWithBiometrics) Icon(Icons.Rounded.Lock, null, Modifier.size(14.dp), tint = colors.contentSecondary)
+        if (c.app.lockRequired(space)) Icon(Icons.Rounded.Lock, null, Modifier.size(14.dp), tint = colors.contentSecondary)
         Box {
-            ChromeButton(Icons.Rounded.MoreHoriz, "Space actions", { menu = true }, size = 36.dp, iconSize = 18.dp)
+            ChromeButton(Icons.Rounded.MoreHoriz, "Space actions", { menu = true }, size = 44.dp, iconSize = 18.dp)
             SpaceMenu(c, space, menu) { menu = false }
         }
     }
@@ -715,21 +745,26 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
                 modifier = Modifier.weight(1f),
             )
             if (tab.keepLoaded) Icon(Icons.Rounded.PushPin, null, Modifier.size(12.dp), tint = ink.copy(alpha = 0.45f))
-            if (hovered || selected) {
+            // Unloading turns – into delete: delete waits 600 ms, so a double tap on – never deletes.
+            var holdOff by remember(tab.id) { mutableStateOf(false) }
+            LaunchedEffect(holdOff) { if (holdOff) { kotlinx.coroutines.delay(600); holdOff = false } }
+            // On touch there is no hover: the button is always there (dimmed unless selected).
+            if (hovered || selected || !c.pointerInUse) {
                 val (icon, label) = when {
                     tab.kind == TabKind.TEMP -> Icons.Rounded.Close to "Close tab"
-                    session.loaded -> Icons.Rounded.Remove to "Unload tab"
+                    session.loaded || holdOff -> Icons.Rounded.Remove to "Unload tab"
                     else -> Icons.Rounded.DeleteOutline to "Delete tab"
                 }
                 ChromeButton(icon, label, {
                     when {
                         tab.kind == TabKind.TEMP -> c.close(tab.id)
-                        session.loaded -> c.close(tab.id)
+                        holdOff -> {}
+                        session.loaded -> { holdOff = true; c.close(tab.id) }
                         else -> c.delete(tab.id)
                     }
-                }, size = 36.dp, iconSize = 15.dp, tint = ink.copy(alpha = if (selected) 1f else 0.65f))
+                }, size = 44.dp, iconSize = 14.dp, tint = ink.copy(alpha = if (selected) 1f else 0.65f))
             } else {
-                Spacer(Modifier.width(36.dp))
+                Spacer(Modifier.width(44.dp))
             }
         }
         Box(Modifier.offset(x = with(density) { menuX.toDp() })) { TabMenu(c, tab, menu) { menu = false } }
@@ -913,15 +948,15 @@ private fun SplitRowItem(c: WindowController, item: SidebarItem.SplitRow, select
 }
 
 @Composable
-private fun DividerRow(c: WindowController, space: Space) {
+private fun DividerRow(c: WindowController, space: Space, canClear: Boolean) {
     val colors = LocalSpaceColors.current
-    val hasCurrent = c.store.current.tabs.any { it.spaceId == space.id && it.kind == TabKind.TEMP }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    // 44 dp tall, so Clear is a full-size touch target.
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         HorizontalDivider(Modifier.weight(1f), color = colors.content.copy(alpha = 0.16f))
-        if (hasCurrent) {
+        if (canClear) {
             Spacer(Modifier.width(8.dp))
             Row(
-                Modifier.clip(RoundedCornerShape(10.dp)).browserClickable({ c.clearOtherTabs(space.id) }, label = "Clear").padding(horizontal = 8.dp, vertical = 4.dp),
+                Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).browserClickable({ c.clearOtherTabs(space.id) }, label = "Clear").padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.ClearAll, null, Modifier.size(14.dp), tint = colors.contentSecondary)
@@ -1156,6 +1191,9 @@ fun TabMenu(c: WindowController, tab: Tab, expanded: Boolean, onDismiss: () -> U
         if (state.spaces.count { !it.isPrivate } > 1) MenuEntry("Move to Space…", Icons.Rounded.SwapHoriz, onClick = { picker = "space" })
         val sel = c.selectedTabId()
         if (tab.splitGroupId != null) {
+            val cards = state.split(tab.splitGroupId)?.tabIds.orEmpty()
+            if (cards.indexOf(tab.id) > 0) MenuEntry("Move Left", Icons.AutoMirrored.Rounded.ArrowBack, onClick = act { c.moveSplitCard(-1, tab.id) })
+            if (cards.indexOf(tab.id) in 0 until cards.lastIndex) MenuEntry("Move Right", Icons.AutoMirrored.Rounded.ArrowForward, onClick = act { c.moveSplitCard(1, tab.id) })
             MenuEntry("Remove from Split", Icons.Rounded.VerticalSplit, onClick = act { c.store.removeFromSplit(tab.id) })
         } else if (sel != null && sel != tab.id) {
             MenuEntry("Split with Current Tab", Icons.Rounded.VerticalSplit, onClick = act { c.splitWith(sel, tab.id) })
@@ -1205,13 +1243,8 @@ fun FolderMenu(c: WindowController, folder: Folder, expanded: Boolean, onDismiss
         MenuEntry("Rename Folder…", Icons.Rounded.Edit, onClick = act { c.renameTarget = MenuTarget.FolderItem(folder.id) })
         MenuEntry("Folder Color…", Icons.Rounded.Palette, onClick = { colorPicker = true })
         MenuEntry(if (folder.saved) "Move to Current Tabs" else "Move to Saved Tabs", Icons.Rounded.SwapVert, onClick = act {
-            val all = c.store.descendantFolders(folder.id) + folder.id
-            c.store.update { s ->
-                s.copy(
-                    folders = s.folders.map { if (it.id in all) it.copy(saved = !folder.saved) else it },
-                    tabs = s.tabs.map { if (it.folderId in all) it.copy(kind = if (folder.saved) TabKind.TEMP else TabKind.SAVED, homeUrl = if (folder.saved) null else it.url) else it },
-                )
-            }
+            // To the top level of the other section: a nested folder's parent stays behind.
+            c.store.placeFolder(folder.id, saved = !folder.saved, parentId = null, anchorId = null, after = false)
         })
         MenuEntry("Archive Tabs", Icons.Rounded.Archive, onClick = act {
             val all = c.store.descendantFolders(folder.id) + folder.id
@@ -1270,20 +1303,25 @@ fun SpaceMenu(c: WindowController, space: Space, expanded: Boolean, onDismiss: (
     if (!expanded) return
     DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
         fun act(block: () -> Unit) = { onDismiss(); block() }
+        // What reaches into a locked Space from another one (its look and lock, its tabs, deleting
+        // it) asks for the device lock first.
+        fun unlocked(block: () -> Unit) {
+            if (!c.app.isLocked(space)) block() else c.activity?.authenticate("Unlock ${space.name}") { c.app.unlock(space); block() }
+        }
         MenuEntry("New Tab", Icons.Rounded.Add, onClick = act { c.switchSpace(space.id); c.newTab() })
         MenuEntry("New Window", Icons.Rounded.OpenInNew, onClick = act { c.newWindow() })
         MenuEntry("All Windows…", Icons.Rounded.FilterNone, onClick = act { c.windowsDialog = true })
         MenuEntry("New Folder", Icons.Rounded.CreateNewFolder, onClick = act { c.switchSpace(space.id); c.newFolder(saved = true) })
         MenuEntry("Collapse All Folders", Icons.Rounded.UnfoldLess, onClick = act { c.collapseAllFolders() })
         MenuEntry("Show History", Icons.Rounded.History, onClick = act { c.utility = Utility.HISTORY })
-        if (!space.isPrivate) MenuEntry("Edit Space…", Icons.Rounded.Palette, onClick = act { c.studioSpaceId = space.id })
+        if (!space.isPrivate) MenuEntry("Edit Space…", Icons.Rounded.Palette, onClick = act { unlocked { c.studioSpaceId = space.id } })
         if (space.isPrivate) {
             MenuEntry("Search Engine: ${c.app.settings.searchEngineFor(space).name}…", Icons.Rounded.Search, onClick = { enginePicker = true })
             MenuEntry("Close Private Tabs", Icons.Rounded.Close, onClick = act { c.app.closePrivateTabs() })
         }
         HorizontalDivider()
-        MenuEntry("Clear Other Tabs", Icons.Rounded.ClearAll, onClick = act { c.clearOtherTabs(space.id) })
-        MenuEntry("Clear All Tabs", Icons.Rounded.DeleteSweep, onClick = act { c.clearOtherTabs(space.id, all = true) })
+        MenuEntry("Clear Other Tabs", Icons.Rounded.ClearAll, onClick = act { unlocked { c.clearOtherTabs(space.id) } })
+        MenuEntry("Clear All Tabs", Icons.Rounded.DeleteSweep, onClick = act { unlocked { c.clearOtherTabs(space.id, all = true) } })
         if (!space.isPrivate) {
             val spaces = c.store.current.orderedSpaces().filter { !it.isPrivate }
             val idx = spaces.indexOfFirst { it.id == space.id }
@@ -1293,7 +1331,9 @@ fun SpaceMenu(c: WindowController, space: Space, expanded: Boolean, onDismiss: (
         if (c.app.canDeleteSpace(space.id)) {
             HorizontalDivider()
             // Asks first (DeleteSpaceDialog).
-            MenuEntry("Delete Space…", Icons.Rounded.Delete, danger = true, onClick = { confirmDelete = true })
+            MenuEntry("Delete Space…", Icons.Rounded.Delete, danger = true, onClick = {
+                if (c.app.isLocked(space)) { onDismiss(); unlocked { confirmDelete = true } } else confirmDelete = true
+            })
         }
     }
 }

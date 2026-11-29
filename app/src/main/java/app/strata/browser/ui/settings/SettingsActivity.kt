@@ -103,6 +103,9 @@ import app.strata.browser.engine.UserAgents
 import app.strata.browser.model.BlockingLevel
 import app.strata.browser.model.SessionState
 import app.strata.browser.ui.components.ConfirmDialog
+import app.strata.browser.ui.components.RETENTION_CHOICES
+import app.strata.browser.ui.components.ShorterRetentionDialog
+import app.strata.browser.ui.components.shortensRetention
 import app.strata.browser.ui.sync.SyncSettings
 import app.strata.browser.ui.theme.Palettes
 import app.strata.browser.ui.WindowController
@@ -340,7 +343,8 @@ private fun General(app: StrataApp, s: AppSettings, session: SessionState, set: 
     }
     Note("Password managers fill sign-in forms through Android: tap a username or password field and pick a login. For passkeys, Bitwarden may ask you to trust Strata as a browser the first time.")
     Section("Startup") {
-        Toggle("Restore tabs and windows", s.restoreSession) { v -> set { it.copy(restoreSession = v) } }
+        // Tabs always stay in the sidebar; this only decides what a window shows when the app starts.
+        Toggle("Start on new tab", !s.restoreSession, "When the app starts, windows open on the Start Page instead of the last tab") { v -> set { it.copy(restoreSession = !v) } }
     }
     Section("Theme") {
         Choice("Appearance", listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark"), s.themeMode) { v -> set { it.copy(themeMode = v) } }
@@ -388,10 +392,14 @@ private fun Tabs(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) {
             "How many pages stay in memory. Pages that play media, are visible or are set to Keep Loaded never unload.",
         ) { v -> set { it.copy(maxLiveTabs = v) } }
     }
+    var shorterArchive by remember { mutableStateOf<Int?>(null) }
     Section("Archive") {
-        Choice("Keep archived tabs", listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever"), s.archiveRetentionDays) { v ->
-            set { it.copy(archiveRetentionDays = v) }
+        Choice("Keep archived tabs", RETENTION_CHOICES, s.archiveRetentionDays) { v ->
+            if (shortensRetention(v, s.archiveRetentionDays)) shorterArchive = v else set { it.copy(archiveRetentionDays = v) }
         }
+    }
+    shorterArchive?.let { v ->
+        ShorterRetentionDialog("archived tabs", v, onConfirm = { set { it.copy(archiveRetentionDays = v) } }, onDismiss = { shorterArchive = null })
     }
     Note("Each Space chooses when its open tabs are archived in Spaces → Browsing.")
     Section("Sidebar widgets") {
@@ -468,8 +476,17 @@ private fun Appearance(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Un
     Section("Folders") {
         Toggle("Show folder tab counts", s.showFolderCounts) { v -> set { it.copy(showFolderCounts = v) } }
     }
-    TextButton(onClick = { set { AppSettings(searchEngine = it.searchEngine, customFilters = it.customFilters, blocking = it.blocking) } }) {
+    var confirmReset by remember { mutableStateOf(false) }
+    TextButton(onClick = { confirmReset = true }) {
         Text("Reset All Appearance Settings", color = MaterialTheme.colorScheme.error)
+    }
+    if (confirmReset) {
+        ConfirmDialog(
+            "Reset appearance?", "Every setting on this page goes back to its default. Other settings stay as they are.",
+            confirm = "Reset", danger = true,
+            onConfirm = { set { it.withDefaultAppearance() } },
+            onDismiss = { confirmReset = false },
+        )
     }
 }
 
@@ -534,8 +551,10 @@ private fun Spaces(app: StrataApp, session: SessionState) {
     Section(null) {
         spaces.forEachIndexed { i, sp ->
             val parent = spaces.firstOrNull { it.id != sp.id && it.storageId == sp.storageId && it.storageId == it.id }
+            // Settings can't ask for the device lock: a locked Space is edited or deleted once unlocked.
+            val locked = app.isLocked(sp, session)
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 60.dp).browserClickable({ editing = sp.id }, label = "Edit ${sp.name}", keyboard = true)
+                Modifier.fillMaxWidth().heightIn(min = 60.dp).browserClickable({ if (!locked) editing = sp.id }, label = "Edit ${sp.name}", keyboard = true)
                     .padding(start = if (parent != null) 44.dp else 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -546,7 +565,7 @@ private fun Spaces(app: StrataApp, session: SessionState) {
                     Text(
                         listOfNotNull(
                             parent?.let { "Sub-Space of ${it.name}" },
-                            "${session.tabsIn(sp.id).size} tabs",
+                            if (locked) "Locked" else "${session.tabsIn(sp.id).size} tabs",
                             sp.settings.blocking?.let { "Blocking ${it.name.lowercase()}" },
                         ).joinToString(" · "),
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -559,18 +578,19 @@ private fun Spaces(app: StrataApp, session: SessionState) {
                 androidx.compose.material3.IconButton(onClick = { app.store.moveSpace(sp.id, i + 1) }, enabled = i < spaces.lastIndex) {
                     Icon(Icons.Rounded.ArrowDownward, "Move ${sp.name} down", tint = if (i < spaces.lastIndex) muted else muted.copy(alpha = 0.3f))
                 }
-                androidx.compose.material3.IconButton(onClick = { editing = sp.id }) {
-                    Icon(Icons.Rounded.Edit, "Edit ${sp.name}", tint = MaterialTheme.colorScheme.primary)
+                androidx.compose.material3.IconButton(onClick = { editing = sp.id }, enabled = !locked) {
+                    Icon(Icons.Rounded.Edit, "Edit ${sp.name}", tint = if (!locked) MaterialTheme.colorScheme.primary else muted.copy(alpha = 0.3f))
                 }
                 // Asks first (DeleteSpaceDialog); the last Space can't go.
-                androidx.compose.material3.IconButton(onClick = { deleting = sp }, enabled = app.canDeleteSpace(sp.id)) {
-                    Icon(Icons.Rounded.Delete, "Delete ${sp.name}", tint = if (app.canDeleteSpace(sp.id)) MaterialTheme.colorScheme.error else muted.copy(alpha = 0.3f))
+                val deletable = app.canDeleteSpace(sp.id) && !locked
+                androidx.compose.material3.IconButton(onClick = { deleting = sp }, enabled = deletable) {
+                    Icon(Icons.Rounded.Delete, "Delete ${sp.name}", tint = if (deletable) MaterialTheme.colorScheme.error else muted.copy(alpha = 0.3f))
                 }
             }
             if (i < spaces.lastIndex) Divider()
         }
     }
-    Note("Tap a Space, or its pencil, to edit its look, search engine, blocking level, cleanup schedule, Sub-Space sharing and lock. The bin deletes it (after asking).")
+    Note("Tap a Space, or its pencil, to edit its look, search engine, blocking level, cleanup schedule, Sub-Space sharing and lock. The bin deletes it (after asking). A locked Space can be edited or deleted after you unlock it in a browser window.")
     if (!Profiles.supported) {
         Note("⚠️ This Android System WebView can't isolate Spaces yet, so they share website data. Update Android System WebView to enable isolation.")
     }
@@ -588,10 +608,17 @@ private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: 
     Section("Space") {
         Choice("Settings for", spaces.map { it.id to it.name }, space.id) { spaceId = it }
     }
+    var shorterHistory by remember { mutableStateOf<Int?>(null) }
     Section("Keep") {
-        Choice("History", listOf(1 to "1 Day", 7 to "1 Week", 30 to "30 Days", 90 to "90 Days", 365 to "1 Year", 0 to "Forever"), space.settings.retentionDays) { v ->
-            app.store.updateSpaceSettings(space.id) { it.copy(retentionDays = v) }
+        // A Sub-Space group shares its history, so it shares this too.
+        val kept = app.store.groupPrimary(space, session).settings.retentionDays
+        Choice("History", RETENTION_CHOICES, kept) { v ->
+            if (shortensRetention(v, kept)) shorterHistory = v
+            else app.store.updateGroupSettings(space.id) { it.copy(retentionDays = v) }
         }
+    }
+    shorterHistory?.let { v ->
+        ShorterRetentionDialog("history", v, onConfirm = { app.store.updateGroupSettings(space.id) { it.copy(retentionDays = v) } }, onDismiss = { shorterHistory = null })
     }
     val perms = remember(space.storageId, version) { app.history.allSiteSettings(space.storageId) }
     Section("Site permissions") {
@@ -702,15 +729,29 @@ private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set:
         }
     }
     Note("One rule per line, as filter lists write them. Block Element adds its rules here.")
-    val off = remember(session) {
-        session.spaces.filter { !it.isPrivate }.flatMap { sp -> app.history.allSiteSettings(sp.storageId).filter { it.key == "blocking" && it.value == "off" }.map { sp to it.host } }.distinctBy { it.second }
+    // One list per Sub-Space group (they share site settings), read off the main thread; Turn On refreshes it.
+    var version by remember { mutableIntStateOf(0) }
+    val off by androidx.compose.runtime.produceState(emptyList<Pair<app.strata.browser.model.Space, String>>(), session, version) {
+        value = withContext(Dispatchers.IO) {
+            session.spaces.filter { !it.isPrivate }.distinctBy { it.storageId }.flatMap { sp ->
+                app.history.allSiteSettings(sp.storageId).filter { it.key == "blocking" && it.value == "off" }
+                    // The cache has a Turn On whose database write hasn't landed yet.
+                    .filter { app.history.siteSettings(sp.storageId, it.host)["blocking"] == "off" }.map { sp to it.host }
+            }
+        }
     }
     Section("Sites with blocking off") {
         if (off.isEmpty()) Text("None", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         for ((sp, host) in off) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(host, Modifier.weight(1f))
-                TextButton(onClick = { app.history.setSiteSetting(sp.storageId, host, "blocking", null) }) { Text("Turn On") }
+                Column(Modifier.weight(1f)) {
+                    Text(host)
+                    Text(
+                        session.orderedSpaces().filter { !it.isPrivate && it.storageId == sp.storageId }.joinToString(", ") { it.name },
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = { app.history.setSiteSetting(sp.storageId, host, "blocking", null); version++ }) { Text("Turn On") }
             }
         }
     }
@@ -775,6 +816,12 @@ private fun Advanced(app: StrataApp, s: AppSettings, set: ((AppSettings) -> AppS
             set { it.copy(remoteDebugging = v) }
             WebView.setWebContentsDebuggingEnabled(v || BuildConfig.DEBUG)
         }
+    }
+    Section("Getting started") {
+        ActionItem(
+            "Show Getting Started Again",
+            if (s.gettingStartedShown) "Brings the tips card back to the Start Page" else "The tips card is on the Start Page",
+        ) { set { it.copy(gettingStartedShown = false) } }
     }
     Section("Import and export") {
         ActionItem("Export Spaces and Tabs…", "Saves Spaces, pins, saved tabs, folders and open tabs as JSON") { exporter.launch("strata-spaces.json") }
