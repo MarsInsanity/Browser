@@ -64,6 +64,7 @@
         android:largeHeap="true"
         android:resizeableActivity="true"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
         android:theme="@style/Theme.Strata"
         tools:targetApi="36">
 

@@ -53,7 +53,8 @@ data class AppSettings(
     val blocking: BlockingLevel = BlockingLevel.BALANCED,
     val customFilters: String = "",
     val extraLists: List<String> = emptyList(),
-    val httpsUpgrade: Boolean = false,
+    /** HTTPS-First: http:// addresses open over HTTPS, and a site that only works over HTTP asks first. */
+    val httpsUpgrade: Boolean = true,
     val stripTrackingParams: Boolean = true,
     val doNotTrack: Boolean = false,
     val safeBrowsing: Boolean = true,

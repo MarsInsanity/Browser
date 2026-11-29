@@ -178,6 +178,11 @@ Version = `0.1.<run number>`.
   page's AMD loader can't capture it; a pass-through Trusted Types default policy is added only when opened.
 - Don't add analytics or network calls beyond the page, filter list updates, search suggestions (opt-in)
   and sync.
+- HTTPS-First (`AppSettings.httpsUpgrade`, on by default): `TabEngine.httpsFirst` upgrades every http://
+  address, from `load` (apps, restored tabs, history) and `shouldOverrideUrlLoading` (links), except local
+  hosts (`isLocalHost`) and sites the user chose to open over HTTP (site setting `SITE_HTTP`). When the
+  upgrade fails (no connection, bad certificate, or a redirect back to http) the page shows
+  `PageError.Insecure` instead of falling back silently. Cleartext is allowed in the manifest for that.
 - A tab's blocking context (page URL, level, blocked count) switches on its main-frame request in
   `TabEngine.intercept` (network thread), not in the posted page callbacks; every top-level navigation is
   also matched as a document (`$document` rules and bare `||host^` rules block the page, as uBO does).

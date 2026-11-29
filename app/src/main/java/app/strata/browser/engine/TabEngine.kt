@@ -876,22 +876,53 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         verdict != null && (verdict[0] == 'B' || verdict[0] == 'R') && Urls.host(url) != s.allowedDocumentHost
 
     /** "Go back" on a blocked page: to the page before it, or just away from the notice when it never loaded. */
+    /** "Go back" on a blocked page, or on a site that only works over HTTP (PageError.Insecure). */
     fun leaveBlocked(tabId: String) {
         val s = sessions[tabId] ?: return
-        val blocked = s.error as? PageError.Blocked ?: return
-        s.error = null
-        val wv = s.webView ?: return
-        if (wv.url == blocked.url && wv.canGoBack()) goBack(tabId)
+        when (val e = s.error) {
+            is PageError.Blocked -> {
+                s.error = null
+                val wv = s.webView ?: return
+                if (wv.url == e.url && wv.canGoBack()) goBack(tabId)
+            }
+            is PageError.Insecure -> {
+                s.error = null
+                if (s.webView?.canGoBack() == true) { goBack(tabId); return }
+                // Opened straight at it, nothing to go back to: a temporary tab becomes a new tab.
+                val tab = app.store.current.tab(tabId) ?: return
+                if (tab.kind != TabKind.TEMP) return
+                unloadAndForget(tabId)
+                s.url = Urls.NEW_TAB
+                s.title = ""
+                app.store.updateTab(tabId) { it.copy(url = Urls.NEW_TAB, title = "") }
+            }
+            else -> {}
+        }
     }
 
-    /** "Continue once": opens a blocked page for this visit to its site. */
+    /**
+     * "Continue once" on a blocked page; "Continue to the http:// site" on one that only works over
+     * HTTP, which is remembered for that site in this Space (Settings > Privacy > Site permissions).
+     */
     fun continueBlocked(tabId: String) {
         val s = sessions[tabId] ?: return
-        val blocked = s.error as? PageError.Blocked ?: return
-        s.allowedDocumentHost = Urls.host(blocked.url)
-        s.error = null
-        val wv = s.webView ?: return
-        if (wv.url == blocked.url) reload(tabId) else load(s, blocked.url)
+        when (val e = s.error) {
+            is PageError.Blocked -> {
+                s.allowedDocumentHost = Urls.host(e.url)
+                s.error = null
+                val wv = s.webView ?: return
+                if (wv.url == e.url) reload(tabId) else load(s, e.url)
+            }
+            is PageError.Insecure -> {
+                Urls.host(e.url)?.let { host ->
+                    s.httpOnlyHosts += host
+                    spaceOf(tabId)?.let { app.history.setSiteSetting(it.storageId, host, SITE_HTTP, "allow") }
+                }
+                s.error = null
+                load(s, e.url)
+            }
+            else -> {}
+        }
     }
 
     private fun intercept(s: TabSession, request: WebResourceRequest): WebResourceResponse? {
@@ -1095,15 +1126,19 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             wv.evaluateJavascript(Uri.decode(url.removePrefix("javascript:")), null)
             return
         }
-        val level = levelFor(s.tabId, url)
-        val verdict = documentVerdict(level, url)
-        if (blocksDocument(s, url, verdict)) {
-            s.error = PageError.Blocked(url)
+        // HTTPS-First: an http:// address (a link from another app, a restored tab, history) opens over
+        // HTTPS; if that fails, the page asks before going to the http:// one (offerHttp).
+        val upgraded = httpsFirst(s, url)
+        val wanted = upgraded ?: url
+        val level = levelFor(s.tabId, wanted)
+        val verdict = documentVerdict(level, wanted)
+        if (blocksDocument(s, wanted, verdict)) {
+            s.error = PageError.Blocked(wanted)
             return
         }
         // Links from other apps, Custom Tabs, shares, new and background tabs, Peek and typed
         // addresses never pass through shouldOverrideUrlLoading: strip their tracking parameters here.
-        val target = strippedUrl(verdict)?.also { s.lastStrippedUrl = it } ?: url
+        val target = strippedUrl(verdict)?.also { s.lastStrippedUrl = it } ?: wanted
         // The site's own Desktop/Mobile choice, or the default for a site without one.
         val desktop = desktopFor(s, host, target)
         if (desktop != s.desktop) {
@@ -1113,10 +1148,33 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         s.modeSwitchedInChain = false
         s.externalAllowedChain = true
         s.upgradedFrom = null // an address the user gave is never swapped for an older http:// one
+        s.upgradedInChain.clear()
+        if (upgraded != null) {
+            s.upgradedFrom = url
+            Urls.host(wanted)?.let { s.upgradedInChain += it }
+        }
         prepareScriptlets(s, target)
         s.levelCache = level
         if (Urls.isHttp(target)) s.pageUrlForBlocking = target
         wv.loadUrl(target, if (referrer == null) extraHeaders() else extraHeaders() + ("Referer" to referrer))
+    }
+
+    /**
+     * HTTPS-First (Settings > Privacy > HTTPS-First, on by default): the https:// address to open
+     * instead of [url], or null to open [url] as it is (not http://, the setting off, a host on the
+     * local network, or a site that only works over HTTP and that the user chose to open anyway).
+     */
+    private fun httpsFirst(s: TabSession, url: String): String? {
+        if (!app.settings.current.httpsUpgrade || !url.startsWith("http://", ignoreCase = true)) return null
+        val host = Urls.host(url) ?: return null
+        if (isLocalHost(host) || host in s.httpOnlyHosts || allowsHttp(s, host)) return null
+        return "https://" + url.substring("http://".length)
+    }
+
+    /** "Continue to the http:// site" was chosen for [host] in this tab's Space (remembered per site). */
+    private fun allowsHttp(s: TabSession, host: String): Boolean {
+        val space = spaceOf(s.tabId) ?: return false
+        return app.history.siteSettings(space.storageId, host)[SITE_HTTP] == "allow"
     }
 
     /**
@@ -1635,13 +1693,18 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                         s.lastStrippedUrl = it
                     }
                     val plainHost = Urls.host(target)
-                    if (prefs.httpsUpgrade && target.startsWith("http:") && plainHost?.let { !it.endsWith(".local") && it != "localhost" && !it[0].isDigit() } == true) {
-                        if (request.isRedirect && plainHost in s.upgradedInChain) s.httpOnlyHosts += plainHost
-                        if (plainHost !in s.httpOnlyHosts) {
-                            s.upgradedInChain += plainHost
-                            s.upgradedFrom = url
-                            target = "https://" + target.removePrefix("http://")
-                        }
+                    val upgrade = if (plainHost != null) httpsFirst(s, target) else null
+                    if (upgrade != null && request.isRedirect && plainHost in s.upgradedInChain) {
+                        // Its https:// page sent us back to http://: the site has no working HTTPS. Ask
+                        // before opening the http:// page (HTTPS-First).
+                        s.error = PageError.Insecure(target)
+                        s.loading = false
+                        return true
+                    }
+                    if (upgrade != null && plainHost != null) {
+                        s.upgradedInChain += plainHost
+                        s.upgradedFrom = url
+                        target = upgrade
                     }
                     // Cross-site links from pinned and saved tabs open in Peek.
                     val tab = app.store.current.tab(s.tabId)
@@ -1761,29 +1824,32 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             if (!request.isForMainFrame) return
             val code = if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_RESOURCE_ERROR_GET_CODE)) error.errorCode else 0
             if (code == ERROR_UNSUPPORTED_SCHEME) return
-            if (fallBackToHttp(view, request.url.toString(), code)) return
+            if (offerHttp(request.url.toString(), code)) return
             s.error = PageError.Network(code, error.description?.toString() ?: "", request.url.toString())
             s.loading = false
         }
 
         /**
          * An address Strata upgraded to https (not one the site or the user chose) failed over HTTPS:
-         * load the http:// original once, as Chrome's HTTPS-Upgrades does.
+         * the page asks whether to open its http:// original (PageError.Insecure), as Chrome's
+         * HTTPS-First mode does. [code] 0: a WebView too old to say why.
          */
-        private fun fallBackToHttp(view: WebView, failed: String, code: Int): Boolean {
+        private fun offerHttp(failed: String, code: Int): Boolean {
             val original = s.upgradedFrom ?: return false
             if (!failed.startsWith("https://") || Urls.host(failed) != Urls.host(original)) return false
-            if (code != Int.MIN_VALUE && code !in setOf(ERROR_CONNECT, ERROR_FAILED_SSL_HANDSHAKE, ERROR_TIMEOUT, ERROR_UNKNOWN)) return false
+            if (code != Int.MIN_VALUE && code !in setOf(0, ERROR_CONNECT, ERROR_FAILED_SSL_HANDSHAKE, ERROR_TIMEOUT, ERROR_UNKNOWN)) return false
             s.upgradedFrom = null
-            Urls.host(original)?.let { s.httpOnlyHosts += it }
-            main.post { view.loadUrl(original, extraHeaders()) }
+            main.post {
+                s.error = PageError.Insecure(original)
+                s.loading = false
+            }
             return true
         }
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
-            // An upgraded address whose certificate is bad: the site's http:// page, without a warning
-            // (the user never asked for https).
-            if (fallBackToHttp(view, error.url ?: "", Int.MIN_VALUE)) {
+            // An upgraded address whose certificate is bad: ask about the site's http:// page instead of
+            // a certificate warning (the user never asked for https).
+            if (offerHttp(error.url ?: "", Int.MIN_VALUE)) {
                 handler.cancel()
                 return
             }
@@ -2247,6 +2313,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         private const val MAX_BLOB_BYTES = 50L * 1024 * 1024
 
         internal const val MEDIA_GRACE_MS = 30_000L
+        /** Site setting: "allow" once the user chose to open the site over HTTP (HTTPS-First). */
+        const val SITE_HTTP = "http"
+        private val IPV4 = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
+
+        /** No certificate to check a local name or an address against: never upgraded to HTTPS. */
+        fun isLocalHost(host: String): Boolean =
+            host == "localhost" || host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".home.arpa") ||
+                '.' !in host || host.startsWith("[") || IPV4.matches(host)
         private const val BLOCKER_WAIT_MS = 4000L
         private const val MAX_SCRIPTLET_ORIGINS = 24
         private const val MAX_SCRIPTLET_ENTRIES = 96

@@ -12,6 +12,7 @@ import app.strata.browser.engine.ContextInfo
 import app.strata.browser.engine.JsBridge
 import app.strata.browser.engine.PagePrompt
 import app.strata.browser.engine.TabEngine
+import app.strata.browser.engine.PageError
 import app.strata.browser.engine.TabSession
 import app.strata.browser.engine.UserAgents
 import app.strata.browser.engine.WindowHost
@@ -693,45 +694,106 @@ class SiteCompatTest {
     }
 
     @Test
-    fun httpsUpgradesAndParameterStripsNeverLoop() {
-        app.settings.update { it.copy(httpsUpgrade = true) }
+    fun httpsFirstUpgradesAndAsksBeforeOpeningAnHttpOnlySite() {
+        assertEquals("HTTPS-First is on by default", true, app.settings.current.httpsUpgrade)
         val host = TestHost("upgrade-window")
         app.engine.registerHost(host)
         val space = app.store.current.orderedSpaces().first { !it.isPrivate }
         val tab = app.store.openTab(space.id, "https://example.com/", TabKind.TEMP)
         app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
-        val wv = app.engine.session(tab.id).webView!!
+        val s = app.engine.session(tab.id)
+        val wv = s.webView!!
         val client = shadowOf(wv).webViewClient
 
         // A link to http is upgraded.
         assertEquals(true, client.shouldOverrideUrlLoading(wv, request("http://old.example/page", redirect = false, gesture = true)))
         assertEquals("https://old.example/page", shadowOf(wv).lastLoadedUrl)
-        // The site redirects https back to http: it stays on http instead of looping.
-        assertEquals(false, client.shouldOverrideUrlLoading(wv, request("http://old.example/page", redirect = true, gesture = true)))
-        assertEquals("and later links aren't upgraded again", false, client.shouldOverrideUrlLoading(wv, request("http://old.example/other", redirect = false, gesture = true)))
+        // The site redirects https back to http: no loop, and no http page without asking.
+        assertEquals(true, client.shouldOverrideUrlLoading(wv, request("http://old.example/page", redirect = true, gesture = true)))
+        assertEquals(PageError.Insecure("http://old.example/page"), s.error)
+        // "Continue to http://": opened, and remembered for the site (later links aren't upgraded).
+        app.engine.continueBlocked(tab.id)
+        assertNull(s.error)
+        assertEquals("http://old.example/page", shadowOf(wv).lastLoadedUrl)
+        assertEquals(false, client.shouldOverrideUrlLoading(wv, request("http://old.example/other", redirect = false, gesture = true)))
+        assertEquals("allow", app.history.siteSettings(space.storageId, "old.example")[TabEngine.SITE_HTTP])
 
-        // An upgraded address whose certificate is bad: its http:// page, without a warning.
+        // An upgraded address whose certificate is bad: the question, not a certificate warning.
         assertEquals(true, client.shouldOverrideUrlLoading(wv, request("http://intranet.example/", redirect = false, gesture = true)))
         val handler = sslHandler()
         @Suppress("DEPRECATION") val cert = android.net.http.SslCertificate("x", "x", "2020-01-01", "2021-01-01")
         @Suppress("DEPRECATION") client.onReceivedSslError(wv, handler, android.net.http.SslError(android.net.http.SslError.SSL_IDMISMATCH, cert, "https://intranet.example/"))
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
         assertEquals(true, shadowOf(handler).wasCancelCalled())
-        assertNull(app.engine.session(tab.id).prompt)
-        assertEquals("http://intranet.example/", shadowOf(wv).lastLoadedUrl)
+        assertNull(s.prompt)
+        assertEquals(PageError.Insecure("http://intranet.example/"), s.error)
+        assertEquals("nothing opened over http without asking", "https://intranet.example/", shadowOf(wv).lastLoadedUrl)
 
-        // An upgrade that never loaded doesn't make a later typed https:// address fall back to http.
+        // An upgrade that never loaded doesn't make a later typed https:// address ask about http.
+        s.error = null
         assertEquals(true, client.shouldOverrideUrlLoading(wv, request("http://nas.example/", redirect = false, gesture = true)))
-        app.engine.load(app.engine.session(tab.id), "https://nas.example/typed")
+        app.engine.load(s, "https://nas.example/typed")
         val typed = sslHandler()
         @Suppress("DEPRECATION") client.onReceivedSslError(wv, typed, android.net.http.SslError(android.net.http.SslError.SSL_IDMISMATCH, cert, "https://nas.example/typed"))
         assertEquals(false, shadowOf(typed).wasCancelCalled())
-        assertEquals("the certificate warning", true, app.engine.session(tab.id).prompt is PagePrompt.SslError)
-        app.engine.session(tab.id).prompt = null
+        assertEquals("the certificate warning", true, s.prompt is PagePrompt.SslError)
+        s.prompt = null
 
         app.engine.close(tab.id)
         app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun addressesFromAppsHistoryAndRestoredTabsOpenOverHttpsFirst() {
+        val host = TestHost("https-first-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        fun opened(url: String): String? {
+            val tab = app.store.openTab(space.id, url, TabKind.TEMP)
+            app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+            shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5))
+            return shadowOf(app.engine.session(tab.id).webView!!).lastLoadedUrl.also { app.engine.close(tab.id) }
+        }
+        // A tab opened at an http:// address (a link from another app, a restored tab) loads over HTTPS.
+        assertEquals("https://news.example/story?id=1", opened("http://news.example/story?id=1"))
+        // Hosts starting with a digit are real sites (they were once taken for IP addresses).
+        assertEquals("https://9gag.example/", opened("http://9gag.example/"))
+        // The local network has no certificates to check: as it is.
+        assertEquals("http://192.168.1.1/", opened("http://192.168.1.1/"))
+        assertEquals("http://router/", opened("http://router/"))
+        assertEquals("http://printer.local/", opened("http://printer.local/"))
+        assertEquals("http://localhost:8080/", opened("http://localhost:8080/"))
+        // A site chosen to open over HTTP stays so.
+        app.history.setSiteSetting(space.storageId, "plain.example", TabEngine.SITE_HTTP, "allow")
+        assertEquals("http://plain.example/", opened("http://plain.example/"))
+        // HTTPS-First off: as it is.
         app.settings.update { it.copy(httpsUpgrade = false) }
+        assertEquals("http://news.example/", opened("http://news.example/"))
+        app.settings.update { it.copy(httpsUpgrade = true) }
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun goingBackFromTheHttpQuestionWithNothingBehindOpensANewTab() {
+        val host = TestHost("https-first-back")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "http://old.example/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5))
+        val s = app.engine.session(tab.id)
+        assertEquals("https://old.example/", shadowOf(s.webView!!).lastLoadedUrl)
+        val handler = sslHandler()
+        @Suppress("DEPRECATION") val cert = android.net.http.SslCertificate("x", "x", "2020-01-01", "2021-01-01")
+        @Suppress("DEPRECATION") shadowOf(s.webView!!).webViewClient.onReceivedSslError(s.webView!!, handler, android.net.http.SslError(android.net.http.SslError.SSL_IDMISMATCH, cert, "https://old.example/"))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(PageError.Insecure("http://old.example/"), s.error)
+        app.engine.leaveBlocked(tab.id)
+        assertNull(s.error)
+        assertEquals("the tab is a new tab now", Urls.NEW_TAB, app.store.current.tab(tab.id)!!.url)
+        assertNull(app.history.siteSettings(space.storageId, "old.example")[TabEngine.SITE_HTTP])
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
     }
 
     @Test

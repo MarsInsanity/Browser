@@ -21,6 +21,8 @@ sealed interface PageError {
     data class Network(val code: Int, val description: String, val url: String) : PageError
     data class Crashed(val outOfMemory: Boolean) : PageError
     data class Blocked(val url: String) : PageError
+    /** HTTPS-First: [url] (http://) couldn't be opened over HTTPS; the page asks before opening it as it is. */
+    data class Insecure(val url: String) : PageError
 }
 
 /** A pending decision the page asked for (permissions, certificate errors, HTTP auth, ...). */

@@ -660,7 +660,7 @@ private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: 
     Section("Protection") {
         Toggle("Strip tracking parameters from links", s.stripTrackingParams) { v -> set { it.copy(stripTrackingParams = v) } }
         Divider()
-        Toggle("Upgrade connections to HTTPS", s.httpsUpgrade) { v -> set { it.copy(httpsUpgrade = v) } }
+        Toggle("HTTPS-First", s.httpsUpgrade, "Open sites over HTTPS, and ask before opening one that only works over HTTP") { v -> set { it.copy(httpsUpgrade = v) } }
         Divider()
         Toggle("Send Do Not Track and Global Privacy Control", s.doNotTrack) { v -> set { it.copy(doNotTrack = v) } }
         Divider()

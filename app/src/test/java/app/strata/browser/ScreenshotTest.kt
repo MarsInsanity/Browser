@@ -1488,6 +1488,26 @@ class ScreenshotTest {
     }
 
     @Test
+    fun aSiteThatOnlyWorksOverHttpAsksFirst() {
+        val c = seeded()
+        val tab = c.store.current.tabs.first { it.title == "The Verge" }
+        compose.runOnUiThread { c.select(tab.id) }
+        c.engine.session(tab.id).error = app.strata.browser.engine.PageError.Insecure("http://old.example/page")
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onNodeWithText("This site doesn't support a secure connection").assertExists()
+        compose.onNodeWithText("old.example couldn't be opened over HTTPS", substring = true).assertExists()
+        compose.onNodeWithText("Go back").assertExists()
+        compose.onNodeWithText("Continue to http://old.example").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/wide-http-only.png")
+        // Continuing opens the http:// page and remembers the choice for the site.
+        compose.onNodeWithText("Continue to http://old.example").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertNull(c.engine.session(tab.id).error)
+        org.junit.Assert.assertEquals("allow", c.app.history.siteSettings(c.currentSpace().storageId, "old.example")[app.strata.browser.engine.TabEngine.SITE_HTTP])
+    }
+
+    @Test
     fun compactPage() {
         RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
         val c = seeded()
