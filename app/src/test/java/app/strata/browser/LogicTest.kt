@@ -1,5 +1,7 @@
 package app.strata.browser
 
+import app.strata.browser.ui.command.PaletteItem
+import app.strata.browser.ui.command.buildSections
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.data.DesktopMode
@@ -396,13 +398,15 @@ class LogicTest {
     }
 
     @Test
-    fun searchProviders() {
-        val (yt, terms) = app.strata.browser.ui.command.providerFor("yt lofi beats")!!
-        assertEquals("YouTube", yt.name)
-        assertEquals("lofi beats", terms)
-        assertEquals("Claude", app.strata.browser.ui.command.providerFor("\$claude hello")!!.first.name)
-        assertNull(app.strata.browser.ui.command.providerFor("yt"))
-        assertNull(app.strata.browser.ui.command.providerFor("unknownkey something"))
+    fun aQueryStartingWithASiteNameIsSearchedAsTyped() {
+        // No keyword shortcuts: "ai ..." used to go to Duck.ai, "yt ..." to YouTube, "w ..." to Wikipedia.
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val c = WindowController(app, "no-providers")
+        val engine = app.settings.searchEngineFor(c.currentSpace()).name
+        for (q in listOf("ai what is a transformer", "yt lofi beats", "w paris", "claude hello", "gh browser")) {
+            val first = buildSections(c, q, emptyList(), emptyList()).first().items.first()
+            assertEquals(q, PaletteItem.Search(q, engine), first)
+        }
     }
 
     @Test

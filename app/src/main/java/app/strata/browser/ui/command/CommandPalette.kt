@@ -129,49 +129,6 @@ sealed interface PaletteItem {
 
 data class PaletteSection(val title: String?, val items: List<PaletteItem>)
 
-/** Site search shortcuts: "yt cats" searches YouTube. */
-data class Provider(val name: String, val keys: List<String>, val template: String)
-
-val PROVIDERS = listOf(
-    Provider("Google", listOf("g", "google"), "https://www.google.com/search?q=%s"),
-    Provider("DuckDuckGo", listOf("ddg", "dg", "duck"), "https://duckduckgo.com/?q=%s"),
-    Provider("Bing", listOf("b", "bing"), "https://www.bing.com/search?q=%s"),
-    Provider("Brave Search", listOf("brave"), "https://search.brave.com/search?q=%s"),
-    Provider("Startpage", listOf("sp"), "https://www.startpage.com/do/search?q=%s"),
-    Provider("Kagi", listOf("kagi"), "https://kagi.com/search?q=%s"),
-    Provider("Ecosia", listOf("eco", "ecosia"), "https://www.ecosia.org/search?q=%s"),
-    Provider("YouTube", listOf("yt", "youtube"), "https://www.youtube.com/results?search_query=%s"),
-    Provider("Wikipedia", listOf("w", "wiki"), "https://en.wikipedia.org/w/index.php?search=%s"),
-    Provider("GitHub", listOf("gh", "github"), "https://github.com/search?q=%s"),
-    Provider("Reddit", listOf("r", "reddit"), "https://www.reddit.com/search/?q=%s"),
-    Provider("X", listOf("x", "twitter"), "https://x.com/search?q=%s"),
-    Provider("Stack Overflow", listOf("so"), "https://stackoverflow.com/search?q=%s"),
-    Provider("MDN", listOf("mdn"), "https://developer.mozilla.org/search?q=%s"),
-    Provider("Amazon", listOf("a", "amazon"), "https://www.amazon.com/s?k=%s"),
-    Provider("Google Maps", listOf("gm", "maps"), "https://www.google.com/maps/search/%s"),
-    Provider("Google Images", listOf("gi", "images"), "https://www.google.com/search?tbm=isch&q=%s"),
-    Provider("Google Translate", listOf("gt"), "https://translate.google.com/?sl=auto&text=%s"),
-    Provider("Wolfram|Alpha", listOf("wa"), "https://www.wolframalpha.com/input?i=%s"),
-    Provider("Hacker News", listOf("hn"), "https://hn.algolia.com/?q=%s"),
-    Provider("npm", listOf("npm"), "https://www.npmjs.com/search?q=%s"),
-    Provider("crates.io", listOf("crates"), "https://crates.io/search?q=%s"),
-    Provider("IMDb", listOf("imdb"), "https://www.imdb.com/find/?q=%s"),
-    Provider("Spotify", listOf("spotify"), "https://open.spotify.com/search/%s"),
-    Provider("ChatGPT", listOf("gpt", "chatgpt"), "https://chatgpt.com/?q=%s"),
-    Provider("Claude", listOf("claude"), "https://claude.ai/new?q=%s"),
-    Provider("Perplexity", listOf("pplx", "perplexity"), "https://www.perplexity.ai/search?q=%s"),
-    Provider("Duck.ai", listOf("ai", "duckai"), "https://duck.ai/?q=%s"),
-)
-
-fun providerFor(query: String): Pair<Provider, String>? {
-    val q = query.trimStart().removePrefix("$")
-    val key = q.substringBefore(' ').lowercase()
-    val rest = q.substringAfter(' ', "").trim()
-    if (rest.isEmpty() || !q.contains(' ')) return null
-    val p = PROVIDERS.firstOrNull { key in it.keys } ?: return null
-    return p to rest
-}
-
 private val suggestClient by lazy { OkHttpClient.Builder().callTimeout(3, TimeUnit.SECONDS).build() }
 
 fun paletteActions(c: WindowController): List<PaletteItem.Action> = buildList {
@@ -261,9 +218,6 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     val lower = q.lowercase()
     val sections = mutableListOf<PaletteSection>()
     val top = mutableListOf<PaletteItem>()
-    providerFor(q)?.let { (p, terms) ->
-        top += PaletteItem.Open(Urls.searchUrl(terms, p.template), terms, "Search ${p.name}")
-    }
     Calculator.evaluate(q)?.let { top += PaletteItem.Calc(q, it) }
     val looksLikeUrl = !q.contains(' ') && (q.contains('.') || q.startsWith("localhost") || q.contains("://"))
     val openTabs = s.tabs.filter { t ->
