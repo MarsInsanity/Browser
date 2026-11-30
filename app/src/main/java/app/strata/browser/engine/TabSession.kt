@@ -133,6 +133,11 @@ class TabSession(val tabId: String) {
     @Volatile var allowedDocumentHost: String? = null
     /** Using the sign-in compatibility identity (see TabEngine.handleSignInRejection). */
     @Volatile var compatIdentity: Boolean = false
+    /** Using WebView's own identity for a site whose bot checks keep challenging the Chrome one (TabEngine.noteChallenge). */
+    @Volatile var nativeIdentity: Boolean = false
+    /** The last Cloudflare challenge page in this tab: its site and when (network thread). */
+    @Volatile internal var challengeSite: String? = null
+    @Volatile internal var challengeAt: Long = 0
     var lastHiddenAt: Long = System.currentTimeMillis()
     /** A reload the browser started on its own (not the user): it never sends a form again. Main thread. */
     internal var automaticReload = false

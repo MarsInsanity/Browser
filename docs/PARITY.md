@@ -64,6 +64,7 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Downloads list, uploads (camera/files) [4.14] | 🟡 | System DownloadManager (resumable), blob/data URLs. The list shows this Space's downloads (with its Sub-Spaces'); private browsing lists only its session's. All / In Progress / Finished / Needs Attention filters, Share and Save to Files ⏳. |
 | History list per Space [4.14] | 🟡 | Per storage (a Sub-Space group shares it); Clear History… asks first. All / Today / Past Week / Past Month filters ⏳. |
 | Passwords / autofill [Settings 10] | ⏳ | Plan: Android Keystore-encrypted store + Firefox Sync logins engine. |
+| Security checks (Cloudflare "Just a moment...", captchas) | ✅ | The page sees what Chrome on Android shows (window.chrome, client hints, untouched built-ins until the user interacts). A site that challenges the same tab again after a solve switches to WebView's own identity automatically; Site Controls > Identify as WebView / as Chrome on This Site. |
 | Extensions | ➖ | WebView has no extension support. |
 | Two engines (Chromium/WebKit) | ➖ | Android uses System WebView (Chromium). |
 

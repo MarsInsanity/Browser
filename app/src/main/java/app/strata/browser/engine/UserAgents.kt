@@ -23,7 +23,8 @@ import java.util.concurrent.TimeUnit
  * - Brands follow Chromium's own GREASE algorithm with "Google Chrome", "Chromium" and the
  *   per-version placeholder brand. A bare "Chromium" brand list is what embedded and automated
  *   Chromium sends, which sites treat as "may not be secure" and answer with captchas.
- * - The WebView marker ("; wv", "Version/4.0") never appears.
+ * - The WebView marker ("; wv", "Version/4.0") never appears, except in WebView's own identity
+ *   ([apply] with `native`), kept for sites whose bot checks keep challenging the Chrome one.
  */
 object UserAgents {
     private const val TAG = "UserAgents"
@@ -133,19 +134,40 @@ object UserAgents {
         return out.filterNotNull()
     }
 
+    /** WebView's own user agent and client hints, read from the first WebView before anything changed them. */
+    @Volatile private var nativeUa: String? = null
+    @Volatile private var nativeMetadata: UserAgentMetadata? = null
+
+    private fun rememberNative(view: WebView) {
+        if (nativeUa != null) return
+        nativeUa = view.settings.userAgentString
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+            nativeMetadata = runCatching { WebSettingsCompat.getUserAgentMetadata(view.settings) }.getOrNull()
+        }
+    }
+
     /**
      * Applies the identity to a WebView. [compat] switches to the Firefox user agent for sites
-     * that refuse embedded Chromium (Google sign-in fallback).
+     * that refuse embedded Chromium (Google sign-in fallback). [native] is WebView's own identity,
+     * exactly as an app's WebView presents itself: for sites whose bot checks (Cloudflare) won't
+     * accept the Chrome one. Its user agent, client hints, service worker requests (which always
+     * carry WebView's own) and window.chrome (content.js leaves it out) then all agree.
      */
-    fun apply(view: WebView, desktop: Boolean, compact: Boolean, compat: Boolean = false) {
+    fun apply(view: WebView, desktop: Boolean, compact: Boolean, compat: Boolean = false, native: Boolean = false) {
+        rememberNative(view)
         val ua = when {
             compat -> firefox(desktop)
+            native -> nativeUa?.takeIf { it.isNotBlank() } ?: WebSettings.getDefaultUserAgent(view.context)
             desktop -> desktop()
             compact -> mobile()
             else -> tablet()
         }
         if (view.settings.userAgentString != ua) view.settings.userAgentString = ua
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) return
+        if (native) {
+            nativeMetadata?.let { m -> runCatching { WebSettingsCompat.setUserAgentMetadata(view.settings, m) } }
+            return
+        }
         runCatching {
             val major = major(desktop)
             val full = fullVersion(desktop)
@@ -157,27 +179,35 @@ object UserAgents {
                 .setBrandVersionList(brands)
                 .setFullVersion(full)
                 .setMobile(!desktop && compact)
-            if (desktop) {
-                // Reduced Chrome freezes the UA string to x86_64; the hints report the real CPU,
-                // which keeps them consistent with navigator.platform and the GPU.
-                builder.setPlatform("Linux").setPlatformVersion("").setArchitecture("arm").setModel("").setBitness(64)
-            } else {
-                builder.setPlatform("Android").setPlatformVersion(platformVersion(Build.VERSION.RELEASE)).setModel(Build.MODEL ?: "")
-            }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA_FORM_FACTORS)) {
-                builder.setFormFactors(
-                    listOf(
-                        when {
-                            desktop -> UserAgentMetadata.FORM_FACTOR_DESKTOP
-                            compact -> UserAgentMetadata.FORM_FACTOR_MOBILE
-                            else -> UserAgentMetadata.FORM_FACTOR_TABLET
-                        },
-                    ),
-                )
+                builder.setFormFactors(formFactors(desktop, compact))
             }
+            val hints = platformHints(desktop)
+            builder.setPlatform(hints.platform).setPlatformVersion(hints.platformVersion).setModel(hints.model)
+            if (hints.architecture.isNotEmpty()) builder.setArchitecture(hints.architecture)
+            if (hints.bitness != 0) builder.setBitness(hints.bitness)
             WebSettingsCompat.setUserAgentMetadata(view.settings, builder.build())
         }.onFailure { Log.w(TAG, "UA metadata", it) }
     }
+
+    /** The platform client hints of Chrome on Android (bitness 0 is reported as none). */
+    data class PlatformHints(val platform: String, val platformVersion: String, val model: String, val architecture: String, val bitness: Int)
+
+    /**
+     * What Chrome on Android reports. Its "Request desktop site" mode (ContentUtils.setUserAgentOverride)
+     * matches its desktop user agent ("X11; Linux x86_64"): Linux, no version or model, x86, 64-bit.
+     * Otherwise the real Android version and model, and no architecture or bitness.
+     */
+    fun platformHints(desktop: Boolean): PlatformHints =
+        if (desktop) PlatformHints("Linux", "", "", "x86", 64)
+        else PlatformHints("Android", platformVersion(Build.VERSION.RELEASE), Build.MODEL ?: "", "", 0)
+
+    /**
+     * Chrome's form factor follows its mobile bit only: "Mobile" on phones, "Desktop" on tablets and
+     * in desktop-site mode. It never reports "Tablet".
+     */
+    fun formFactors(desktop: Boolean, compact: Boolean): List<String> =
+        listOf(if (!desktop && compact) UserAgentMetadata.FORM_FACTOR_MOBILE else UserAgentMetadata.FORM_FACTOR_DESKTOP)
 
     /** The client hints Chrome sends with every request (tablet identity), for requests made outside WebView. */
     fun lowEntropyHints(): Map<String, String> {

@@ -14,61 +14,82 @@
 
   const isTop = window === window.top;
 
+  // ---- Looking like Chrome to bot checks -------------------------------------------------------
+  // Bot checks (Cloudflare's "Just a moment...", hCaptcha, DataDome) compare the page's environment
+  // with the browser the user agent names, and keep challenging a browser that doesn't add up.
+  // - A wrapped built-in doesn't print like the original ("function () { [native code] }", without
+  //   its name), which is how automated browsers give themselves away. The wrappers below are only
+  //   needed once the user does something (a Print or Download button, media with sound), so they
+  //   are installed then: on the first real tap, click or key press, never in a captcha's own frame
+  //   or on a challenge page.
+  // - WebView's own identity (kept for sites that challenge the Chrome one, see TabEngine) has no
+  //   window.chrome, as WebView doesn't.
+  const UA = navigator.userAgent;
+  const chromeIdentity = /\bChrome\/\d/.test(UA) && !/; wv\)/.test(UA) && !/\bFirefox\//.test(UA);
+  const captchaFrame = /(^|\.)(challenges\.cloudflare\.com|hcaptcha\.com|recaptcha\.net|arkoselabs\.com|funcaptcha\.com|captcha-delivery\.com)$/.test(location.hostname) ||
+    (/^(www\.)?google\.com$/.test(location.hostname) && location.pathname.startsWith('/recaptcha/'));
+  const challengePage = () => {
+    if (captchaFrame) return true;
+    try {
+      if (typeof window._cf_chl_opt !== 'undefined') return true;
+      return !!document.querySelector('script[src*="/cdn-cgi/challenge-platform/"][src*="/orchestrate/"]');
+    } catch (e) { return false; }
+  };
+  const onUse = [];
+  const used = (e) => {
+    if (!e.isTrusted || challengePage()) return;
+    for (const t of USE_EVENTS) window.removeEventListener(t, used, true);
+    for (const f of onUse.splice(0)) { try { f(); } catch (err) {} }
+  };
+  const USE_EVENTS = ['pointerdown', 'mousedown', 'touchstart', 'keydown'];
+  for (const t of USE_EVENTS) window.addEventListener(t, used, true);
+
   // ---- window.chrome --------------------------------------------------------------------------
   // Chrome defines window.chrome; Android WebView doesn't. Pages and sign-in checks that see a
-  // Chrome user agent without it treat the browser as an embedded or automated one.
-  if (!('chrome' in window)) {
+  // Chrome user agent without it treat the browser as an embedded or automated one. Chrome on
+  // Android (phones and tablets, desktop-site mode included) has exactly chrome.loadTimes and
+  // chrome.csi, both anonymous native functions; chrome.app comes with extensions, which it lacks.
+  if (chromeIdentity && !('chrome' in window)) {
     try {
+      // A Proxy around an anonymous function prints as "function () { [native code] }", as these do.
       const native = (fn) => new Proxy(fn, {});
       const nav = () => (performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || {};
       const origin = performance.timeOrigin || Date.now();
-      const chromeObject = {
-        app: {
-          isInstalled: false,
-          InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' },
-          RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' },
-          getDetails: native(function getDetails() { return null; }),
-          getIsInstalled: native(function getIsInstalled() { return false; }),
-          installState: native(function installState(cb) { if (typeof cb === 'function') setTimeout(() => cb('not_installed'), 0); }),
-          runningState: native(function runningState() { return 'cannot_run'; }),
-        },
-        csi: native(function csi() {
-          const n = nav();
-          return { startE: Math.round(origin), onloadT: Math.round(origin + (n.loadEventEnd || 0)), pageT: performance.now(), tran: 15 };
-        }),
-        loadTimes: native(function loadTimes() {
-          const n = nav();
-          const t = (v) => (origin + (v || 0)) / 1000;
-          return {
-            requestTime: t(n.requestStart), startLoadTime: t(n.startTime), commitLoadTime: t(n.responseStart),
-            finishDocumentLoadTime: t(n.domContentLoadedEventEnd), finishLoadTime: t(n.loadEventEnd),
-            firstPaintTime: t(n.responseEnd), firstPaintAfterLoadTime: 0, navigationType: 'Other',
-            wasFetchedViaSpdy: n.nextHopProtocol === 'h2' || n.nextHopProtocol === 'h3',
-            wasNpnNegotiated: true, npnNegotiatedProtocol: n.nextHopProtocol || 'h2',
-            wasAlternateProtocolAvailable: false, connectionInfo: n.nextHopProtocol || 'h2',
-          };
-        }),
-      };
+      const chromeObject = {};
+      chromeObject.loadTimes = native(function () {
+        const n = nav();
+        const t = (v) => (origin + (v || 0)) / 1000;
+        return {
+          requestTime: t(n.requestStart), startLoadTime: t(n.startTime), commitLoadTime: t(n.responseStart),
+          finishDocumentLoadTime: t(n.domContentLoadedEventEnd), finishLoadTime: t(n.loadEventEnd),
+          firstPaintTime: t(n.responseEnd), firstPaintAfterLoadTime: 0, navigationType: 'Other',
+          wasFetchedViaSpdy: n.nextHopProtocol === 'h2' || n.nextHopProtocol === 'h3',
+          wasNpnNegotiated: true, npnNegotiatedProtocol: n.nextHopProtocol || 'h2',
+          wasAlternateProtocolAvailable: false, connectionInfo: n.nextHopProtocol || 'h2',
+        };
+      });
+      chromeObject.csi = native(function () {
+        const n = nav();
+        return { startE: Math.round(origin), onloadT: Math.round(origin + (n.loadEventEnd || 0)), pageT: performance.now(), tran: 15 };
+      });
       Object.defineProperty(window, 'chrome', { value: chromeObject, writable: true, configurable: true, enumerable: true });
     } catch (e) {}
   }
 
   // ---- window.print ----------------------------------------------------------------------------
   // WebView ignores scripted printing, so pages' own Print buttons (tickets, invoices, boarding
-  // passes) open the browser's print dialog instead. The Proxy keeps print looking native.
-  try {
+  // passes) open the browser's print dialog instead.
+  onUse.push(() => {
     if (typeof window.print === 'function') {
       window.print = new Proxy(window.print, { apply: () => { try { B.print(); } catch (e) {} } });
     }
-  } catch (e) {}
+  });
 
   // ---- Blob downloads --------------------------------------------------------------------------
   // WebView reports a blob: download after the click, and the browser reads the blob then: pages
   // that revoke the URL right after clicking (a.click(); URL.revokeObjectURL(u)) keep it readable
   // for a minute. The file name the page gave (<a download>) is kept for the browser too.
   try {
-    const revoke = URL.revokeObjectURL;
-    URL.revokeObjectURL = new Proxy(revoke, { apply: (t, self, args) => { setTimeout(() => { try { Reflect.apply(t, self, args); } catch (e) {} }, 60000); } });
     const names = new Map();
     const remember = (a) => {
       try {
@@ -77,9 +98,14 @@
         if (names.size > 50) names.delete(names.keys().next().value);
       } catch (e) {}
     };
-    // click() lives on HTMLElement.prototype: replaced there, so nothing new appears on anchors.
-    const click = HTMLElement.prototype.click;
-    HTMLElement.prototype.click = new Proxy(click, { apply: (t, self, args) => { if (self instanceof HTMLAnchorElement) remember(self); return Reflect.apply(t, self, args); } });
+    onUse.push(() => {
+      const revoke = URL.revokeObjectURL;
+      URL.revokeObjectURL = new Proxy(revoke, { apply: (t, self, args) => { setTimeout(() => { try { Reflect.apply(t, self, args); } catch (e) {} }, 60000); } });
+      // click() lives on HTMLElement.prototype: replaced there, so nothing new appears on anchors.
+      // An anchor that was never added to the page (a.click() on a new element) reaches no listener.
+      const click = HTMLElement.prototype.click;
+      HTMLElement.prototype.click = new Proxy(click, { apply: (t, self, args) => { if (self instanceof HTMLAnchorElement) remember(self); return Reflect.apply(t, self, args); } });
+    });
     document.addEventListener('click', (e) => { remember(e.target && e.target.closest ? e.target.closest('a[download]') : null); }, true);
     Object.defineProperty(window, '__BRIDGE__dlname', { value: (u) => names.get(u) || '' });
   } catch (e) {}
@@ -717,29 +743,35 @@
     try {
       // Only media with sound counts: a muted autoplay loop (feeds, hero videos) is let go.
       let playing = false;
-      const recompute = () => {
-        playing = false;
-        for (const m of mediaElements()) if (audible(m)) { playing = true; break; }
-      };
-      onPlayedElementEvent.push(recompute);
-      document.addEventListener('playing', (e) => { if (isMedia(e.target) && audible(e.target)) playing = true; }, true);
-      document.addEventListener('play', (e) => { if (isMedia(e.target) && audible(e.target)) playing = true; }, true);
-      ['pause', 'ended', 'emptied', 'volumechange'].forEach((ev) => document.addEventListener(ev, (e) => { if (isMedia(e.target)) recompute(); }, true));
-
       const D = Document.prototype;
       const real = {};
       const spoof = (prop, value) => {
         const d = Object.getOwnPropertyDescriptor(D, prop);
         if (!d || !d.get) return;
         real[prop] = d.get;
-        // A Proxy keeps the getter looking native (toString, name, length).
+        // A Proxy keeps the getter's name and length (not how it prints: see "Looking like Chrome").
         const get = new Proxy(d.get, { apply: (target, self, args) => (playing ? value : Reflect.apply(target, self, args)) });
         Object.defineProperty(D, prop, { get, set: d.set, enumerable: d.enumerable, configurable: true });
       };
-      spoof('hidden', false);
-      spoof('visibilityState', 'visible');
-      spoof('webkitHidden', false);
-      spoof('webkitVisibilityState', 'visible');
+      // The getters are replaced when media with sound first plays, not while bot checks look at a new page.
+      let spoofed = false;
+      const markPlaying = () => {
+        playing = true;
+        if (spoofed) return;
+        spoofed = true;
+        spoof('hidden', false);
+        spoof('visibilityState', 'visible');
+        spoof('webkitHidden', false);
+        spoof('webkitVisibilityState', 'visible');
+      };
+      const recompute = () => {
+        playing = false;
+        for (const m of mediaElements()) if (audible(m)) { markPlaying(); break; }
+      };
+      onPlayedElementEvent.push(recompute);
+      document.addEventListener('playing', (e) => { if (isMedia(e.target) && audible(e.target)) markPlaying(); }, true);
+      document.addEventListener('play', (e) => { if (isMedia(e.target) && audible(e.target)) markPlaying(); }, true);
+      ['pause', 'ended', 'emptied', 'volumechange'].forEach((ev) => document.addEventListener(ev, (e) => { if (isMedia(e.target)) recompute(); }, true));
 
       // visibilitychange is fired at the document and passes through window first: a capture
       // listener here runs before any of the page's. Swallow "hidden" while playing, and the

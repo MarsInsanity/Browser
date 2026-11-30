@@ -983,6 +983,9 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     fun toggleDesktop() { focusedTabId()?.let { engine.toggleDesktop(it) } }
 
+    /** Site Controls: identify as WebView (for a site whose security check keeps coming back) or as Chrome again. */
+    fun toggleNativeIdentity() { focusedTabId()?.let { engine.setNativeIdentity(it, !engine.nativeIdentityOn(it)) } }
+
     /** Interim translation: the page through Google Translate's web proxy, into the system language. */
     fun translatePage() {
         val s = focusedSession() ?: return

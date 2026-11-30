@@ -214,6 +214,12 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
         ActionRow(Icons.Rounded.ContentCopy, "Duplicate Tab") { c.siteControls = false; tab?.let { t -> c.store.duplicateTab(t.id)?.let { c.select(it.id) } } }
         ActionRow(Icons.Rounded.Archive, "Archive Tab") { c.siteControls = false; tab?.let { c.close(it.id) } }
         ActionRow(Icons.Rounded.Refresh, "Reload (Ignore Cache)") { c.siteControls = false; c.reload(bypass = true) }
+        // For a site whose security check ("Just a moment...") keeps coming back; switched automatically when it does.
+        if (Urls.isHttp(session.url)) {
+            ActionRow(Icons.Rounded.VerifiedUser, if (session.nativeIdentity) "Identify as Chrome on This Site" else "Identify as WebView on This Site") {
+                c.siteControls = false; c.toggleNativeIdentity()
+            }
+        }
         ActionRow(Icons.Rounded.Cookie, "Clear Cookies and Site Data") { c.siteControls = false; c.clearSiteData() }
         // A launcher shortcut would keep a private page's address, title and icon, and reopen it outside Private.
         if (!c.engine.isPrivate(session.tabId)) {

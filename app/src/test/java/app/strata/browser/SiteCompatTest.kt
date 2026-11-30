@@ -656,6 +656,73 @@ class SiteCompatTest {
         app.engine.unregisterHost(host)
     }
 
+    private fun subresource(url: String) = object : android.webkit.WebResourceRequest {
+        override fun getUrl(): Uri = Uri.parse(url)
+        override fun isForMainFrame() = false
+        override fun isRedirect() = false
+        override fun hasGesture() = false
+        override fun getMethod() = "GET"
+        override fun getRequestHeaders(): Map<String, String> = emptyMap()
+    }
+
+    @Test
+    fun aSiteWhoseSecurityCheckKeepsComingBackGetsWebViewsOwnIdentity() {
+        val host = TestHost("challenge-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://shop.example.com/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val s = app.engine.session(tab.id)
+        val wv = s.webView!!
+        val client = shadowOf(wv).webViewClient
+        app.engine.load(s, "https://shop.example.com/item")
+        val chromeUa = wv.settings.userAgentString
+        org.junit.Assert.assertTrue(chromeUa.contains("Chrome/") && !chromeUa.contains("; wv)"))
+        val challenge = "https://shop.example.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1?ray=8f1"
+        // "Just a moment...": the first challenge is normal, and so is its page asking for the script twice.
+        client.shouldInterceptRequest(wv, subresource(challenge))
+        client.shouldInterceptRequest(wv, subresource(challenge))
+        // A Turnstile widget on the page and Cloudflare's invisible detection script aren't challenge pages.
+        client.shouldInterceptRequest(wv, subresource("https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_api/v1?ray=8f2"))
+        client.shouldInterceptRequest(wv, subresource("https://shop.example.com/cdn-cgi/challenge-platform/scripts/jsd/main.js"))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(false, s.nativeIdentity)
+        // The same site challenges the tab again a minute after the solve: the Chrome identity didn't hold.
+        s.challengeAt -= 60_000
+        client.shouldInterceptRequest(wv, subresource(challenge))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(true, s.nativeIdentity)
+        assertEquals("remembered for the whole site", TabEngine.IDENTITY_WEBVIEW, app.history.siteSettings(space.storageId, "example.com")[TabEngine.SITE_IDENTITY])
+        org.junit.Assert.assertNotEquals(chromeUa, wv.settings.userAgentString)
+        assertEquals("the page reloads in it", "https://shop.example.com/item", shadowOf(wv).lastLoadedUrl)
+        // Other sites keep the Chrome identity; the site's other hosts get WebView's.
+        app.engine.load(s, "https://other.example.org/")
+        assertEquals(false, s.nativeIdentity)
+        assertEquals(chromeUa, wv.settings.userAgentString)
+        app.engine.load(s, "https://www.example.com/")
+        assertEquals(true, s.nativeIdentity)
+        // Site Controls switches the site back to Chrome's.
+        app.engine.setNativeIdentity(tab.id, false)
+        assertEquals(false, s.nativeIdentity)
+        assertEquals(chromeUa, wv.settings.userAgentString)
+        assertEquals(null, app.history.siteSettings(space.storageId, "example.com")[TabEngine.SITE_IDENTITY])
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun clientHintsMatchChromeOnAndroid() {
+        // "Request desktop site" in Chrome reports what its "X11; Linux x86_64" user agent says.
+        assertEquals(UserAgents.PlatformHints("Linux", "", "", "x86", 64), UserAgents.platformHints(desktop = true))
+        val android = UserAgents.platformHints(desktop = false)
+        assertEquals("Android", android.platform)
+        assertEquals("" to 0, android.architecture to android.bitness)
+        // Chrome's form factor follows its mobile bit: tablets say Desktop, never Tablet.
+        assertEquals(listOf("Mobile"), UserAgents.formFactors(desktop = false, compact = true))
+        assertEquals(listOf("Desktop"), UserAgents.formFactors(desktop = false, compact = false))
+        assertEquals(listOf("Desktop"), UserAgents.formFactors(desktop = true, compact = true))
+    }
+
     @Test
     fun iconRequestsCarryTheBrowserIdentity() {
         val hints = UserAgents.lowEntropyHints()

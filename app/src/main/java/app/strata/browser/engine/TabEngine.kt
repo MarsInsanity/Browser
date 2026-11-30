@@ -568,6 +568,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         cookies.setAcceptThirdPartyCookies(wv, prefs.thirdPartyCookies && !isPrivate)
 
         s.desktop = desktopFor(s, host)
+        s.nativeIdentity = Urls.isHttp(s.url) && wantsNativeIdentity(s, s.url)
         applyIdentity(wv, s, host)
 
         wv.isFocusable = true
@@ -936,6 +937,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             main.post { s.error = PageError.Blocked(url) }
             return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(BLOCKED_PAGE))
         }
+        noteChallenge(s, url)
         val page = s.pageUrlForBlocking
         val level = s.levelCache
         if (level == BlockingLevel.OFF) return null
@@ -998,6 +1000,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun interceptWorker(spaceId: String, request: WebResourceRequest): WebResourceResponse? {
         val url = request.url.toString()
         if (!url.startsWith("http")) return null
+        noteWorkerChallenge(spaceId, url)
         val headers = request.requestHeaders
         val page = (headers["Referer"] ?: headers["referer"])?.takeIf { Urls.isHttp(it) } ?: url
         val level = levelIn(app.store.current.space(spaceId), page)
@@ -1099,8 +1102,89 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     /** Applies the identity for the tab's mode and [host]'s window size (phone or tablet when not desktop). */
     private fun applyIdentity(wv: WebView, s: TabSession, host: WindowHost?, compat: Boolean = s.compatIdentity) {
         s.phoneIdentity = host?.isPhoneSized == true
-        UserAgents.apply(wv, s.desktop, s.phoneIdentity, compat)
+        UserAgents.apply(wv, s.desktop, s.phoneIdentity, compat, native = s.nativeIdentity && !compat)
     }
+
+    // ---- Bot checks (Cloudflare) ------------------------------------------------------------
+
+    /** The site a per-site identity is kept for: cf_clearance belongs to the whole domain. */
+    private fun identitySite(url: String?): String? = Urls.host(url)?.let { Urls.baseDomain(it) ?: it }
+
+    /** The site is set to WebView's own identity in the tab's Space (automatically or from Site Controls). */
+    private fun wantsNativeIdentity(s: TabSession, url: String): Boolean {
+        val site = identitySite(url) ?: return false
+        val storage = spaceOf(s.tabId)?.storageId ?: return false
+        return app.history.siteSettings(storage, site)[SITE_IDENTITY] == IDENTITY_WEBVIEW
+    }
+
+    fun nativeIdentityOn(tabId: String): Boolean = sessions[tabId]?.nativeIdentity == true
+
+    /**
+     * Site Controls: identify as WebView ([on]) or as Chrome on the tab's site, remembered for the
+     * Space, and reload in it. The other identity's clearance cookie doesn't carry over, so the
+     * site may check once more.
+     */
+    fun setNativeIdentity(tabId: String, on: Boolean) {
+        val s = sessions[tabId] ?: return
+        val site = identitySite(s.url) ?: return
+        val storage = spaceOf(tabId)?.storageId ?: return
+        app.history.setSiteSetting(storage, site, SITE_IDENTITY, if (on) IDENTITY_WEBVIEW else null)
+        reloadSiteIdentity(storage, site)
+    }
+
+    /** Applies a site's identity to every tab of the Space showing it, and reloads them. Main thread. */
+    private fun reloadSiteIdentity(storage: String, site: String) {
+        for (t in sessions.values.toList()) {
+            if (identitySite(t.url) != site || spaceOf(t.tabId)?.storageId != storage) continue
+            val wv = t.webView ?: continue
+            val want = wantsNativeIdentity(t, t.url)
+            if (want == t.nativeIdentity) continue
+            t.nativeIdentity = want
+            applyIdentity(wv, t, hostFor(t))
+            t.challengeSite = null
+            load(t, wv.url?.takeIf { Urls.isHttp(it) } ?: t.url)
+        }
+    }
+
+    /**
+     * A request for a Cloudflare challenge page's own script (network or service worker thread).
+     * A page is challenged once and then let in; when the same site challenges the tab again
+     * minutes after a solve, the Chrome identity didn't add up for it (often because the site's
+     * service worker sends its requests with WebView's own user agent, which no setting changes).
+     * The site then gets WebView's own identity, which is consistent everywhere, and the tab reloads.
+     */
+    private fun noteChallenge(s: TabSession, url: String) {
+        if (!isChallengeScript(url)) return
+        val site = identitySite(url) ?: return
+        // The page's own script: a captcha embedded from another site (Turnstile on a sign-in form) doesn't count.
+        if (identitySite(s.pageUrlForBlocking.ifEmpty { s.url }) != site) return
+        val now = System.currentTimeMillis()
+        val previous = if (s.challengeSite == site) s.challengeAt else 0L
+        s.challengeSite = site
+        s.challengeAt = now
+        val gap = now - previous
+        if (previous == 0L || gap < CHALLENGE_SAME_PAGE_MS || gap > CHALLENGE_LOOP_MS) return
+        main.post {
+            if (s.nativeIdentity || s.compatIdentity || !sessions.containsKey(s.tabId)) return@post
+            val storage = spaceOf(s.tabId)?.storageId ?: return@post
+            Log.i(TAG, "Challenged again by $site: using WebView's own identity there")
+            app.history.setSiteSetting(storage, site, SITE_IDENTITY, IDENTITY_WEBVIEW)
+            reloadSiteIdentity(storage, site)
+        }
+    }
+
+    /** A challenge script requested by a service worker: the tabs of its Space showing that site (looked up on the main thread). */
+    private fun noteWorkerChallenge(spaceId: String, url: String) {
+        if (!isChallengeScript(url)) return
+        val site = identitySite(url) ?: return
+        main.post {
+            for (t in sessions.values.toList()) {
+                if (spaceOf(t.tabId)?.id == spaceId && identitySite(t.pageUrlForBlocking.ifEmpty { t.url }) == site) noteChallenge(t, url)
+            }
+        }
+    }
+
+    private fun isChallengeScript(url: String) = url.contains("/cdn-cgi/challenge-platform/") && CHALLENGE_SCRIPT.containsMatchIn(url)
 
     /** Re-applies identity after the Chrome version changed (takes effect on the next navigation). */
     fun refreshIdentity() {
@@ -1141,8 +1225,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val target = strippedUrl(verdict)?.also { s.lastStrippedUrl = it } ?: wanted
         // The site's own Desktop/Mobile choice, or the default for a site without one.
         val desktop = desktopFor(s, host, target)
-        if (desktop != s.desktop) {
+        val native = wantsNativeIdentity(s, target)
+        if (desktop != s.desktop || native != s.nativeIdentity) {
             s.desktop = desktop
+            s.nativeIdentity = native
             applyIdentity(wv, s, host)
         }
         s.modeSwitchedInChain = false
@@ -1719,11 +1805,13 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     // has none): switch identity before the request is made (cancel and reload). A
                     // redirect chain switches modes once at most, so sites can't bounce it.
                     val wantCompat = wantsCompatIdentity(s, target)
+                    val wantNative = wantsNativeIdentity(s, target)
                     val desktop = if (request.isRedirect && s.modeSwitchedInChain) s.desktop else desktopFor(s, hostFor(s), target)
-                    if (wantCompat != s.compatIdentity || desktop != s.desktop) {
+                    if (wantCompat != s.compatIdentity || wantNative != s.nativeIdentity || desktop != s.desktop) {
                         if (desktop && !s.desktop) target = desktopAddress(target)
                         if (desktop != s.desktop) s.modeSwitchedInChain = true
                         s.compatIdentity = wantCompat
+                        s.nativeIdentity = wantNative
                         s.desktop = desktop
                         applyIdentity(view, s, hostFor(s))
                         restartNavigation(s, view, target, referrer)
@@ -2358,6 +2446,16 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
         private const val TAG = "TabEngine"
         private val SIGN_IN_HOSTS = setOf("accounts.google.com")
+
+        /** Site setting: which identity the site gets ([IDENTITY_WEBVIEW], or none for Chrome's). */
+        const val SITE_IDENTITY = "identity"
+        const val IDENTITY_WEBVIEW = "webview"
+        /** The script of Cloudflare's interstitial challenge ("Just a moment..."), served from the site itself. */
+        val CHALLENGE_SCRIPT = Regex("/cdn-cgi/challenge-platform/h/[^/?]+/orchestrate/(chl_page|managed|jsch|captcha)/")
+        /** Requests this close together belong to one challenge page. */
+        const val CHALLENGE_SAME_PAGE_MS = 4_000L
+        /** A second challenge within this long of the last one means the first solve didn't hold. */
+        const val CHALLENGE_LOOP_MS = 5 * 60_000L
         private val BRIDGE_TAG = app.strata.browser.R.id.strata_bridge
     }
 }

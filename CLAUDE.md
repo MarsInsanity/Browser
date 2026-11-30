@@ -168,6 +168,15 @@ Version = `0.1.<run number>`.
   GREASE algorithm with "Google Chrome", the current stable version (versionhistory API, cached),
   `window.chrome` from `content.js`, no `X-Requested-With`. Embedded-looking identities get captchas
   and "This browser or app may not be secure". Google sign-in falls back to a Firefox identity once.
+  Match what Chrome on Android really reports (checked against Chromium's source): `window.chrome` is
+  only `loadTimes` + `csi` (anonymous natives, no `chrome.app`); tablets report form factor Desktop;
+  desktop-site mode reports Linux/x86/64-bit (`platformHints`). Bot checks (Cloudflare) treat a wrapped
+  built-in as automation, because a Proxy prints as `function () { [native code] }`, without its name. So `content.js`
+  wraps natives (print, click, revokeObjectURL, `document.hidden`) only after the first real input or
+  audible playback, and never on a challenge page or in a captcha frame. Service workers always send
+  WebView's own user agent (no API changes it): a site that challenges the same tab again within
+  5 minutes of a solve gets WebView's own identity (`SITE_IDENTITY`=`webview`, per base domain and
+  Space, `UserAgents.apply(native = true)`), and Site Controls switches it either way.
 - The address field shows `TabSession.url`, which the page callbacks keep current. `TabEngine.syncFromPage`
   re-reads the committed back/forward entry (not `getUrl()`, which names a typed address still loading) when a
   page is shown, finishes loading or its window resumes. A restored page shows what was on screen and the
