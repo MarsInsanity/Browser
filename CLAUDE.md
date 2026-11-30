@@ -131,6 +131,8 @@ Version = `0.1.<run number>`.
 - Password managers (Bitwarden) fill pages through the Android autofill framework. Compose's semantic
   autofill stays off (`ComposeUiFlags.isSemanticAutofillEnabled = false` in `StrataApp`): with it on, the
   Compose host reports its text fields as virtual children and Android skips the WebViews entirely.
+  Compose UI 1.11 removed that flag, so Compose stays on 1.10 (BOM 2026.03.01) until a replacement is
+  checked with Bitwarden on a device (`docs/upstream-state.json` lists deferred updates).
   Passkeys use `WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER` + `CREDENTIAL_MANAGER_SET_ORIGIN`.
 - `browserClickable` keeps one gesture running across recompositions (callbacks via
   `rememberUpdatedState`, keyed only on which handlers exist): keying it on the lambdas restarted it
