@@ -147,6 +147,7 @@ fun paletteActions(c: WindowController): List<PaletteItem.Action> = buildList {
     add(PaletteItem.Action("Developer Tools", Icons.Rounded.DeveloperMode, "F12") { c.toggleDevTools() })
     add(PaletteItem.Action("Edit Space", Icons.Rounded.Palette, null) { c.studioSpaceId = c.currentSpace().id })
     add(PaletteItem.Action("Settings", Icons.Rounded.Settings, "Ctrl ,") { c.activity?.openSettings() })
+    if (c.canTidy(c.currentSpace().id)) add(PaletteItem.Action("Tidy Tabs", Icons.Rounded.AutoAwesomeMosaic, null) { c.tidy() })
     add(PaletteItem.Action("Clear Other Tabs", Icons.Rounded.ClearAll, "Ctrl Shift K") { c.clearOtherTabs() })
     add(PaletteItem.Action("Clear All Tabs", Icons.Rounded.DeleteSweep, "Ctrl Alt Shift K") { c.clearOtherTabs(all = true) })
     add(PaletteItem.Action("Collapse All Folders", Icons.Rounded.UnfoldLess, null) { c.collapseAllFolders() })

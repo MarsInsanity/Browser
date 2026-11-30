@@ -41,6 +41,8 @@ import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.WindowController
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -94,6 +96,54 @@ class ScreenshotTest {
         val c = seeded()
         compose.setContent { BrowserScreen(c) }
         compose.onRoot().captureRoboImage("screenshots/wide-sidebar.png")
+    }
+
+    @Test
+    fun tidyFilesLooseTabsIntoFoldersByTopicAndUndoPutsThemBack() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        org.junit.Assume.assumeTrue("Tidy's model isn't in the assets", app.tidyAvailable)
+        val store = app.store
+        val space = store.current.orderedSpaces().first()
+        val c = WindowController(app, "tidy-window")
+        listOf(
+            "https://kotlinlang.org/docs/coroutines-basics.html" to "Coroutines basics | Kotlin Documentation",
+            "https://kotlinlang.org/docs/flow.html" to "Asynchronous Flow | Kotlin Documentation",
+            "https://developer.android.com/kotlin/flow/stateflow-and-sharedflow" to "StateFlow and SharedFlow | Kotlin | Android Developers",
+            "https://www.kingarthurbaking.com/recipes/sourdough-bread" to "Sourdough Bread for Beginners | King Arthur Baking",
+            "https://www.youtube.com/watch?v=abc123" to "How to make a sourdough starter - YouTube",
+            "https://mail.google.com/mail/u/0/#inbox" to "Inbox (3) - Gmail",
+            "https://weather.com/weather/today/l/Seattle" to "Weather forecast - Seattle, WA",
+        ).forEach { (u, t) -> store.openTab(space.id, u, TabKind.TEMP, title = t) }
+        // Off by default: no button.
+        assertEquals(false, c.canTidy(space.id))
+        app.settings.update { it.copy(tidy = true) }
+        assertEquals(true, c.canTidy(space.id))
+        assertEquals("never in private browsing", false, c.canTidy(app.privateSpace().id))
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/wide-tidy-button.png")
+
+        compose.onNodeWithContentDescription("Tidy", useUnmergedTree = true).performClick()
+        val deadline = System.currentTimeMillis() + 15_000
+        while (c.tidying && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        }
+        compose.waitForIdle()
+        val made = store.current.folders.filter { it.spaceId == space.id && it.tidy }
+        val names = made.associate { f -> f.name to store.current.tabs.filter { it.folderId == f.id }.map { it.title }.toSet() }
+        assertEquals("$names", setOf("Kotlin", "Sourdough"), names.keys)
+        assertEquals(3, names.getValue("Kotlin").size)
+        assertTrue("open tabs, not saved ones", made.none { it.saved })
+        assertTrue(store.current.tabs.single { it.title == "Inbox (3) - Gmail" }.folderId == null)
+        assertEquals("Tidied 5 tabs into 2 folders", c.notice?.text)
+        compose.onRoot().captureRoboImage("screenshots/wide-tidied.png")
+
+        // Undo: the tabs are loose again and the folders Tidy made are gone.
+        c.notice?.action?.invoke()
+        assertTrue(store.current.folders.none { it.tidy })
+        assertTrue(store.current.tabsIn(space.id).filter { it.kind == TabKind.TEMP }.all { it.folderId == null })
+        app.settings.update { it.copy(tidy = false) }
     }
 
     @Test

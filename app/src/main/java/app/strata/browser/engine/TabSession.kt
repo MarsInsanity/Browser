@@ -170,6 +170,8 @@ class TabSession(val tabId: String) {
     internal var dialogsSuppressed = false
     /** The page reported its theme colour and icon (content.js does once per document; main thread). */
     internal var pageInfoTaken = false
+    /** The page's own description (meta description), for Tidy. In memory only, gone with the page. */
+    @Volatile var description: String? = null
 
     fun resetForNavigation(newUrl: String) {
         url = newUrl
@@ -190,5 +192,6 @@ class TabSession(val tabId: String) {
         dialogsSuppressed = false
         downloadsThisPage = 0
         pageInfoTaken = false
+        description = null
     }
 }

@@ -59,6 +59,8 @@ data class AppSettings(
     val doNotTrack: Boolean = false,
     val safeBrowsing: Boolean = true,
     val thirdPartyCookies: Boolean = false,
+    /** Tidy: a button over the open tabs files loose tabs into folders by topic, on the device. */
+    val tidy: Boolean = false,
     // Pages
     val desktopMode: DesktopMode = DesktopMode.AUTO,
     val defaultZoom: Int = 100,

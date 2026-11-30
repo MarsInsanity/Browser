@@ -45,6 +45,16 @@ open class StrataApp : Application() {
 
     private val main = Handler(Looper.getMainLooper())
 
+    /** Tidy's model shipped with this build (scripts/fetch-filters.sh can leave it out). */
+    val tidyAvailable: Boolean by lazy { runCatching { assets.list("tidy")?.contains("model.bin") == true }.getOrDefault(false) }
+
+    /**
+     * Tidy's embedding model, read from the APK for each Tidy (7.5 MB, a few tens of ms) and not
+     * kept afterwards. Call off the main thread.
+     */
+    fun tidyModel(): app.strata.browser.tidy.TidyModel? =
+        app.strata.browser.tidy.TidyModel.load { name -> runCatching { assets.open(name) }.getOrNull() }
+
     /** Saves state when the app leaves the foreground. Unit tests remove it after each test (TestStrataApp). */
     internal lateinit var processObserver: DefaultLifecycleObserver
         private set

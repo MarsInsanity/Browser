@@ -25,11 +25,12 @@ import app.strata.browser.engine.Profiles
 import app.strata.browser.engine.TabSession
 import app.strata.browser.model.BlockingLevel
 import app.strata.browser.model.Folder
-import app.strata.browser.model.SessionState
 import app.strata.browser.model.Space
 import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
+import app.strata.browser.model.SessionState
 import app.strata.browser.util.Urls
+import app.strata.browser.tidy.Tidy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -643,6 +644,60 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     /** Archives every current tab except the shown one (and its split partners). */
+    // ---- Tidy ------------------------------------------------------------------------------
+
+    /** Tidy is working out groups (the button says so and can't be pressed again). */
+    var tidying by mutableStateOf(false)
+        private set
+
+    /** Open tabs of a Space not in a folder or Split View: what Tidy files (Start Pages left out). */
+    fun looseTabs(spaceId: String, s: SessionState = store.current): List<Tab> =
+        s.tabsIn(spaceId).filter { it.kind == TabKind.TEMP && it.folderId == null && it.splitGroupId == null && Urls.isHttp(it.url) }
+
+    /** Tidy is on, has its model, and the Space (never Private) has enough loose tabs. */
+    fun canTidy(spaceId: String, s: SessionState = store.current): Boolean =
+        app.settings.current.tidy && app.tidyAvailable && s.space(spaceId)?.isPrivate == false &&
+            looseTabs(spaceId, s).size >= Tidy.MIN_TABS
+
+    private fun tidyItem(t: Tab): Tidy.Item {
+        val session = engine.peekSession(t.id)
+        val title = session?.title?.takeIf { it.isNotBlank() } ?: t.displayTitle
+        return Tidy.Item(t.id, title, t.url, session?.description)
+    }
+
+    /**
+     * Files the Space's loose open tabs into folders by topic, on the device (Settings > Tabs >
+     * Tidy). Folders Tidy made before take tabs that fit them; folders the user made are left
+     * alone. A notice offers Undo.
+     */
+    fun tidy(spaceId: String = currentSpace().id) {
+        if (tidying) return
+        val s = store.current
+        val space = s.space(spaceId) ?: return
+        if (space.isPrivate || !app.settings.current.tidy) return
+        val loose = looseTabs(spaceId, s).map(::tidyItem)
+        if (loose.isEmpty()) return
+        val mine = s.folders.filter { it.spaceId == spaceId && it.tidy && !it.saved }
+        val existing = mine.map { f -> Tidy.Existing(f.id, f.name, s.tabs.filter { it.folderId == f.id }.map(::tidyItem)) }
+            .filter { it.members.isNotEmpty() }
+        val taken = s.folders.filter { it.spaceId == spaceId && !it.tidy }.map { it.name }.toSet()
+        tidying = true
+        scope.launch {
+            val groups = withContext(Dispatchers.Default) {
+                app.tidyModel()?.let { model -> Tidy.plan(model::embed, loose, existing, taken) }
+            }
+            tidying = false
+            if (groups == null) { notice = Notice("Tidy isn't available"); return@launch }
+            val change = store.tidyTabs(spaceId, groups)
+            if (change == null) { notice = Notice("No tabs belong together yet"); return@launch }
+            val folders = store.current.tabs.filter { it.id in change.moved }.mapNotNull { it.folderId }.toSet().size
+            val tabs = change.moved.size
+            notice = Notice("Tidied $tabs ${if (tabs == 1) "tab" else "tabs"} into $folders ${if (folders == 1) "folder" else "folders"}", "Undo") {
+                store.undoTidy(change)
+            }
+        }
+    }
+
     fun clearOtherTabs(spaceId: String = currentSpace().id, all: Boolean = false) {
         val s = store.current
         val keep = mutableSetOf<String>()
@@ -845,7 +900,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     /** Pages that closed themselves (window.close) leave the stack; an empty Custom Tab closes. */
-    fun syncCustomTabStack(state: app.strata.browser.model.SessionState = store.current) {
+    fun syncCustomTabStack(state: SessionState = store.current) {
         if (customTab == null) return
         val gone = customTabStack.filter { state.tab(it) == null }
         if (gone.isEmpty()) return

@@ -105,6 +105,8 @@ data class Folder(
     val expanded: Boolean = true,
     val color: Long? = null,
     val icon: String? = null,
+    /** Made by Tidy: a later Tidy may add tabs to it (never to a folder the user made). */
+    val tidy: Boolean = false,
 )
 
 @Serializable

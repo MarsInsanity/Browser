@@ -418,6 +418,64 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         return folder
     }
 
+    /** What Tidy changed, so Undo can put it back. */
+    data class TidyChange(val createdFolders: Set<String>, val moved: Map<String, Pair<String?, Double>>)
+
+    /**
+     * Tidy: files open tabs into folders by topic. A group with a [Tidy.Group.folderId] goes into
+     * that folder (one Tidy made), any other becomes a new folder marked [Folder.tidy] in the open
+     * section, where its first tab was. Only loose open tabs of [spaceId] move.
+     */
+    fun tidyTabs(spaceId: String, groups: List<app.strata.browser.tidy.Tidy.Group>): TidyChange? {
+        var change: TidyChange? = null
+        update { s ->
+            val created = mutableSetOf<String>()
+            val moved = LinkedHashMap<String, Pair<String?, Double>>()
+            var folders = s.folders
+            val placement = HashMap<String, Pair<String, Double>>() // tab -> (folder, order)
+            for (g in groups) {
+                val tabs = g.tabIds.mapNotNull { s.tab(it) }
+                    .filter { it.spaceId == spaceId && it.kind == TabKind.TEMP && it.folderId == null && it.splitGroupId == null && !it.hidden }
+                    .sortedBy { it.order }
+                if (tabs.isEmpty()) continue
+                val target = g.folderId?.let { id -> folders.firstOrNull { it.id == id && it.tidy && it.spaceId == spaceId } }
+                val folderId: String
+                var next: Double
+                if (target != null) {
+                    folderId = target.id
+                    next = (s.tabs.filter { it.folderId == target.id }.maxOfOrNull { it.order } ?: 0.0) + 1
+                } else {
+                    if (tabs.size < 2) continue
+                    val folder = Folder(spaceId = spaceId, name = g.name, saved = false, order = tabs.first().order, tidy = true)
+                    folders = folders + folder
+                    created += folder.id
+                    folderId = folder.id
+                    next = 1.0
+                }
+                for (t in tabs) {
+                    placement[t.id] = folderId to next
+                    moved[t.id] = t.folderId to t.order
+                    next += 1
+                }
+            }
+            if (placement.isEmpty()) return@update s
+            change = TidyChange(created, moved)
+            s.copy(folders = folders, tabs = s.tabs.map { t -> placement[t.id]?.let { (f, o) -> t.copy(folderId = f, order = o) } ?: t })
+        }
+        return change
+    }
+
+    /** Undo of [tidyTabs]: tabs still in the folders Tidy put them in go back; the folders it made go if empty. */
+    fun undoTidy(change: TidyChange) = update { s ->
+        val tidyFolders = s.folders.filter { it.tidy }.map { it.id }.toSet()
+        val tabs = s.tabs.map { t ->
+            val was = change.moved[t.id]
+            if (was != null && t.folderId in tidyFolders) t.copy(folderId = was.first, order = was.second) else t
+        }
+        val left = tabs.mapNotNull { it.folderId }.toSet()
+        s.copy(tabs = tabs, folders = s.folders.filter { it.id !in change.createdFolders || it.id in left || s.folders.any { f -> f.parentId == it.id } })
+    }
+
     fun updateFolder(id: String, transform: (Folder) -> Folder) = update { s ->
         s.copy(folders = s.folders.map { if (it.id == id) transform(it) else it })
     }

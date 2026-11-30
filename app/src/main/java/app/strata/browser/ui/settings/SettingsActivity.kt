@@ -402,6 +402,12 @@ private fun Tabs(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) {
         ShorterRetentionDialog("archived tabs", v, onConfirm = { set { it.copy(archiveRetentionDays = v) } }, onDismiss = { shorterArchive = null })
     }
     Note("Each Space chooses when its open tabs are archived in Spaces → Browsing.")
+    Section("Tidy") {
+        Toggle(
+            "Tidy", s.tidy,
+            "With six or more loose open tabs, a Tidy button over them files them into folders by topic. Worked out on this device; nothing leaves it.",
+        ) { v -> set { it.copy(tidy = v) } }
+    }
     Section("Sidebar widgets") {
         Toggle("Now Playing", s.showNowPlaying) { v -> set { it.copy(showNowPlaying = v) } }
     }

@@ -179,6 +179,14 @@ Version = `0.1.<run number>`.
   WebView's own user agent (no API changes it): a site that challenges the same tab again within
   5 minutes of a solve gets WebView's own identity (`SITE_IDENTITY`=`webview`, per base domain and
   Space, `UserAgents.apply(native = true)`), and Site Controls switches it either way.
+- Tidy (`tidy/`, Settings › Tabs, off by default): `TidyModel` is Model2Vec potion-base-8M (MIT) packed to int8
+  by `scripts/build-tidy-model.mjs` into `assets/tidy` (fetched, pinned and checked by `fetch-filters.sh`; not
+  in git; a build without it hides Tidy). Its WordPiece tokenizer matches Hugging Face's token for token
+  (`TidyTest`). `Tidy.plan`: tab text (title minus a trailing site name, site and path words, the page's meta
+  description from `TabSession.description`, in memory only) → vectors centered on half the tabs' mean and
+  half a fixed background (the set's mean alone made a one-topic set lump the rest together) → average-linkage
+  clustering at 0.25, tuned so a tab stays loose rather than filed wrongly. Folders it makes are
+  `Folder.tidy`; a later Tidy fills those (by similarity or name) and never folders the user made.
 - The address field shows `TabSession.url`, which the page callbacks keep current. `TabEngine.syncFromPage`
   re-reads the committed back/forward entry (not `getUrl()`, which names a typed address still loading) when a
   page is shown, finishes loading or its window resumes. A restored page shows what was on screen and the

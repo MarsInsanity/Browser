@@ -15,4 +15,5 @@ app/src/main/jniLibs/
 !app/debug-shared.keystore
 keystore.properties
 app/src/main/assets/filters/
+app/src/main/assets/tidy/
 app/screenshots/

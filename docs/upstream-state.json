@@ -23,5 +23,11 @@
     "Compose BOM 2026.04.01+ (Compose UI 1.11+): ComposeUiFlags.isSemanticAutofillEnabled is gone. Turning Compose's semantic autofill off is what lets Bitwarden fill web pages (CLAUDE.md). A replacement has to be checked on a device before updating.",
     "Compose BOM 2026.08.00+ also needs compileSdk 37 and AGP 9.1+.",
     "AGP 9.x (latest 9.5.3) with Gradle 9.x (latest 9.9.3) is a migration: built-in Kotlin, new DSL defaults, and SDK platform 37 in CI and locally. Do it as its own change."
-  ]
+  ],
+  "tidyModel": {
+    "repo": "minishlab/potion-base-8M",
+    "revision": "bf8b056651a2c21b8d2565580b8569da283cab23",
+    "sha256": "f65d0f325faadc1e121c319e2faa41170d3fa07d8c89abd48ca5358d9a223de2",
+    "license": "MIT"
+  }
 }

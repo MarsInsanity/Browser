@@ -129,11 +129,13 @@ class JsBridge(
         val icon = o.optString("icon").takeIf { it.startsWith("http") }?.take(MAX_URL)
         // content.js caps the sizes it reports at 512: a bigger claim would always beat the stored icon.
         val size = o.optInt("iconSize", -1).coerceIn(-1, 512)
+        val description = o.optString("description").trim().takeIf { it.isNotEmpty() && it != "null" }?.take(MAX_DESCRIPTION)
         main.post {
             // Once per document (content.js reports from the top frame when it is parsed): a frame
             // calling it over and over can't make the browser fetch address after address.
             if (session.pageInfoTaken) return@post
             session.pageInfoTaken = true
+            session.description = description
             events.onPageInfo(session, color, icon, size)
         }
     }
@@ -222,6 +224,7 @@ class JsBridge(
     companion object {
         private const val MAX_INPUT = 200_000
         private const val MAX_URL = 8192
+        private const val MAX_DESCRIPTION = 300
         private const val MAX_FRAMES = 32
         private val FRAME_ID = Regex("[a-z0-9]{1,16}")
         /** What only filter syntax uses, never a selector the picker builds: rule separators, scriptlets, line breaks. */

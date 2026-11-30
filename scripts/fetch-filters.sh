@@ -52,3 +52,22 @@ curl -fsSL --retry 3 -o "$WORK/brave-resources.json" "$GH/brave/adblock-resource
 (cd "$ROOT/scripts" && [ -d node_modules/acorn ] || npm ci --no-audit --no-fund --silent)
 node "$ROOT/scripts/build-ubo-resources.mjs" "$UBO" "$OUT/resources.json" "$WORK/brave-resources.json"
 date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/VERSION"
+
+# Tidy's embedding model: Model2Vec potion-base-8M (MIT), pinned and checked, packed to int8.
+# Optional: without it the app simply offers no Tidy (a Hugging Face outage never stops a build).
+TIDY="$ROOT/app/src/main/assets/tidy"
+TIDY_REV=bf8b056651a2c21b8d2565580b8569da283cab23
+TIDY_SHA=f65d0f325faadc1e121c319e2faa41170d3fa07d8c89abd48ca5358d9a223de2
+VOCAB_SHA=1394523a67ddd404a825428018c0582a6998bcfa044ecbcbf1f4d71adb94c61c
+HF="https://huggingface.co/minishlab/potion-base-8M/resolve/$TIDY_REV"
+if [ -f "$TIDY/model.bin" ] && [ "$(cat "$TIDY/REVISION" 2>/dev/null)" = "$TIDY_REV" ]; then
+  echo "tidy model: up to date"
+elif curl -fsSL --retry 3 --max-time 300 -o "$WORK/potion.safetensors" "$HF/model.safetensors" &&
+     curl -fsSL --retry 3 --max-time 120 -o "$WORK/potion-vocab.txt" "$HF/vocab.txt" &&
+     echo "$TIDY_SHA  $WORK/potion.safetensors" | sha256sum -c --quiet - &&
+     echo "$VOCAB_SHA  $WORK/potion-vocab.txt" | sha256sum -c --quiet -; then
+  node "$ROOT/scripts/build-tidy-model.mjs" "$WORK/potion.safetensors" "$WORK/potion-vocab.txt" "$TIDY"
+  echo "$TIDY_REV" > "$TIDY/REVISION"
+else
+  echo "warning: Tidy's model could not be fetched or didn't match its checksum: Tidy is left out" >&2
+fi

@@ -494,6 +494,9 @@ fun SpaceList(c: WindowController, state: SessionState, space: Space) {
         val keep = selected?.let { sel -> setOf(sel) + state.split(state.tab(sel)?.splitGroupId)?.tabIds.orEmpty() }.orEmpty()
         state.tabsIn(space.id).any { it.kind == TabKind.TEMP && it.id !in keep }
     }
+    // Tidy, from six loose open tabs (Settings > Tabs > Tidy).
+    val tidyOn = c.app.settings.state.collectAsState().value.tidy
+    val canTidy = remember(state, space.id, tidyOn) { c.canTidy(space.id, state) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val splitPx = with(LocalDensity.current) { 140.dp.toPx() }
     val dragState = remember(space.id) { SidebarDragState(c, listState, splitPx) }
@@ -527,7 +530,7 @@ fun SpaceList(c: WindowController, state: SessionState, space: Space) {
                         is SidebarItem.TabRow -> TabRowItem(c, item.tab, item.depth, item.tab.id == selected, drag = dragHandler)
                         is SidebarItem.FolderRow -> FolderRowItem(c, item.folder, item.depth, item.count, drag = dragHandler)
                         is SidebarItem.SplitRow -> SplitRowItem(c, item, selected, focused)
-                        SidebarItem.Divider -> DividerRow(c, space, canClear)
+                        SidebarItem.Divider -> DividerRow(c, space, canClear, canTidy)
                         SidebarItem.NewTab -> NewTabRow(c)
                     }
                 }
@@ -950,11 +953,24 @@ private fun SplitRowItem(c: WindowController, item: SidebarItem.SplitRow, select
 }
 
 @Composable
-private fun DividerRow(c: WindowController, space: Space, canClear: Boolean) {
+private fun DividerRow(c: WindowController, space: Space, canClear: Boolean, canTidy: Boolean = false) {
     val colors = LocalSpaceColors.current
-    // 44 dp tall, so Clear is a full-size touch target.
+    // 44 dp tall, so Tidy and Clear are full-size touch targets.
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         HorizontalDivider(Modifier.weight(1f), color = colors.content.copy(alpha = 0.16f))
+        if (canTidy) {
+            Spacer(Modifier.width(8.dp))
+            Row(
+                Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                    .browserClickable({ c.tidy(space.id) }, label = "Tidy", state = if (c.tidying) "Working" else null)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.AutoAwesomeMosaic, null, Modifier.size(14.dp), tint = colors.contentSecondary)
+                Spacer(Modifier.width(4.dp))
+                Text(if (c.tidying) "Tidying…" else "Tidy", fontSize = 12.sp, color = colors.contentSecondary, fontWeight = FontWeight.SemiBold)
+            }
+        }
         if (canClear) {
             Spacer(Modifier.width(8.dp))
             Row(
