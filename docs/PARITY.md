@@ -58,8 +58,11 @@ Legend: ✅ done · 🟡 partial · ⏳ not started · ➖ not applicable on And
 | Site Controls [4.11] | 🟡 | Actions (incl. Translate Page), blocking switch ("This Space blocks nothing" when the Space's level is Off), Reader/Desktop/Block Element, zoom, permissions. A blocked pop-up puts a dot on Page Actions and an Allow row here. Pending-permission waiting item, Clear Cache, Copy Title, Show Blocked Elements, customizable top actions, QR code ⏳. |
 | Per-site permissions (camera, mic, location, pop-ups) | ✅ | Remembered per Space storage. |
 | Reader [4.13] | ✅ | Mozilla Readability in a script-free view, font size/serif. |
-| Find in page, zoom 50–300%, copy link/Markdown, share, print/PDF, web archive | ✅ | |
+| Find in page, zoom 50–300%, copy link/Markdown, share, print/PDF, web archive | ✅ | Zoom is per site in each Space (Sub-Spaces share it, Private keeps it in memory); the site's open pages follow a change. |
 | Translation [4.13] | 🟡 | Interim: Translate Page via Google Translate's web proxy (Site Controls / palette). On-device engine (ML Kit or Bergamot) ⏳. |
+| Palette: Sites before search option, Return on what was typed (Crest #1399, #1413) | ⏳ | Option in Settings › Search not built yet. Return already acts on the rows built from the typed text. |
+| Tidy: sort loose tabs into Groups by topic (Crest #1369) | ⏳ | Crest uses Apple Intelligence on the device; an Android equivalent needs an on-device model (none bundled). |
+| Dark pages without a white flash (Crest #1310) | ⏳ | WebView's background is white until the page paints; keep a dark loading surface until first contentful paint. |
 | Developer tools [4.11, 5.3] | ✅ | On the tablet: Elements, Console, Network, Resources, Sources (Eruda, MIT, bundled) from Site Controls, the palette, right click > Inspect, F12, Ctrl+Shift+I / Ctrl+Alt+I, Ctrl+Alt+J (Console), Ctrl+Alt+C (Elements). Stays open across navigations in that tab. Full Chrome DevTools: Remote debugging (Settings > Advanced) from a computer's chrome://inspect. |
 | Downloads list, uploads (camera/files) [4.14] | 🟡 | System DownloadManager (resumable), blob/data URLs. The list shows this Space's downloads (with its Sub-Spaces'); private browsing lists only its session's. All / In Progress / Finished / Needs Attention filters, Share and Save to Files ⏳. |
 | History list per Space [4.14] | 🟡 | Per storage (a Sub-Space group shares it); Clear History… asks first. All / Today / Past Week / Past Month filters ⏳. |

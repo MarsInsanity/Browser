@@ -711,6 +711,42 @@ class SiteCompatTest {
     }
 
     @Test
+    fun pageZoomBelongsToTheSiteInEachSpace() {
+        val host = TestHost("zoom-window")
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val default = app.settings.current.defaultZoom
+        fun open(spaceId: String, url: String) = app.store.openTab(spaceId, url, TabKind.TEMP).also {
+            app.engine.attach(it.id, android.widget.FrameLayout(app), host)
+        }
+        val a = open(space.id, "https://news.example/")
+        val b = open(space.id, "https://news.example/other")
+        val c = open(space.id, "https://shop.example/")
+        val p = open(app.privateSpace().id, "https://news.example/")
+        val (sa, sb, sc, sp) = listOf(a, b, c, p).map { app.engine.session(it.id) }
+        app.engine.setZoom(a.id, 150)
+        // The site's other open pages follow; other sites and other Spaces keep theirs.
+        assertEquals(150 to 150, sa.zoom to sb.zoom)
+        assertEquals(default, sc.zoom)
+        assertEquals(default, sp.zoom)
+        assertEquals("150", app.history.siteSettings(space.storageId, "news.example")[TabEngine.SITE_ZOOM])
+        // A page of the site opens at it in any tab of the Space (the bridge answers at document start).
+        val bridge = sc.webView!!.getTag(R.id.strata_bridge) as JsBridge
+        assertEquals(150, bridge.zoom("https://news.example/later"))
+        assertEquals(default, bridge.zoom("https://shop.example/"))
+        assertEquals(default, (sp.webView!!.getTag(R.id.strata_bridge) as JsBridge).zoom("https://news.example/later"))
+        // Following a link to another site: that site's zoom, shown in Site Controls.
+        val wv = sa.webView!!
+        shadowOf(wv).webViewClient.onPageStarted(wv, "https://shop.example/", null)
+        assertEquals(default, sa.zoom)
+        // Back to the default, the site forgets it.
+        app.engine.setZoom(b.id, default)
+        assertEquals(null, app.history.siteSettings(space.storageId, "news.example")[TabEngine.SITE_ZOOM])
+        listOf(a, b, c, p).forEach { app.engine.close(it.id) }
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
     fun clientHintsMatchChromeOnAndroid() {
         // "Request desktop site" in Chrome reports what its "X11; Linux x86_64" user agent says.
         assertEquals(UserAgents.PlatformHints("Linux", "", "", "x86", 64), UserAgents.platformHints(desktop = true))

@@ -1191,8 +1191,25 @@ cosmetic + scriptlets via `WebViewCompat.addDocumentStartJavaScript` (androidx.w
   surface (Crest uses WebKit's reader on iOS).
 - **Find in Page**: ⌘F, find bar (iPad top, max 440; iPhone above toolbar); show "x of y"
   (`WebView.findAllAsync` + `FindListener`), next/previous.
-- **Zoom**: per page, steps 50–300% (§3.6 list), default zoom setting; Android: `WebSettings.textZoom` is
+- **Zoom**: per site (HTTP(S) host) in each browsing profile, so a Space's storage (Sub-Spaces share it;
+  Private keeps it in memory): every page of the site opens at it and its open pages follow a change;
+  zooming back to the default or Actual Size forgets it; a page without a host keeps its zoom while it
+  shows (Crest #1367). Steps 50–300% (§3.6 list), default zoom setting; Android: `WebSettings.textZoom` is
   text-only — use `setInitialScale`/`zoomBy` or CSS `zoom` for page zoom.
+- **Closing the shown tab** returns to the tab the window showed before; with none, the tab beside it in
+  the sidebar (its Split View partner, else the next row below, else the nearest above; never wrapping,
+  never inside a collapsed folder or section). Opening links in background tabs and closing them walks
+  back through them (Crest #1415, #1388).
+- **Palette, Sites before search** (Settings › Search › Typing, off by default): one typed word leads with
+  the strongest place it names (an open, pinned or saved tab, or a page from history whose title, site or
+  tab name starts with it), the search after it (Crest #1399). Return, Tab or Down pressed before the
+  answer to the latest keystroke arrives act on what was typed, never on an earlier keystroke's rows
+  (Crest #1413).
+- **Tidy** (Settings › Tabs › Tidy, off by default): with six or more loose open tabs a Tidy button on the
+  divider sorts them into Groups named by topic, on the device (Crest #1369, Apple Intelligence).
+- **Dark pages without a white flash**: the page's loading screen stays up until the document's first
+  contentful paint (at most 1.5 s after commit) and the page fades in; dark backgrounds use a warm
+  near-black canvas and charcoal surfaces (Crest #1310).
 - **Copy Page Link** (⇧⌘C) and **Copy as Markdown** (⌥⇧⌘C): `[Title](URL)`, falling back to host when the
   title is blank; escape `\ [ ]` in label and `( )` in URL. Every address leaving the app goes through
   **Super Copy** (on): unwrap redirect wrappers and strip tracking parameters (core `$removeparam`

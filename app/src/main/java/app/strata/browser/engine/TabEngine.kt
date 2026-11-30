@@ -175,7 +175,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 s.url = t.url
                 s.title = t.displayTitle
                 s.favicon = app.favicons.memory(t.url)
-                s.zoom = t.zoom ?: app.settings.current.defaultZoom
+                s.zoom = if (Urls.isHttp(t.url)) siteZoom(s, t.url) else t.zoom ?: app.settings.current.defaultZoom
             }
         }
     }
@@ -578,7 +578,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.swipeEnabled = prefs.trackpadSwipeNavigation
         wv.incognito = isPrivate
 
-        val bridge = JsBridge(s, app.blocker, levelFor = { url -> levelFor(s.tabId, url) }, zoomFor = { s.zoom }, events = bridgeEvents,
+        val bridge = JsBridge(s, app.blocker, levelFor = { url -> levelFor(s.tabId, url) }, zoomFor = { url -> siteZoom(s, url) }, events = bridgeEvents,
             backgroundPlayback = { app.settings.current.backgroundPlayback })
         wv.addJavascriptInterface(bridge, bridge.name)
         wv.setTag(BRIDGE_TAG, bridge)
@@ -1394,12 +1394,41 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         if (s.media.has) bridgeEvents.onMediaChanged(s, s.media)
     }
 
+    /**
+     * Page zoom belongs to the site, in each Space's storage (Sub-Spaces share it; Private keeps it
+     * in memory): every page of the site opens at it, in any tab, and its open pages follow a
+     * change. Back at the default, the site forgets it. A page without a site (file:, data:) keeps
+     * its zoom while it shows.
+     */
     fun setZoom(tabId: String, percent: Int) {
         val s = session(tabId)
-        s.zoom = percent.coerceIn(25, 500)
-        app.store.updateTab(tabId) { it.copy(zoom = s.zoom.takeIf { z -> z != app.settings.current.defaultZoom }) }
+        val zoom = percent.coerceIn(25, 500)
+        val host = Urls.host(s.url)?.takeIf { Urls.isHttp(s.url) }
+        val storage = spaceOf(tabId)?.storageId
+        if (host == null || storage == null) {
+            applyZoom(s, zoom)
+            return
+        }
+        app.history.setSiteSetting(storage, host, SITE_ZOOM, zoom.takeIf { it != app.settings.current.defaultZoom }?.toString())
+        for (t in sessions.values.toList()) {
+            if (t === s || (Urls.isHttp(t.url) && Urls.host(t.url) == host && spaceOf(t.tabId)?.storageId == storage)) applyZoom(t, zoom)
+        }
+    }
+
+    private fun applyZoom(s: TabSession, zoom: Int) {
+        s.zoom = zoom
+        if (s.webView == null) return
         val name = bridgeOf(s.webView)?.name ?: return
-        evaluate(tabId, "window['${name}setZoom'] && window['${name}setZoom'](${s.zoom})")
+        evaluate(s.tabId, "window['${name}setZoom'] && window['${name}setZoom']($zoom)")
+    }
+
+    /** The zoom [url]'s site has in the tab's Space, or the default (any thread: the bridge asks at document start). */
+    internal fun siteZoom(s: TabSession, url: String?): Int {
+        val default = app.settings.current.defaultZoom
+        if (!Urls.isHttp(url)) return if (url == s.url) s.zoom else default
+        val host = Urls.host(url) ?: return default
+        val storage = spaceOf(s.tabId)?.storageId ?: return default
+        return app.history.siteSettings(storage, host)[SITE_ZOOM]?.toIntOrNull()?.coerceIn(25, 500) ?: default
     }
 
     fun find(tabId: String, query: String?) {
@@ -1859,6 +1888,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val media = s.media
             (view.getTag(BRIDGE_TAG) as? JsBridge)?.resetMedia()
             s.resetForNavigation(url)
+            // Another site's page opens at that site's zoom (the page itself asked the bridge already).
+            if (Urls.isHttp(url)) s.zoom = siteZoom(s, url)
             // The old document's media is gone with it: release the page and update the notification.
             if (media.has) bridgeEvents.onMediaChanged(s, media)
             s.automaticReload = false
@@ -2448,6 +2479,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         private val SIGN_IN_HOSTS = setOf("accounts.google.com")
 
         /** Site setting: which identity the site gets ([IDENTITY_WEBVIEW], or none for Chrome's). */
+        /** Site setting: the site's page zoom in percent (none = the default zoom). */
+        const val SITE_ZOOM = "zoom"
         const val SITE_IDENTITY = "identity"
         const val IDENTITY_WEBVIEW = "webview"
         /** The script of Cloudflare's interstitial challenge ("Just a moment..."), served from the site itself. */
