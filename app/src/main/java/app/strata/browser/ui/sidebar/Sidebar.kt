@@ -97,6 +97,7 @@ import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.components.disclosure
 import app.strata.browser.ui.components.rememberHover
 import app.strata.browser.ui.panels.UtilityPanel
+import app.strata.browser.ui.overlays.downloadTarget
 import app.strata.browser.ui.theme.Ink
 import app.strata.browser.ui.theme.LocalAppSettings
 import app.strata.browser.ui.theme.LocalMetrics
@@ -1112,8 +1113,19 @@ private fun BottomChrome(c: WindowController) {
         Row(capsule) {
             ChromeButton(Icons.Rounded.VisibilityOff, if (c.isPrivate()) "Leave Private Browsing" else "Private Browsing", { c.togglePrivate() },
                 if (c.isPrivate()) on else Modifier, tint = if (c.isPrivate()) colors.onAccent else LocalContentColor.current, size = button)
-            ChromeButton(Icons.Rounded.Inventory2, "Archive, History and Downloads", { c.utility = if (c.utility == null) Utility.ARCHIVE else null },
-                if (c.utility != null) on else Modifier, tint = if (c.utility != null) colors.onAccent else LocalContentColor.current, size = button)
+            // Downloads land here (DownloadFlights): it bumps, counts them on its badge, and opens on
+            // Downloads until they have been seen.
+            val fresh = c.newDownloads
+            Box(contentAlignment = Alignment.TopEnd) {
+                ChromeButton(
+                    Icons.Rounded.Inventory2,
+                    "Archive, History and Downloads" + if (fresh > 0) ", $fresh new ${if (fresh == 1) "download" else "downloads"}" else "",
+                    { c.utility = if (c.utility == null) (if (fresh > 0) Utility.DOWNLOADS else Utility.ARCHIVE) else null },
+                    (if (c.utility != null) on else Modifier).downloadTarget(c, "archive"),
+                    tint = if (c.utility != null) colors.onAccent else LocalContentColor.current, size = button,
+                )
+                app.strata.browser.ui.overlays.DownloadBadge(fresh, Modifier.offset(x = 3.dp, y = (-3).dp))
+            }
             ChromeButton(Icons.Rounded.Settings, "Settings", { c.activity?.openSettings() }, size = button)
         }
     }

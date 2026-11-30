@@ -1,5 +1,6 @@
 package app.strata.browser.ui.compact
 
+import app.strata.browser.ui.overlays.downloadTarget
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.gestures.draggable
@@ -293,9 +294,13 @@ private fun CompactToolbar(c: WindowController, swipe: TabSwipe, sheet: TabSheet
             Spacer(Modifier.width(10.dp))
             val count = state.tabsIn(c.currentSpace(state).id).count { it.kind == app.strata.browser.model.TabKind.TEMP }
             var newMenu by remember { mutableStateOf(false) }
-            Box(Modifier.clip(RoundedCornerShape(24.dp)).background(colors.content.copy(alpha = 0.10f)).padding(2.dp)) {
+            // Downloads land here when the tab viewer (which holds the Archive button) is closed.
+            Box(Modifier.downloadTarget(c, "tabs").clip(RoundedCornerShape(24.dp)).background(colors.content.copy(alpha = 0.10f)).padding(2.dp)) {
                 Box(
-                    Modifier.size(44.dp).browserClickable({ c.tabViewer = true }, onContextMenu = { newMenu = true }, label = "Tabs", state = "$count open"),
+                    Modifier.size(44.dp).browserClickable(
+                        { c.tabViewer = true }, onContextMenu = { newMenu = true }, label = "Tabs",
+                        state = "$count open" + if (c.newDownloads > 0) ", new downloads in the Archive" else "",
+                    ),
                     contentAlignment = Alignment.Center,
                 ) {
                     // The square and its count are sized in dp, like the icon it replaces: sp digits grew

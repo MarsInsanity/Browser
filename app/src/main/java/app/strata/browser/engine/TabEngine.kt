@@ -618,7 +618,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     downloadBlob(from, url, contentDisposition, mimetype)
                 } else {
                     val sp = spaceOf(s.tabId)
-                    app.downloads.start(url, userAgent, contentDisposition, mimetype, cookies, from.url, sp?.storageId)
+                    app.downloads.start(url, userAgent, contentDisposition, mimetype, cookies, from.url, sp?.storageId, from.tabId)
                 }
             }
             // Automatic downloads: a page's first download goes through, and so do tapped ones; a page
@@ -757,7 +757,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
         override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {
             // Decoding and writing a large file would freeze the browser: in the background.
-            blobIo.execute { runCatching { app.downloads.saveBytes(Base64.decode(base64, Base64.DEFAULT), fileName, mime) } }
+            blobIo.execute { runCatching { app.downloads.saveBytes(Base64.decode(base64, Base64.DEFAULT), fileName, mime, session.tabId) } }
         }
 
         override fun onBlobFailed(session: TabSession, tooLarge: Boolean) {

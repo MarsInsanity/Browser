@@ -83,7 +83,75 @@ class WindowController(val app: StrataApp, val windowId: String) {
     var contextMenu by mutableStateOf<Pair<TabSession, ContextInfo>?>(null)
     var itemMenu by mutableStateOf<MenuRequest?>(null)
     var siteControls by mutableStateOf(false)
-    var utility by mutableStateOf<Utility?>(null)
+    private var shownUtility by mutableStateOf<Utility?>(null)
+
+    /** The open list (Archive, History, Downloads, Devices). Opening Downloads clears the new-download badge. */
+    var utility: Utility?
+        get() = shownUtility
+        set(value) {
+            shownUtility = value
+            if (value == Utility.DOWNLOADS) newDownloads = 0
+        }
+
+    // ---- Downloads: where they went --------------------------------------------------------
+
+    /** A file on its way to the Archive button: [from] is where it started, in window pixels. */
+    data class DownloadFlight(val id: Long, val name: String, val mime: String?, val from: androidx.compose.ui.geometry.Offset?)
+
+    val downloadFlights = androidx.compose.runtime.mutableStateListOf<DownloadFlight>()
+
+    /** Downloads since the Downloads list was last opened: the Archive button's badge. */
+    var newDownloads by androidx.compose.runtime.mutableIntStateOf(0)
+
+    /** Counts landings, so the button that took the file bumps. */
+    var downloadLandings by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
+    /**
+     * Where a file can fly to, in window pixels: "archive" (the Archive button, sidebar or tab
+     * viewer) and "tabs" (the compact toolbar's Tabs button, which opens the viewer with it).
+     * Each registers while it is on screen.
+     */
+    val downloadTargets = androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>()
+
+    /** The button a file flies to now: the Archive button when it shows, else the Tabs button. */
+    fun downloadTarget(): androidx.compose.ui.geometry.Rect? =
+        downloadTargets["archive"]?.takeIf { !it.isEmpty } ?: downloadTargets["tabs"]?.takeIf { !it.isEmpty }
+
+    /**
+     * A download began: in the window showing its tab (or the window in front, when it has none),
+     * the file flies from where it was started to the button that leads to it. With that button
+     * hidden (sidebar hidden), a notice says where it is and opens it.
+     */
+    fun onDownloadStarted(e: app.strata.browser.engine.Downloads.Started) {
+        val session = e.tabId?.let { engine.peekSession(it) }
+        val owner = session?.hostWindowId
+        if (owner != null && owner != windowId) return
+        if (owner == null && activity?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == false) return
+        if (downloadTarget() == null) {
+            newDownloads++
+            notice = Notice("Downloading ${e.name}", "Show") { utility = Utility.DOWNLOADS }
+            return
+        }
+        downloadFlights += DownloadFlight(System.nanoTime(), e.name, e.mime, session?.let(::downloadOrigin))
+    }
+
+    /** Where the user tapped in the page, when that was just now; else the page's middle. */
+    private fun downloadOrigin(s: TabSession): androidx.compose.ui.geometry.Offset? {
+        val wv = s.webView?.takeIf { it.isAttachedToWindow && it.width > 0 } ?: return null
+        val at = IntArray(2).also { wv.getLocationInWindow(it) }
+        val recent = android.os.SystemClock.uptimeMillis() - wv.lastInputAt < 5_000 && wv.lastTouchX > 0f
+        val x = if (recent) wv.lastTouchX else wv.width / 2f
+        val y = if (recent) wv.lastTouchY else wv.height / 2f
+        return androidx.compose.ui.geometry.Offset(at[0] + x, at[1] + y)
+    }
+
+    /** The file reached its button: the badge counts it and the button bumps. */
+    fun downloadLanded(flight: DownloadFlight) {
+        downloadFlights.remove(flight)
+        newDownloads++
+        downloadLandings++
+    }
     var studioSpaceId by mutableStateOf<String?>(null)
     var reader by mutableStateOf<ReaderContent?>(null)
     var findOpen by mutableStateOf(false)
@@ -1014,7 +1082,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         wv.saveWebArchive(file.absolutePath, false) { path ->
             if (path != null) scope.launch(Dispatchers.IO) {
                 val bytes = runCatching { java.io.File(path).readBytes() }.getOrNull() ?: return@launch
-                withContext(Dispatchers.Main) { app.downloads.saveBytes(bytes, name, "multipart/related") }
+                withContext(Dispatchers.Main) { app.downloads.saveBytes(bytes, name, "multipart/related", s.tabId) }
             }
         }
     }

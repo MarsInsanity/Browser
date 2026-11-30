@@ -179,6 +179,13 @@ Version = `0.1.<run number>`.
   WebView's own user agent (no API changes it): a site that challenges the same tab again within
   5 minutes of a solve gets WebView's own identity (`SITE_IDENTITY`=`webview`, per base domain and
   Space, `UserAgents.apply(native = true)`), and Site Controls switches it either way.
+- Downloads show where they went: `Downloads.start`/`saveBytes` (pass the tab id) announce
+  `Downloads.started` (a toast only when no window listens); the window showing that tab
+  (`WindowController.onDownloadStarted`) flies a card (`ui/overlays/DownloadFlight.kt`) from the tap (or the page's
+  middle) to the button registered with `Modifier.downloadTarget` ("archive", else the compact "tabs"; off-screen
+  bounds are empty, so a closed tab viewer or hidden sidebar doesn't count). It lands as `newDownloads`
+  (the Archive badge, cleared by opening Downloads; Archive opens on Downloads while it shows). No target:
+  a notice with Show. Robolectric: call `waitForIdle()` between `advanceTimeBy` steps or the card never lays out.
 - Tidy (`tidy/`, Settings › Tabs, off by default): `TidyModel` is Model2Vec potion-base-8M (MIT) packed to int8
   by `scripts/build-tidy-model.mjs` into `assets/tidy` (fetched, pinned and checked by `fetch-filters.sh`; not
   in git; a build without it hides Tidy). Its WordPiece tokenizer matches Hugging Face's token for token

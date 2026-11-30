@@ -31,6 +31,23 @@ data class DownloadItem(
 class Downloads(private val context: Context, private val db: HistoryDb) {
     private val dm = context.getSystemService(DownloadManager::class.java)
 
+    /** A download began (or a file was saved) for [tabId]'s page: its window shows where it went. */
+    data class Started(val name: String, val mime: String?, val tabId: String?)
+
+    private val _started = kotlinx.coroutines.flow.MutableSharedFlow<Started>(extraBufferCapacity = 16)
+
+    /** Windows collect these and fly the file to their Archive button (WindowController.onDownloadStarted). */
+    val started: kotlinx.coroutines.flow.SharedFlow<Started> = _started
+
+    /** Tells the windows (main thread); with none listening (no window open), a toast says it instead. */
+    private fun announce(name: String, mime: String?, tabId: String?, fallback: String) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if (_started.subscriptionCount.value == 0 || !_started.tryEmit(Started(name, mime, tabId))) {
+                Toast.makeText(context, fallback, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     fun start(
         url: String,
         userAgent: String?,
@@ -39,8 +56,9 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         cookies: CookieManager,
         referer: String?,
         storageId: String?,
+        tabId: String? = null,
     ): Long? {
-        if (url.startsWith("data:")) return runCatching { saveDataUrl(url, contentDisposition, mimeType) }.getOrElse {
+        if (url.startsWith("data:")) return runCatching { saveDataUrl(url, contentDisposition, mimeType, tabId) }.getOrElse {
             Toast.makeText(context, "Couldn't save this file", Toast.LENGTH_SHORT).show()
             null
         }
@@ -62,7 +80,7 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
             }
             val id = dm.enqueue(req)
             db.recordDownload(id, url, name, mime, storageId)
-            Toast.makeText(context, "Downloading $name", Toast.LENGTH_SHORT).show()
+            announce(name, mime, tabId, "Downloading $name")
             id
         } catch (t: Throwable) {
             Toast.makeText(context, "Download failed: ${t.message}", Toast.LENGTH_LONG).show()
@@ -71,7 +89,7 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
     }
 
     /** Saves base64 payloads (data: URLs, blobs converted by the page script). */
-    fun saveBytes(bytes: ByteArray, fileName: String, mime: String): Boolean = runCatching {
+    fun saveBytes(bytes: ByteArray, fileName: String, mime: String, tabId: String? = null): Boolean = runCatching {
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, fileName)
@@ -87,7 +105,7 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
             val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
             File(dir, fileName).writeBytes(bytes)
         }
-        toast("Saved $fileName to Downloads", Toast.LENGTH_SHORT)
+        announce(fileName, mime, tabId, "Saved $fileName to Downloads")
         true
     }.getOrElse {
         toast("Couldn't save $fileName", Toast.LENGTH_LONG)
@@ -99,14 +117,14 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(context, text, length).show() }
     }
 
-    private fun saveDataUrl(url: String, contentDisposition: String?, mimeType: String?): Long? {
+    private fun saveDataUrl(url: String, contentDisposition: String?, mimeType: String?, tabId: String?): Long? {
         val header = url.substringBefore(',')
         val payload = url.substringAfter(',')
         val mime = header.removePrefix("data:").substringBefore(';').ifBlank { mimeType ?: "application/octet-stream" }
         val bytes = if (header.endsWith(";base64")) Base64.decode(Uri.decode(payload), Base64.DEFAULT) else Uri.decode(payload).toByteArray()
         val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
         val name = URLUtil.guessFileName("download.$ext", contentDisposition, mime)
-        saveBytes(bytes, name, mime)
+        saveBytes(bytes, name, mime, tabId)
         return null
     }
 

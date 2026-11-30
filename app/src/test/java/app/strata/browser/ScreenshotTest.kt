@@ -39,6 +39,7 @@ import app.strata.browser.ui.components.dismissBackdrop
 import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.Utility
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -144,6 +145,65 @@ class ScreenshotTest {
         assertTrue(store.current.folders.none { it.tidy })
         assertTrue(store.current.tabsIn(space.id).filter { it.kind == TabKind.TEMP }.all { it.folderId == null })
         app.settings.update { it.copy(tidy = false) }
+    }
+
+    @Test
+    fun aDownloadFliesToTheArchiveButtonWhichShowsWhereItWent() {
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        org.junit.Assert.assertNotNull("the Archive button takes downloads", c.downloadTarget())
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { c.onDownloadStarted(app.strata.browser.engine.Downloads.Started("Quarterly report 2026.pdf", "application/pdf", null)) }
+        // Frame by frame: the card pops up where the download began, then arcs to the button.
+        // Frame by frame: the card pops up where the download began, then arcs into the button.
+        repeat(7) { compose.mainClock.advanceTimeBy(64); compose.waitForIdle() }
+        compose.onRoot().captureRoboImage("screenshots/wide-download-flight.png")
+        assertEquals(1, c.downloadFlights.size)
+        compose.mainClock.advanceTimeBy(1500)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals("landed", 0, c.downloadFlights.size)
+        assertEquals(1, c.newDownloads)
+        compose.onRoot().captureRoboImage("screenshots/wide-download-badge.png")
+        // The Archive button says so, and opens on Downloads; seeing them clears the badge.
+        compose.onNodeWithContentDescription("Archive, History and Downloads, 1 new download").performClick()
+        assertEquals(Utility.DOWNLOADS, c.utility)
+        assertEquals(0, c.newDownloads)
+        compose.runOnUiThread { c.utility = null }
+
+        // With the sidebar hidden there is no button to fly to: a notice says where it is.
+        compose.runOnUiThread { c.toggleSidebar() }
+        compose.waitForIdle()
+        compose.runOnUiThread { c.onDownloadStarted(app.strata.browser.engine.Downloads.Started("photo.jpg", "image/jpeg", null)) }
+        compose.waitForIdle()
+        assertEquals(0, c.downloadFlights.size)
+        assertEquals("Downloading photo.jpg", c.notice?.text)
+        compose.runOnUiThread { c.notice?.action?.invoke() }
+        assertEquals(Utility.DOWNLOADS, c.utility)
+    }
+
+    @Test
+    fun compactDownloadsFlyToTheTabsButton() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = seeded()
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        org.junit.Assert.assertNotNull(c.downloadTargets["tabs"])
+        assertEquals("the tab viewer's Archive button is off screen", c.downloadTargets["tabs"], c.downloadTarget())
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { c.onDownloadStarted(app.strata.browser.engine.Downloads.Started("boarding-pass.pdf", "application/pdf", null)) }
+        repeat(7) { compose.mainClock.advanceTimeBy(64); compose.waitForIdle() }
+        compose.onRoot().captureRoboImage("screenshots/compact-download-flight.png")
+        compose.mainClock.advanceTimeBy(1500)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(1, c.newDownloads)
+        // The tab viewer's Archive button wears the badge.
+        compose.runOnUiThread { c.tabViewer = true }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Archive, History and Downloads, 1 new download").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/compact-download-badge.png")
     }
 
     @Test

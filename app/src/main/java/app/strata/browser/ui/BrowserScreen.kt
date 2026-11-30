@@ -171,6 +171,9 @@ fun BrowserScreen(c: WindowController) {
                 RenameDialog(c)
                 TabUrlDialog(c)
                 LockedOverlay(c)
+                // Downloads started from this window's pages fly to its Archive button.
+                LaunchedEffect(c) { c.app.downloads.started.collect { c.onDownloadStarted(it) } }
+                app.strata.browser.ui.overlays.DownloadFlights(c)
                 NoticeBar(c, Modifier.align(Alignment.BottomCenter))
                 FullscreenLayer(c)
             }
