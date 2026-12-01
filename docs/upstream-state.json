@@ -1,15 +1,15 @@
 {
-  "reviewedAt": "2026-11-30",
+  "reviewedAt": "2026-12-01",
   "crest": {
     "repo": "crest-browser/Crest",
-    "commit": "0cea7fc5ab94d29dbe95e48e64179c4a86762cf9",
-    "note": "First recorded review; commits from 2026-11-20 on were read."
+    "commit": "f65355c3e927b4d9ded0a4d7baba6edb97f51e22",
+    "note": "Reviewed through #1508; most commits since 0cea7fc were for Crest for Windows."
   },
   "adblock": "0.13.6",
   "ublock": {
     "gorhill/uBlock": "44e9c60956c3ab280cb809f8b15515a3384f46d3",
-    "uBlockOrigin/uAssets": "e9ddb2a1efd9b03c565b674c7b99850440a14eb7",
-    "resources": 226
+    "uBlockOrigin/uAssets": "bd36bd229d1fcde0ef75353e809a6af5fae9f67c",
+    "resources": 236
   },
   "build": {
     "agp": "8.13.2",

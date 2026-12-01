@@ -1200,6 +1200,11 @@ cosmetic + scriptlets via `WebViewCompat.addDocumentStartJavaScript` (androidx.w
   the sidebar (its Split View partner, else the next row below, else the nearest above; never wrapping,
   never inside a collapsed folder or section). Opening links in background tabs and closing them walks
   back through them (Crest #1415, #1388).
+- **Going back after a close only shows loaded tabs** (Crest #1458, #1446, #1442): the window walks the
+  tabs it showed, newest first, passing over any that is gone or would have to load its page, and shows
+  no tab when none is left. Tabs a page opened in the background (and haven't been shown) come first, also
+  when a pinned or saved page is put away; an unloaded one is passed over. A closed Split View card turns to
+  another loaded card of its split.
 - **Palette, Sites before search** (Settings › Search › Typing, off by default): one typed word leads with
   the strongest place it names (an open, pinned or saved tab, or a page from history whose title, site or
   tab name starts with it), the search after it (Crest #1399). Return, Tab or Down pressed before the
