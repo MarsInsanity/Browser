@@ -1,19 +1,19 @@
 {
-  "reviewedAt": "2026-12-01",
+  "reviewedAt": "2026-12-02",
   "crest": {
     "repo": "crest-browser/Crest",
-    "commit": "f65355c3e927b4d9ded0a4d7baba6edb97f51e22",
-    "note": "Reviewed through #1508; most commits since 0cea7fc were for Crest for Windows."
+    "commit": "91fd47a18c27f7ef1fa7d149502a6d5efd3f91e9",
+    "note": "Reviewed through #1533."
   },
   "adblock": "0.13.6",
   "ublock": {
-    "gorhill/uBlock": "44e9c60956c3ab280cb809f8b15515a3384f46d3",
-    "uBlockOrigin/uAssets": "bd36bd229d1fcde0ef75353e809a6af5fae9f67c",
+    "gorhill/uBlock": "54cb148b81c3e5300ea5aa412fe44ae9fb7162f2",
+    "uBlockOrigin/uAssets": "56958637d5a10aaee04dbc26871ae323db29dfef",
     "resources": 236
   },
   "build": {
     "agp": "8.13.2",
-    "kotlin": "2.4.21",
+    "kotlin": "2.5.0",
     "gradle": "8.14.8",
     "composeBom": "2026.03.01",
     "androidxWebkit": "1.18.0",
