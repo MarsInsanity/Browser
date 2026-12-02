@@ -747,6 +747,31 @@ class SiteCompatTest {
     }
 
     @Test
+    fun backOnALinkOpenedTabsFirstPageReturnsToTheTabThatOpenedIt() {
+        val c = WindowController(app, "opener-window")
+        val space = c.currentSpace()
+        val opener = app.store.openTab(space.id, "https://news.example/", TabKind.TEMP, title = "News")
+        val child = app.store.openTab(space.id, "https://news.example/story", TabKind.TEMP, title = "Story", openerId = opener.id)
+        c.select(child.id)
+        assertEquals(true, c.returnsToOpener(child.id))
+        assertEquals("not the opener itself", false, c.returnsToOpener(opener.id))
+        // A trackpad swipe back may start on the first page: the window would return to the opener.
+        var returns = true
+        val host = object : TestHost("opener-host") { override fun returnsToOpener(session: TabSession) = returns }
+        app.engine.registerHost(host)
+        app.engine.attach(child.id, android.widget.FrameLayout(app), host)
+        val wv = app.engine.session(child.id).webView!!
+        assertEquals(true, wv.input?.canSwipeNavigate(true))
+        returns = false
+        assertEquals("nothing to go back to", false, wv.input?.canSwipeNavigate(true))
+        app.engine.unregisterHost(host)
+        // The toolbar's Back (and the swipe, through the window): the link-opened tab closes, the opener shows.
+        c.back(child.id)
+        assertEquals(null, app.store.current.tab(child.id))
+        assertEquals(opener.id, c.selectedTabId())
+    }
+
+    @Test
     fun clientHintsMatchChromeOnAndroid() {
         // "Request desktop site" in Chrome reports what its "X11; Linux x86_64" user agent says.
         assertEquals(UserAgents.PlatformHints("Linux", "", "", "x86", 64), UserAgents.platformHints(desktop = true))

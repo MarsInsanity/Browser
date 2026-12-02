@@ -165,6 +165,7 @@ fun Sidebar(c: WindowController, modifier: Modifier = Modifier, showNav: Boolean
 @Composable
 private fun NavStrip(c: WindowController) {
     val s = app.strata.browser.ui.focusedSessionState(c)
+    val state by c.store.state.collectAsState()
     var historyMenu by remember { mutableStateOf(false) }
     // The four buttons narrow (down to 28dp) before anything is squeezed out, and the blocked
     // count only takes the room left: at the narrowest sidebar widths, or at a large font size,
@@ -173,7 +174,7 @@ private fun NavStrip(c: WindowController) {
     val button = ((maxWidth - 20.dp) / 4).coerceIn(28.dp, 40.dp)
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
-            ChromeButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", { c.back() }, enabled = s?.canGoBack == true, onLongPress = { historyMenu = true }, size = button)
+            ChromeButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", { c.back() }, enabled = s?.canGoBack == true || c.returnsToOpener(s?.tabId, state), onLongPress = { historyMenu = true }, size = button)
             HistoryMenu(c, historyMenu) { historyMenu = false }
         }
         ChromeButton(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", { c.forward() }, enabled = s?.canGoForward == true, size = button)

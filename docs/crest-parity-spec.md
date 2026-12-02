@@ -1200,6 +1200,11 @@ cosmetic + scriptlets via `WebViewCompat.addDocumentStartJavaScript` (androidx.w
   the sidebar (its Split View partner, else the next row below, else the nearest above; never wrapping,
   never inside a collapsed folder or section). Opening links in background tabs and closing them walks
   back through them (Crest #1415, #1388).
+- **Back returns to the opener** (Crest #1512): on the first page of a tab another tab opened, toolbar Back,
+  the trackpad swipe and the mouse back button return to the opener (as system Back), not only history.
+- **Loading shimmer** (Crest #1515): a page that takes over 180 ms shows a quiet Space-tinted shimmer over the
+  page area instead of a spinner and "Opening <host>…"; it dissolves at first paint and leaves only the
+  progress line and Stop after 5 s (a steady canvas with Reduce Motion).
 - **Going back after a close only shows loaded tabs** (Crest #1458, #1446, #1442): the window walks the
   tabs it showed, newest first, passing over any that is gone or would have to load its page, and shows
   no tab when none is left. Tabs a page opened in the background (and haven't been shown) come first, also

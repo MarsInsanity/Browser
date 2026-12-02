@@ -203,7 +203,7 @@ private fun CompactToolbar(c: WindowController, swipe: TabSwipe, sheet: TabSheet
     CompositionLocalProvider(LocalContentColor provides colors.content) {
         Row(Modifier.fillMaxWidth().height(70.dp).padding(start = 14.dp, end = 14.dp, top = 9.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.clip(RoundedCornerShape(24.dp)).background(colors.content.copy(alpha = 0.10f)).padding(2.dp)) {
-                ChromeButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", { c.back() }, enabled = s?.canGoBack == true, size = 44.dp)
+                ChromeButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", { c.back() }, enabled = s?.canGoBack == true || c.returnsToOpener(s?.tabId, state), size = 44.dp)
                 if (s?.canGoForward == true) ChromeButton(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", { c.forward() }, size = 44.dp)
             }
             Spacer(Modifier.width(10.dp))

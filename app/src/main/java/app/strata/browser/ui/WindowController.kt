@@ -952,7 +952,30 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     // ---- Page actions ---------------------------------------------------------------------
 
-    fun back() { focusedTabId()?.let { engine.goBack(it) } }
+    /**
+     * Back (toolbar, trackpad swipe, mouse back button): through the page's history, then, on the
+     * first page of a tab a link opened, to the tab that opened it (this one closes), as system Back.
+     */
+    fun back(tabId: String? = focusedTabId()) {
+        val id = tabId ?: return
+        val s = engine.peekSession(id)
+        if (s?.webView?.canGoBack() == true || (s?.webView == null && s?.canGoBack == true)) { engine.goBack(id); return }
+        backToOpener(id)
+    }
+
+    /** The tab is an open tab a link opened, and the tab that opened it is still there. */
+    fun returnsToOpener(tabId: String?, s: SessionState = store.current): Boolean {
+        val tab = s.tab(tabId) ?: return false
+        return customTab == null && tab.kind == TabKind.TEMP && tab.openerId != null && s.tab(tab.openerId) != null
+    }
+
+    private fun backToOpener(tabId: String): Boolean {
+        if (!returnsToOpener(tabId)) return false
+        val opener = store.current.tab(tabId)?.openerId ?: return false
+        close(tabId)
+        select(opener)
+        return true
+    }
     fun forward() { focusedTabId()?.let { engine.goForward(it) } }
     fun reload(bypass: Boolean = false) { focusedTabId()?.let { engine.reload(it, bypass) } }
     fun stop() { focusedTabId()?.let { engine.stop(it) } }
@@ -1015,13 +1038,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             if (customTabStack.size > 1) { closeCustomTabPage(customTabStack.last()); return true }
             return false // the Custom Tab closes
         }
-        val tab = store.current.tab(s.tabId)
-        if (tab?.openerId != null && tab.kind == TabKind.TEMP && store.current.tab(tab.openerId) != null) {
-            val opener = tab.openerId
-            close(tab.id)
-            select(opener)
-            return true
-        }
+        if (backToOpener(s.tabId)) return true
         if (compact) { tabViewer = true; return true }
         return false
     }

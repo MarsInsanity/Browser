@@ -671,8 +671,11 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     }
 
     override fun onSwipeNavigate(session: TabSession, back: Boolean) {
-        if (back) app.engine.goBack(session.tabId) else app.engine.goForward(session.tabId)
+        // Back, as the toolbar's: through the page's history, then to the tab that opened it.
+        if (back) controller.back(session.tabId) else app.engine.goForward(session.tabId)
     }
+
+    override fun returnsToOpener(session: TabSession): Boolean = controller.returnsToOpener(session.tabId)
 
     override fun onElementPicked(session: TabSession, selector: String, host: String) = controller.onElementPicked(selector, host)
 

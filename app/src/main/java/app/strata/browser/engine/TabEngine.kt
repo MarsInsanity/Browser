@@ -79,6 +79,8 @@ interface WindowHost {
         requestAndroidPermissions(permissions) { ok -> onResult(ok || anyGranted()) }
     }
     fun onSwipeNavigate(session: TabSession, back: Boolean)
+    /** Back on the tab's first page returns to the tab that opened it (so a swipe back may start there). */
+    fun returnsToOpener(session: TabSession): Boolean = false
     fun onElementPicked(session: TabSession, selector: String, host: String)
     fun openLinkFromPage(session: TabSession, url: String, background: Boolean)
     /** A page asked to print itself (its own Print button). */
@@ -1684,7 +1686,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private inner class InputBridge(private val s: TabSession) : BrowserWebView.InputListener {
         override fun canSwipeNavigate(back: Boolean): Boolean {
             val wv = s.webView ?: return false
-            return if (back) wv.canGoBack() else wv.canGoForward()
+            // On a link-opened tab's first page, swiping back returns to the tab that opened it.
+            return if (back) wv.canGoBack() || hostFor(s)?.returnsToOpener(s) == true else wv.canGoForward()
         }
 
         override fun onSwipeProgress(progress: Float) {
