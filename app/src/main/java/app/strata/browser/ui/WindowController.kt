@@ -513,6 +513,62 @@ class WindowController(val app: StrataApp, val windowId: String) {
         return true
     }
 
+    /** A page the palette just opened that isn't on screen yet, and when (it takes the keyboard once PageSlot attaches it). */
+    private var pageFocusPending: String? = null
+    private var pageFocusAt = 0L
+
+    /**
+     * After the palette opens or switches to a page, the page takes the keyboard, so typing, Space
+     * and Page Down reach it rather than the palette that just closed. A page that isn't on screen
+     * yet takes it when it is attached ([pageAttached]). A Peek page or another window keeps its own.
+     */
+    fun focusPageAfterPalette(where: OpenIn = OpenIn.CURRENT) {
+        if (where == OpenIn.PEEK || where == OpenIn.NEW_WINDOW) return
+        val id = focusedTabId() ?: return
+        val s = engine.peekSession(id)
+        val v = s?.webView
+        if (v != null && v.isAttachedToWindow && s.hostWindowId == windowId) {
+            pageFocusPending = null
+            focusView(v)
+        } else {
+            pageFocusPending = id
+            pageFocusAt = android.os.SystemClock.uptimeMillis()
+        }
+    }
+
+    /** PageSlot attached [tabId]'s page in this window (reads no snapshot state: PageSlot's update calls it). */
+    fun pageAttached(tabId: String) {
+        if (pageFocusPending != tabId) return
+        pageFocusPending = null
+        // A page that took too long to show (another window had it) no longer takes the keyboard.
+        if (android.os.SystemClock.uptimeMillis() - pageFocusAt > PAGE_FOCUS_MS) return
+        engine.peekSession(tabId)?.webView?.let(::focusView)
+    }
+
+    /** Gives a page the keyboard (tests watch it: Robolectric's WebView never takes focus). */
+    internal var requestPageFocus: (android.view.View) -> Unit = { requestFocusWhenSized(it) }
+
+    private fun focusView(v: android.view.View) {
+        v.post { if (v.isAttachedToWindow) requestPageFocus(v) }
+    }
+
+    /**
+     * Focuses [v], or, if it has no size yet, once a layout gives it one: Android drops a focus
+     * request for a view without a size, and a page can be laid out empty before its first real
+     * layout (PageContainer).
+     */
+    private fun requestFocusWhenSized(v: android.view.View) {
+        if (v.requestFocus() || (v.width > 0 && v.height > 0)) return
+        val until = android.os.SystemClock.uptimeMillis() + PAGE_FOCUS_MS
+        v.addOnLayoutChangeListener(object : android.view.View.OnLayoutChangeListener {
+            override fun onLayoutChange(view: android.view.View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+                if (r <= l || b <= t) return
+                view.removeOnLayoutChangeListener(this)
+                if (view.isAttachedToWindow && android.os.SystemClock.uptimeMillis() < until) view.requestFocus()
+            }
+        })
+    }
+
     /** New-tab palette commit: reuse the empty Start Page tab when there is one. */
     fun openFromNewTab(input: String, where: OpenIn) {
         val sel = store.current.tab(selectedTabId())
@@ -1253,6 +1309,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     companion object {
         val ZOOM_STEPS = listOf(50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300)
+        private const val PAGE_FOCUS_MS = 5_000L
     }
 }
 

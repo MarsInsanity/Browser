@@ -192,6 +192,7 @@ fun PageSlot(c: WindowController, tabId: String, focused: Boolean, modifier: Mod
                         val crashed = session.error is PageError.Crashed
                         if (!crashed && (owner == null || owner == c.windowId || steal)) {
                             c.engine.attach(tabId, frame, host)
+                            c.pageAttached(tabId)
                             if (steal) steal = false
                         }
                     },

@@ -81,6 +81,10 @@ Version = `0.1.<run number>`.
 - `AndroidView(update = …)` re-runs whenever snapshot state read inside it changes. `PageSlot` reads only
   `hostWindowId` and `error` on purpose; `TabEngine.attach` runs under `Snapshot.withoutReadObservation`.
   A crashed page is never recreated automatically more than once a minute (`onRenderProcessGone`).
+- A page the palette opens or switches to takes the keyboard (`WindowController.focusPageAfterPalette`;
+  one not on screen yet gets it from `pageAttached`, which `PageSlot`'s update calls without reading state).
+  Robolectric's WebView never takes focus (`requestFocus` goes to a stub engine) and keeps a zero size:
+  tests watch `WindowController.requestPageFocus` instead.
 - Every WebView needs `onRenderProcessGone` returning true (Reader and sign-in WebViews included),
   otherwise a renderer OOM kill takes the whole app down.
 - Media bars: `TabEngine.nowPlaying` (newest first) shown as one swipeable bar (`NowPlaying`, a pager with
