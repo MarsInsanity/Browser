@@ -1,14 +1,14 @@
 {
-  "reviewedAt": "2026-12-02",
+  "reviewedAt": "2026-12-03",
   "crest": {
     "repo": "crest-browser/Crest",
-    "commit": "91fd47a18c27f7ef1fa7d149502a6d5efd3f91e9",
-    "note": "Reviewed through #1533."
+    "commit": "6645925d304635e55d190258e234cc517066b61a",
+    "note": "Reviewed through #1571."
   },
   "adblock": "0.13.6",
   "ublock": {
-    "gorhill/uBlock": "54cb148b81c3e5300ea5aa412fe44ae9fb7162f2",
-    "uBlockOrigin/uAssets": "56958637d5a10aaee04dbc26871ae323db29dfef",
+    "gorhill/uBlock": "d2f893efc04c2b1b1cdf720f9bade277de0d0288",
+    "uBlockOrigin/uAssets": "0b6e201c06890838c6aa1ce1a92cd1c14f3338a5",
     "resources": 236
   },
   "build": {
@@ -20,7 +20,7 @@
     "compileSdk": 36
   },
   "deferred": [
-    "Compose BOM 2026.04.01+ (Compose UI 1.11+): ComposeUiFlags.isSemanticAutofillEnabled is gone. Turning Compose's semantic autofill off is what lets Bitwarden fill web pages (CLAUDE.md). A replacement has to be checked on a device before updating.",
+    "Compose BOM 2026.04.01+ (Compose UI 1.11+; latest 2026.12.00): ComposeUiFlags.isSemanticAutofillEnabled is gone. Turning Compose's semantic autofill off is what lets Bitwarden fill web pages (CLAUDE.md). A replacement has to be checked on a device before updating.",
     "Compose BOM 2026.08.00+ also needs compileSdk 37 and AGP 9.1+.",
     "AGP 9.x (latest 9.5.3) with Gradle 9.x (latest 9.9.3) is a migration: built-in Kotlin, new DSL defaults, and SDK platform 37 in CI and locally. Do it as its own change."
   ],

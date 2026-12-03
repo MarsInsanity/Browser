@@ -828,7 +828,7 @@ Live preview at top (sidebar + page sample). "On page" rows are shown directly; 
 | Address field | Animate into command palette | **on** | more |
 | Address field | Space accent in command palette | **off** | page |
 | Address field | Super Copy (clean copied links) | **on** | page |
-| Address field | Copy URL button [Mac] | off | page |
+| Address field | Copy URL button (sidebar, top bar and Split View cards; not on phones) | off | page |
 | Folders | Icon Only Folders | **off** | page |
 | Folders | Tint Folder Title | **off** | more |
 | Folders | Always show folder highlights | **off** | more |
@@ -850,6 +850,8 @@ full-screen sidebar reveal, Peek size, Peek open length (240 ms).
 
 Opens from: address field tap / ⌘L ("Open Location"), New Tab (regular: overlay in `newTab` mode; Start
 Page: its own inline field), page palette on iPhone rising from the bar.
+Opening a destination (Return or a picked row) gives keyboard focus to the page it opens or switches to;
+Escape returns focus to the control that opened the palette.
 
 **Rows, in order** (default layout **Sections**; alternative **Blended** = one list of up to 12):
 
@@ -1005,6 +1007,9 @@ source tab (survives tab/Space switches; return to the source tab to continue).
   "Remember the chosen Space for each site" (on) reuses the last Space per domain.
 - Routes for a locked Space are hidden until unlocked ("Unlock these Spaces to see the routes that open in
   them."). A locked destination is substituted for (link opens elsewhere) rather than leaking.
+- **Include internal links** (per route, off): an opted-in route also takes links clicked in pages
+  (verified clicks only) and addresses opened from the palette to its Space, if that Space is unlocked.
+  Peek, Split View and Quick Window openings win over it.
 - On iPhone/iPad a page's `window.open` pop-up opens as a tab (Mac uses a Quick Window).
 - New tabs from links (`target=_blank`): open in background unless "Switch to tabs opened from links"
   (off); Shift inverts.
