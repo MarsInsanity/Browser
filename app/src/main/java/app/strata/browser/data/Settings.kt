@@ -91,6 +91,8 @@ data class AppSettings(
     val dimUnloadedTabs: Boolean = true,
     val addressStyle: AddressStyle = AddressStyle.TWO_LINES,
     val addressFill: Float = 0f,
+    /** A Copy URL button in the sidebar's address field (Appearance › Address field). */
+    val copyUrlButton: Boolean = false,
     val spaceIconStyle: SpaceIconStyle = SpaceIconStyle.ICONS,
     val animateSpacePages: Boolean = true,
     val followSpaceAccent: Boolean = true,
@@ -129,7 +131,7 @@ data class AppSettings(
             spacing = d.spacing, pinLayout = d.pinLayout, stretchPins = d.stretchPins, selectedTabStyle = d.selectedTabStyle,
             selectedTabOpacity = d.selectedTabOpacity, accentOutlineSelected = d.accentOutlineSelected,
             websiteColorsForPins = d.websiteColorsForPins, dimUnloadedTabs = d.dimUnloadedTabs, addressStyle = d.addressStyle,
-            addressFill = d.addressFill, showFolderCounts = d.showFolderCounts,
+            addressFill = d.addressFill, copyUrlButton = d.copyUrlButton, showFolderCounts = d.showFolderCounts,
         )
     }
 }

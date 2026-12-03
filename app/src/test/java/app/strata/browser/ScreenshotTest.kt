@@ -93,6 +93,32 @@ class ScreenshotTest {
     }
 
     @Test
+    fun theCopyUrlButtonCopiesTheAddressTheFieldShows() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val c = seeded()
+        val space = c.currentSpace()
+        val tab = app.store.current.tabsIn(space.id).first { it.url.startsWith("https://en.wikipedia.org") }
+        c.select(tab.id)
+        app.engine.session(tab.id).url = tab.url
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        // Off by default (Appearance › Address field).
+        compose.onAllNodesWithContentDescription("Copy URL").assertCountEquals(0)
+        compose.runOnUiThread { app.settings.update { it.copy(copyUrlButton = true) } }
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/wide-copy-url.png")
+        // A tap copies the address and stays with the button: the field behind it doesn't open the palette.
+        compose.onNodeWithContentDescription("Copy URL").performClick()
+        val clip = app.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+        assertEquals(tab.url, clip?.getItemAt(0)?.text?.toString())
+        assertEquals("Link copied", c.notice?.text)
+        assertEquals(null, c.palette)
+        compose.runOnUiThread { app.settings.update { it.withDefaultAppearance() } }
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("Copy URL").assertCountEquals(0)
+    }
+
+    @Test
     fun wideSidebar() {
         val c = seeded()
         compose.setContent { BrowserScreen(c) }

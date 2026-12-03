@@ -257,6 +257,14 @@ fun AddressField(c: WindowController, modifier: Modifier = Modifier) {
                         Text(path, fontSize = 12.sp, color = colors.contentSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+                // Appearance › Copy URL button: copies the address this field shows (a tap on it
+                // stays with the button, not the field behind it).
+                if (settings.copyUrlButton && s != null) {
+                    ChromeButton(
+                        Icons.Rounded.ContentCopy, "Copy URL", { c.copyLink(tabId = s.tabId) },
+                        Modifier.padding(start = 4.dp).offset(x = 6.dp), tint = colors.contentSecondary, size = 30.dp, iconSize = 16.dp,
+                    )
+                }
             }
         }
         DropdownMenu(menu, { menu = false }) {

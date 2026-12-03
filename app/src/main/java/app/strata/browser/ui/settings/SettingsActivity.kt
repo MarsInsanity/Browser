@@ -478,6 +478,8 @@ private fun Appearance(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Un
         }
         Divider()
         SliderSetting("Color fill", s.addressFill, 0f..1f, 0, "${(s.addressFill * 100).toInt()}%") { v -> set { it.copy(addressFill = v) } }
+        Divider()
+        Toggle("Copy URL button", s.copyUrlButton, subtitle = "Copy the page's address from the sidebar in one tap") { v -> set { it.copy(copyUrlButton = v) } }
     }
     Section("Folders") {
         Toggle("Show folder tab counts", s.showFolderCounts) { v -> set { it.copy(showFolderCounts = v) } }
