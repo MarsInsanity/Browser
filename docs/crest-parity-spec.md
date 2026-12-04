@@ -993,6 +993,10 @@ source tab (survives tab/Space switches; return to the source tab to continue).
   pick another Space; promotes to a tab there) · **…** link menu: Open in New Tab, Copy Link, Share…,
   Download Linked File.
 - In Split View, Peek and promotion follow the focused card.
+- While a Peek is open, the address field shows the Peek's address, and its lock, Copy URL button and
+  Site Controls act on the Peek's page; closing or promoting the Peek gives them back to the tab.
+- Closing a Peek shows the page under it again first; that page takes the keyboard only if the Peek
+  had it. A Peek opened as a tab keeps the keyboard it had.
 - Mac-only: drag a link out into a live Peek, dim page behind Peek, Peek size, Test Peek.
 
 ### 4.5 Quick Window and link routing
