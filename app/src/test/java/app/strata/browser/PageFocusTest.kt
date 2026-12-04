@@ -66,8 +66,57 @@ class PageFocusTest {
 
         // A Peek page or a new window keeps the keyboard to itself.
         focused.clear()
-        compose.runOnUiThread { c.focusPageAfterPalette(OpenIn.PEEK); c.focusPageAfterPalette(OpenIn.NEW_WINDOW) }
+        compose.runOnUiThread { c.focusPage(OpenIn.PEEK); c.focusPage(OpenIn.NEW_WINDOW) }
         compose.waitForIdle()
         assertEquals(emptyList<View>(), focused)
+    }
+
+    @Test
+    fun aPeekThatHadTheKeyboardHandsItBackWhenItCloses() {
+        val activity = compose.activity
+        val app = activity.application as StrataApp
+        val c = activity.controller
+        // Robolectric's WebView never takes focus: stand in for it (what was last asked to focus has it).
+        val focused = mutableListOf<View>()
+        var keyboard: View? = null
+        c.requestPageFocus = { focused += it; keyboard = it }
+        c.pageHasKeyboard = { it === keyboard }
+        val page = { id: String -> app.engine.peekSession(id)?.webView }
+        lateinit var tab: String
+        compose.runOnUiThread {
+            tab = app.store.openTab(c.currentSpace().id, "https://example.com/", TabKind.TEMP).id
+            c.select(tab)
+        }
+        compose.waitForIdle()
+        assertNotNull(page(tab))
+        fun peek(): View {
+            compose.runOnUiThread { c.peekUrl("https://example.net/", app.engine.session(tab)) }
+            compose.waitForIdle()
+            return c.peek!!.session.webView!!
+        }
+
+        // Typing in a Peek, then Escape: the page under it has the keyboard again.
+        keyboard = peek()
+        compose.runOnUiThread { c.closePeek() }
+        compose.waitForIdle()
+        assertNull(c.peek)
+        assertEquals(listOf(page(tab)), focused)
+
+        // A Peek that never had it leaves the keyboard where it was.
+        focused.clear()
+        peek()
+        compose.runOnUiThread { c.closePeek() }
+        compose.waitForIdle()
+        assertEquals(emptyList<View>(), focused)
+
+        // Opened as a tab, the Peek's page keeps the keyboard it had.
+        val peeked = peek()
+        keyboard = peeked
+        compose.runOnUiThread { c.promotePeek() }
+        compose.waitForIdle()
+        val promoted = c.selectedTabId()!!
+        assertEquals("https://example.net/", app.store.current.tab(promoted)?.url)
+        assertEquals(listOf(peeked), focused)
+        assertEquals(page(promoted), peeked)
     }
 }

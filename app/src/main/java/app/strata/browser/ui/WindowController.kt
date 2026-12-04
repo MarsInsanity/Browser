@@ -518,11 +518,12 @@ class WindowController(val app: StrataApp, val windowId: String) {
     private var pageFocusAt = 0L
 
     /**
-     * After the palette opens or switches to a page, the page takes the keyboard, so typing, Space
-     * and Page Down reach it rather than the palette that just closed. A page that isn't on screen
-     * yet takes it when it is attached ([pageAttached]). A Peek page or another window keeps its own.
+     * Gives the focused page the keyboard, so typing, Space and Page Down reach it: after the palette
+     * opens or switches to a page, and after a Peek that had the keyboard closes or becomes a tab.
+     * A page that isn't on screen yet takes it when it is attached ([pageAttached]). [where]: a page
+     * opened as a Peek or in another window keeps the keyboard there.
      */
-    fun focusPageAfterPalette(where: OpenIn = OpenIn.CURRENT) {
+    fun focusPage(where: OpenIn = OpenIn.CURRENT) {
         if (where == OpenIn.PEEK || where == OpenIn.NEW_WINDOW) return
         val id = focusedTabId() ?: return
         val s = engine.peekSession(id)
@@ -547,6 +548,9 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     /** Gives a page the keyboard (tests watch it: Robolectric's WebView never takes focus). */
     internal var requestPageFocus: (android.view.View) -> Unit = { requestFocusWhenSized(it) }
+
+    /** Whether a page has the keyboard (tests stand in for it, as for [requestPageFocus]). */
+    internal var pageHasKeyboard: (android.view.View) -> Boolean = { it.hasFocus() }
 
     private fun focusView(v: android.view.View) {
         v.post { if (v.isAttachedToWindow) requestPageFocus(v) }
@@ -614,18 +618,26 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     fun closePeek() {
-        peek?.let { engine.discardPeek(it.session.tabId) }
+        val p = peek ?: return
+        // A Peek that had the keyboard hands it back to the page under it (Escape, then Space scrolls
+        // that page), not to whatever view Android picks when the Peek's page goes.
+        val hadKeyboard = p.session.webView?.let(pageHasKeyboard) == true
+        engine.discardPeek(p.session.tabId)
         peek = null
+        if (hadKeyboard) focusPage()
     }
 
     fun promotePeek(spaceId: String? = null) {
         val p = peek ?: return
+        val hadKeyboard = p.session.webView?.let(pageHasKeyboard) == true
         val id = engine.promotePeek(p.session.tabId, spaceId ?: p.spaceId)
         peek = null
         if (id != null) {
             val tab = store.current.tab(id)
             if (tab != null && tab.spaceId != currentSpace().id) switchSpace(tab.spaceId)
             select(id)
+            // Moved into the page area as a tab, the page keeps the keyboard it had in the Peek.
+            if (hadKeyboard) focusPage()
         }
     }
 

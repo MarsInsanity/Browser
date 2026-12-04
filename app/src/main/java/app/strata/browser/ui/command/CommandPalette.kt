@@ -343,7 +343,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
         }
         // The page opened or switched to takes the keyboard (Space scrolls it, typing reaches it).
         val opensPage = item is PaletteItem.Open || item is PaletteItem.Search || item is PaletteItem.SwitchTab || item is PaletteItem.FromHistory
-        if (opensPage) c.focusPageAfterPalette(where)
+        if (opensPage) c.focusPage(where)
     }
 
     fun submit(where: OpenIn) {
@@ -351,7 +351,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
             val url = Urls.fixup(completion, c.searchTemplate(space))
             c.palette = null
             if (mode == PaletteMode.NEW_TAB) c.openFromNewTab(url, where) else c.open(url, where)
-            c.focusPageAfterPalette(where)
+            c.focusPage(where)
             return
         }
         val item = flat.getOrNull(selectedIndex) ?: return
