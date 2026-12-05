@@ -1,14 +1,14 @@
 {
-  "reviewedAt": "2026-12-04",
+  "reviewedAt": "2026-12-05",
   "crest": {
     "repo": "crest-browser/Crest",
-    "commit": "d67ca337759b0f9f690ae6bd1626050459f2a0d4",
-    "note": "Reviewed through #1590 and the 0.12.0 release notes."
+    "commit": "bfa83ed1bf2ca33fc69fc0c5221f5d9fcac9133a",
+    "note": "Reviewed through #1593 (#1592 and #1593 are release-pipeline changes only) and the 0.12.0 release notes."
   },
   "adblock": "0.13.6",
   "ublock": {
-    "gorhill/uBlock": "fdca595c268830f8c71f0f33c064864adfda44ed",
-    "uBlockOrigin/uAssets": "7b4d7fd64930a3141718526d4daf73099b2b3d06",
+    "gorhill/uBlock": "9dfd19a70578101458cd8e550376319f83eccb99",
+    "uBlockOrigin/uAssets": "edf3cc0499a45c9acff119adea7a3d6a4814fcc6",
     "resources": 236
   },
   "build": {
