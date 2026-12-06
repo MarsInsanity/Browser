@@ -273,6 +273,13 @@ history = union of members, newest first. Never written in private browsing. His
 All, Today, Past Week, Past Month; grouped by time sections; search field "Search History…";
 "Clear History" (confirmation dialog; in a group it says it clears for all members).
 
+**Time sections** (`UtilityTimeSection`, shared by History, Archive, Downloads and the Library): Today,
+Yesterday, each earlier day of the past week by its weekday's name ("Thursday"), Last Week (7–13 days),
+"{n} weeks ago" (2–5 weeks), then calendar months ("October"). Days count by the local calendar; a time
+ahead of the clock is Today. Each running head sets a caption beside it in small caps: the day ("Dec 3"),
+the day its week began, or the month's year. The head is its own row, inset in line with the rows' icons,
+with a day's room above it.
+
 ### 1.11 Space templates (defaults for new Spaces)
 
 | Template | Name | Symbol | Look | Search | Suggestions | Cleanup | Blocking | Retention | Passwords | Starting tabs |
@@ -851,7 +858,11 @@ full-screen sidebar reveal, Peek size, Peek open length (240 ms).
 Opens from: address field tap / ⌘L ("Open Location"), New Tab (regular: overlay in `newTab` mode; Start
 Page: its own inline field), page palette on iPhone rising from the bar.
 Opening a destination (Return or a picked row) gives keyboard focus to the page it opens or switches to;
-Escape returns focus to the control that opened the palette.
+Escape returns focus to the control that opened the palette. A pick that can't be opened (the core
+refuses it, or the palette no longer speaks for what its window shows) shows "Couldn't open that" in the
+notice capsule of the palette's own window and is logged without what was typed (#1647); rows from an
+earlier answer and picks made mid-composition stay silent. The Start Page's field loads its pick in that
+Start Page when it is in the field's own window and Space (#1642).
 
 **Rows, in order** (default layout **Sections**; alternative **Blended** = one list of up to 12):
 
@@ -1099,8 +1110,13 @@ Up/Down, New Sub-Space, Make Sub-Space of ▸, Separate from "Primary"…, Lock 
 
 ### 4.11 Site Controls and per-site permissions
 
-Opened from the Page Actions "…" (iPhone: sheet, half then full height; iPad wide: popover). Opens
-automatically when a site requests a permission and closes after answering unless the user opened it.
+Opened from the Page Actions "…" (iPhone: sheet, half then full height; iPad wide: popover). On the Mac
+it opens automatically when a site requests a permission and closes after answering unless the user
+opened it. On iPhone and iPad the request waits at the top of page actions without opening them, and the
+page actions button wears the warning mark until they are opened and the request answered; closing them
+over the request dismisses it. On Windows/Linux a panel too tall for the room below its button shrinks
+to that room and scrolls, staying on its top edge, and its arrow points at the button with the sidebar on
+either side.
 
 Root, top to bottom:
 1. **Header**: favicon, site host/title, connection security.
@@ -1255,11 +1271,21 @@ Downloads with a search toolbar morphing from the address field) and as sheets o
 | Downloads | "Search Downloads…" | "No Downloads" / "Downloads from this Space appear here." | All, In Progress, Finished, Needs Attention |
 
 No-results copy: "No archived tabs in this Space match "{query}"." (same pattern for history/downloads).
-Rows grouped by time sections. Downloads: progress, destination, failures, blocked automatic downloads,
+Rows grouped by time sections (§1.10). Downloads: progress, destination, failures, blocked automatic downloads,
 risk confirmation for unsafe files; actions Open / Quick Look / Share… / Save to Files… (Android: open
 with intent, share, save via SAF); new-download badge on Archive/Page Actions buttons; per-Space download
 folder + "Ask where to save each download"; "Removing download records doesn't delete the files."
 Uploads: Photos, camera, Files (Android: `onShowFileChooser`).
+
+**Library** (Crest 0.12+, #1645, #1658, #1660, #1661): one place for a Space's archived tabs, history and
+downloads on one timeline (views All, History, Archive, Downloads), in rows or in a grid that previews
+each file (the choice is device-wide), under the time sections of §1.10 with the date beside each row.
+It opens in place of the Space's tabs from the Library button in the Space switcher's outer corner.
+New finished downloads pile up on that button in place of its icon (a click opens the top file; resting
+on it lists recent downloads above it); its badge counts what the pile doesn't show and is ringed with
+progress while files transfer. Files lift out of the pile, the list and the Library to be dropped
+anywhere. Switching views keeps the old rows until a loading delay passes, then shows the loading
+shimmer down the list (a spinner under Reduce Motion / Reduce Transparency).
 
 ### 4.15 Media and tab status
 
@@ -1274,7 +1300,13 @@ Uploads: Photos, camera, Files (Android: `onShowFileChooser`).
 
 - Switch Spaces: tap picker, swipe picker/pager, ⌥⌘←/→, ⌃1–9. Switching changes the whole context
   (visible tabs, palette results, credentials, permissions, process pool). Address field contents
-  pop out/in (§2.1 motion) and pages slide.
+  pop out/in (§2.1 motion) and pages slide. Choosing a Space slides at once; choices made during a slide
+  keep sliding, and the window's colours, address field and sidebar controls change with the slide.
+- **Space manager** (#1645, #1661): a full-window place laying every Space out as a card, opened from the
+  Library, from Settings' Spaces row or with ⌥⌘S. Its bar holds the pace of the card slide and crossfade,
+  New Space and Done. Dragging a card reorders Spaces, joins a group or pulls a Sub-Space out (asking
+  first); tabs, pins and folders drag between cards with the sidebar's own drag, keeping their order.
+  Each card's foot: trash, a gear for the Space's settings, and the Settings Space menu.
 - Move a tab to another Space: menu or drag onto picker; it loads in the destination profile (no cookies
   move). "Follow tabs moved to another Space" (on) makes the window follow.
 - Lock behavior: §1.5. Relock when app goes to background. Locked Spaces show only their name to other
