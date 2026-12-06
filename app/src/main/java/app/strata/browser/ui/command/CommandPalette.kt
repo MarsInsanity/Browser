@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -80,6 +81,7 @@ import app.strata.browser.data.HistoryItem
 import app.strata.browser.model.Space
 import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
+import app.strata.browser.ui.Notice
 import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.Utility
@@ -310,7 +312,9 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
     }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
-    val sections = remember(query, history, suggestions, c.store.current) {
+    // The rows follow the tabs and Spaces while the palette is open (one closed in another window leaves them).
+    val session by c.store.state.collectAsState()
+    val sections = remember(query, history, suggestions, session) {
         if (mode == PaletteMode.EDIT && !typedSinceOpen) buildSections(c, "", history, emptyList()) else buildSections(c, query, history, suggestions)
     }
     val flat = sections.flatMap { it.items }
@@ -318,6 +322,16 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
 
     fun run(item: PaletteItem, where: OpenIn) {
         c.palette = null
+        // A tab or Space that went away before the list caught up can't be opened: say so rather than do nothing.
+        val gone = when (item) {
+            is PaletteItem.SwitchTab -> c.store.current.tab(item.tab.id) == null
+            is PaletteItem.SpaceItem -> c.store.current.space(item.space.id) == null
+            else -> false
+        }
+        if (gone) {
+            c.notice = Notice("Couldn't open that")
+            return
+        }
         val newTab = mode == PaletteMode.NEW_TAB
         when (item) {
             is PaletteItem.Open -> if (newTab) c.openFromNewTab(item.url, where) else c.open(item.url, where)
