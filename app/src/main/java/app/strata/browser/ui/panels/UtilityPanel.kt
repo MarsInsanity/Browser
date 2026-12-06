@@ -41,6 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -138,17 +140,6 @@ private fun EmptyState(title: String, body: String) {
     }
 }
 
-private fun timeSection(t: Long): String {
-    val now = System.currentTimeMillis()
-    return when {
-        DateUtils.isToday(t) -> "Today"
-        DateUtils.isToday(t + DateUtils.DAY_IN_MILLIS) -> "Yesterday"
-        now - t < 7 * DateUtils.DAY_IN_MILLIS -> "Past Week"
-        now - t < 30 * DateUtils.DAY_IN_MILLIS -> "Past Month"
-        else -> "Older"
-    }
-}
-
 @Composable
 private fun ArchiveList(c: WindowController, query: String) {
     val space = c.currentSpace()
@@ -162,12 +153,13 @@ private fun ArchiveList(c: WindowController, query: String) {
         return
     }
     LazyColumn(Modifier.fillMaxSize()) {
+        val headings = TimeSections()
         var last: String? = null
         for (item in items) {
-            val section = timeSection(item.closedAt)
-            if (section != last) {
-                last = section
-                item(key = "h:$section") { Header(section) }
+            val section = headings.of(item.closedAt)
+            if (section.id != last) {
+                last = section.id
+                item(key = "h:${section.id}") { TimeHeader(section) }
             }
             item(key = item.id) {
                 Row2(item.url, item.title.ifBlank { item.url }, DateUtils.getRelativeTimeSpanString(item.closedAt).toString(),
@@ -204,12 +196,13 @@ private fun HistoryList(c: WindowController, query: String) {
         return
     }
     LazyColumn(Modifier.fillMaxSize()) {
+        val headings = TimeSections()
         var last: String? = null
         for (item in items) {
-            val section = timeSection(item.lastVisit)
-            if (section != last && query.isBlank()) {
-                last = section
-                item(key = "h:$section") { Header(section) }
+            val section = headings.of(item.lastVisit)
+            if (section.id != last && query.isBlank()) {
+                last = section.id
+                item(key = "h:${section.id}") { TimeHeader(section) }
             }
             item(key = item.id) {
                 Row2(item.url, item.title.ifBlank { item.url }, Urls.displayHost(item.url),
@@ -249,36 +242,45 @@ private fun DownloadList(c: WindowController, query: String) {
         return
     }
     val colors = LocalSpaceColors.current
+    val headings = TimeSections()
     LazyColumn(Modifier.fillMaxSize()) {
-        items(filtered, key = { it.id }) { d ->
-            val running = d.status == DownloadManager.STATUS_RUNNING || d.status == DownloadManager.STATUS_PENDING || d.status == DownloadManager.STATUS_PAUSED
-            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).clip(RoundedCornerShape(12.dp)).browserClickable({
-                if (d.status == DownloadManager.STATUS_SUCCESSFUL) {
-                    c.app.downloads.uriFor(d.id)?.let { uri ->
-                        runCatching {
-                            c.activity?.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, d.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                        }.onFailure { c.toast("No app can open this file") }
-                    }
-                }
-            }).padding(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (d.status == DownloadManager.STATUS_FAILED) Icons.Rounded.ErrorOutline else Icons.Rounded.InsertDriveFile, null, Modifier.size(20.dp), tint = colors.contentSecondary)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(d.title, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val status = when (d.status) {
-                            DownloadManager.STATUS_SUCCESSFUL -> Formatter.formatShortFileSize(c.app, d.total)
-                            DownloadManager.STATUS_FAILED -> "Failed"
-                            DownloadManager.STATUS_PAUSED -> "Paused"
-                            else -> if (d.total > 0) "${Formatter.formatShortFileSize(c.app, d.downloaded)} of ${Formatter.formatShortFileSize(c.app, d.total)}" else "Starting…"
+        var last: String? = null
+        for (d in filtered) {
+            val section = headings.of(d.time)
+            if (section.id != last) {
+                last = section.id
+                item(key = "h:${section.id}") { TimeHeader(section) }
+            }
+            item(key = d.id) {
+                val running = d.status == DownloadManager.STATUS_RUNNING || d.status == DownloadManager.STATUS_PENDING || d.status == DownloadManager.STATUS_PAUSED
+                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).clip(RoundedCornerShape(12.dp)).browserClickable({
+                    if (d.status == DownloadManager.STATUS_SUCCESSFUL) {
+                        c.app.downloads.uriFor(d.id)?.let { uri ->
+                            runCatching {
+                                c.activity?.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, d.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                            }.onFailure { c.toast("No app can open this file") }
                         }
-                        Text(status, fontSize = 12.sp, color = colors.contentSecondary)
                     }
-                    ChromeButton(Icons.Rounded.Close, "Remove", { c.app.downloads.remove(d.id, deleteFile = running) }, size = 32.dp, iconSize = 14.dp)
-                }
-                if (running && d.total > 0) {
-                    Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(progress = { d.downloaded / d.total.toFloat() }, Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.content.copy(alpha = 0.15f))
+                }).padding(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (d.status == DownloadManager.STATUS_FAILED) Icons.Rounded.ErrorOutline else Icons.Rounded.InsertDriveFile, null, Modifier.size(20.dp), tint = colors.contentSecondary)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(d.title, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val status = when (d.status) {
+                                DownloadManager.STATUS_SUCCESSFUL -> Formatter.formatShortFileSize(c.app, d.total)
+                                DownloadManager.STATUS_FAILED -> "Failed"
+                                DownloadManager.STATUS_PAUSED -> "Paused"
+                                else -> if (d.total > 0) "${Formatter.formatShortFileSize(c.app, d.downloaded)} of ${Formatter.formatShortFileSize(c.app, d.total)}" else "Starting…"
+                            }
+                            Text(status, fontSize = 12.sp, color = colors.contentSecondary)
+                        }
+                        ChromeButton(Icons.Rounded.Close, "Remove", { c.app.downloads.remove(d.id, deleteFile = running) }, size = 32.dp, iconSize = 14.dp)
+                    }
+                    if (running && d.total > 0) {
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(progress = { d.downloaded / d.total.toFloat() }, Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.content.copy(alpha = 0.15f))
+                    }
                 }
             }
         }
@@ -302,10 +304,19 @@ private fun ClearAction(text: String, onClick: () -> Unit) {
     }
 }
 
+/** A time section's running head: its name, and its date beside it in small caps, in line with the rows' icons. */
 @Composable
-private fun Header(text: String) {
-    Text(text.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp,
-        color = LocalSpaceColors.current.contentSecondary, modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 4.dp))
+private fun TimeHeader(heading: TimeHeading) {
+    val colors = LocalSpaceColors.current
+    Row(
+        Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 4.dp).semantics(mergeDescendants = true) { heading() },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(heading.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.content, maxLines = 1,
+            modifier = Modifier.alignByBaseline())
+        Text(heading.caption.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp,
+            color = colors.contentSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.alignByBaseline())
+    }
 }
 
 @Composable

@@ -12,6 +12,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -40,6 +43,7 @@ import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.Utility
+import app.strata.browser.ui.panels.TimeSections
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -116,6 +120,43 @@ class ScreenshotTest {
         compose.runOnUiThread { app.settings.update { it.withDefaultAppearance() } }
         compose.waitForIdle()
         compose.onAllNodesWithContentDescription("Copy URL").assertCountEquals(0)
+    }
+
+    @Test
+    fun historyIsHeadedByDayWithTheDateBesideIt() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val c = seeded()
+        val space = c.currentSpace()
+        val now = System.currentTimeMillis()
+        val day = 86_400_000L
+        val visits = listOf(
+            Triple("https://developer.android.com/develop/ui/compose", "Jetpack Compose | Android Developers", 0L),
+            Triple("https://kotlinlang.org/docs/coroutines-overview.html", "Coroutines | Kotlin Documentation", 0L),
+            Triple("https://www.theverge.com", "The Verge", 1L),
+            Triple("https://docs.rs/adblock", "adblock — Rust", 3L),
+            Triple("https://www.alltrails.com/trail/us/california", "Best trails in California", 9L),
+            Triple("https://www.booking.com", "Cabin booking", 23L),
+            Triple("https://en.wikipedia.org/wiki/Android", "Android — Wikipedia", 70L),
+        )
+        visits.forEach { (url, title, _) -> app.history.recordVisit(space.storageId, url, title) }
+        app.history.awaitWrites()
+        visits.forEachIndexed { i, (url, _, daysAgo) ->
+            app.history.writableDatabase.execSQL("UPDATE history SET last_visit=? WHERE storage_id=? AND url=?",
+                arrayOf<Any>(now - daysAgo * day - i * 60_000L, space.storageId, url))
+        }
+        c.utility = Utility.HISTORY
+        compose.setContent { BrowserScreen(c) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("The Verge", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onRoot().captureRoboImage("screenshots/wide-history-days.png")
+        // Today, Yesterday, a weekday's name, Last Week, weeks ago, then the month; each heading once.
+        val titles = listOf(0L, 1L, 3L, 9L, 23L, 70L).map { TimeSections.of(now - it * day).title }
+        assertEquals(listOf("Today", "Yesterday"), titles.take(2))
+        assertEquals(listOf("Last Week", "3 weeks ago"), titles.subList(3, 5))
+        val list = compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("The Verge")))
+        for (title in titles) {
+            list.performScrollToNode(hasText(title))
+            compose.onAllNodesWithText(title, useUnmergedTree = true).assertCountEquals(1)
+        }
     }
 
     @Test

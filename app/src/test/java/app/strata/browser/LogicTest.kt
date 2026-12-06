@@ -545,4 +545,29 @@ class LogicTest {
         assertEquals(app.strata.browser.util.AppIcons.Choice.COLORFUL, icons.current(ctx))
         assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, state(app.strata.browser.util.AppIcons.Choice.MATERIAL_YOU))
     }
+
+    @Test
+    fun historyArchiveAndDownloadsAreHeadedByDayThenWeekThenMonth() {
+        // Saturday 5 December 2026, 9:30 in New York.
+        val zone = java.time.ZoneId.of("America/New_York")
+        val now = java.time.ZonedDateTime.of(2026, 12, 5, 9, 30, 0, 0, zone).toInstant().toEpochMilli()
+        fun at(year: Int, month: Int, day: Int, hour: Int = 12) =
+            java.time.ZonedDateTime.of(year, month, day, hour, 0, 0, 0, zone).toInstant().toEpochMilli()
+        fun heading(t: Long) = app.strata.browser.ui.panels.TimeSections.of(t, now, zone, java.util.Locale.US)
+            .let { listOf(it.id, it.title, it.caption) }
+        assertEquals(listOf("day-2026-12-05", "Today", "Dec 5"), heading(at(2026, 12, 5, 0)))
+        assertEquals("a time ahead of the clock is today", "Today", heading(now + 3_600_000L)[1])
+        assertEquals(listOf("day-2026-12-04", "Yesterday", "Dec 4"), heading(at(2026, 12, 4, 23)))
+        // The rest of the past week by each day's name.
+        assertEquals(listOf("day-2026-12-03", "Thursday", "Dec 3"), heading(at(2026, 12, 3)))
+        assertEquals(listOf("day-2026-11-29", "Sunday", "Nov 29"), heading(at(2026, 11, 29, 0)))
+        // Then whole weeks, captioned with the day they began.
+        assertEquals(listOf("week-1", "Last Week", "Nov 28"), heading(at(2026, 11, 28, 23)))
+        assertEquals(listOf("week-1", "Last Week", "Nov 28"), heading(at(2026, 11, 22)))
+        assertEquals(listOf("week-2", "2 weeks ago", "Nov 21"), heading(at(2026, 11, 21)))
+        assertEquals(listOf("week-5", "5 weeks ago", "Oct 31"), heading(at(2026, 10, 25)))
+        // Six weeks back and older: the month, with its year.
+        assertEquals(listOf("month-2026-10", "October", "2026"), heading(at(2026, 10, 24)))
+        assertEquals(listOf("month-2025-12", "December", "2025"), heading(at(2025, 12, 31)))
+    }
 }
