@@ -12,6 +12,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -687,6 +689,21 @@ class ScreenshotTest {
         c.siteControls = true
         compose.setContent { BrowserScreen(c) }
         compose.onRoot().captureRoboImage("screenshots/wide-site-controls.png")
+        // The top actions are symbols: a hold shows the name for a moment, a tap still acts.
+        compose.onAllNodesWithText("Copy Link").assertCountEquals(0)
+        compose.onNode(hasContentDescription("Copy Link") and hasClickAction()).performTouchInput { longClick() }
+        compose.onNodeWithText("Copy Link").assertExists()
+        compose.onRoot().captureRoboImage("screenshots/wide-site-controls-tip.png")
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Copy Link").assertCountEquals(0)
+        compose.mainClock.autoAdvance = true
+        assertEquals("a hold only names the tile", null, c.notice)
+        assertEquals(true, c.siteControls)
+        compose.onNode(hasContentDescription("Copy Link") and hasClickAction()).performClick()
+        compose.waitForIdle()
+        assertEquals("Link copied", c.notice?.text)
     }
 
     private fun selectTheVerge(c: WindowController): app.strata.browser.engine.TabSession {

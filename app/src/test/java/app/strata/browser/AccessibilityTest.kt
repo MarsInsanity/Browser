@@ -350,11 +350,11 @@ class AccessibilityTest {
             compose.onNodeWithText(text).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
             return layouts.single()
         }
-        // The 46dp rows cut a wrapped label's second line off; the quarter-width tiles cut theirs to "Copy Li…".
+        // The 46dp rows cut a wrapped label's second line off.
         org.junit.Assert.assertFalse(layout("Clear Cookies and Site Data").didOverflowHeight)
         org.junit.Assert.assertFalse(layout("Translate Page (Google Translate)").didOverflowHeight)
-        val tile = layout("Copy Link")
-        org.junit.Assert.assertFalse(tile.isLineEllipsized(tile.lineCount - 1))
+        // The top actions show only their symbols: their names are read whole, not cut to "Copy Li…".
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Copy Link") and androidx.compose.ui.test.hasClickAction()).assertExists()
     }
 
     @Test
