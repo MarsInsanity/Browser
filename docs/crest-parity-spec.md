@@ -862,7 +862,12 @@ Escape returns focus to the control that opened the palette. A pick that can't b
 refuses it, or the palette no longer speaks for what its window shows) shows "Couldn't open that" in the
 notice capsule of the palette's own window and is logged without what was typed (#1647); rows from an
 earlier answer and picks made mid-composition stay silent. The Start Page's field loads its pick in that
-Start Page when it is in the field's own window and Space (#1642).
+Start Page when it is in the field's own window and Space (#1642), and the tab takes the address at once
+so the page shows loading straight away (#1675). While the palette is open with nothing typed, Recent Tabs
+follow tabs closed, opened or renamed elsewhere; the highlighted row stays on its tab, or moves to the row
+now in its place (#1723). Keys typed right after ⌘T / New Tab are held and handed to the field in order, a
+waiting Return survives row refreshes, and a pick for a gone tab or Space, or a locked Space, says it
+couldn't open (#1761).
 
 **Rows, in order** (default layout **Sections**; alternative **Blended** = one list of up to 12):
 
@@ -1021,7 +1026,9 @@ source tab (survives tab/Space switches; return to the source tab to continue).
   inactivity past the auto-archive time files it in Archive (reason Quick Window, `timer` symbol).
   "Remember the chosen Space for each site" (on) reuses the last Space per domain.
 - Routes for a locked Space are hidden until unlocked ("Unlock these Spaces to see the routes that open in
-  them."). A locked destination is substituted for (link opens elsewhere) rather than leaking.
+  them."). A locked destination is substituted for (link opens elsewhere) rather than leaking. On iPhone
+  and iPad the notice capsule says so: "This link's Space is locked, so it opened here", or "Couldn't
+  open this link because every Space is locked" (nothing is unlocked for the link).
 - **Include internal links** (per route, off): an opted-in route also takes links clicked in pages
   (verified clicks only) and addresses opened from the palette to its Space, if that Space is unlocked.
   Peek, Split View and Quick Window openings win over it.
@@ -1066,7 +1073,11 @@ source tab (survives tab/Space switches; return to the source tab to continue).
   bottom; optionally inside the current folder. iPad: opens the overlay palette (or focuses the Start Page
   field). iPhone: presents the page with the address field focused.
 - Closing a current tab (× / ⌘W / Close Tab) archives it; pinned/saved tabs unload (–) and per close
-  policy resume last location or return home; Archive Tab (⌘E) archives explicitly.
+  policy resume last location or return home; Archive Tab (⌘E) archives explicitly. The tab shown next
+  is never one hidden in a collapsed folder or a collapsed Saved section (#1621); explicit return
+  targets (the opener) and split cards keep their rule.
+- New tabs a page opens (Cmd/Ctrl-click, middle-click, `target=_blank`) go where **Open new tabs at**
+  says, keeping the Space, the selection and the opener Back returns to (#1632).
 - **Clear** (divider button / ⇧⌘K / "Clear Other Tabs"): archives every current tab except the shown one
   and its split partners; **Clear All Tabs** (⌥⇧⌘K, Space "…" menu) archives all current tabs. Pinned and
   saved stay. Undoable.
@@ -1118,16 +1129,17 @@ over the request dismisses it. On Windows/Linux a panel too tall for the room be
 to that room and scrolls, staying on its top edge, and its arrow points at the button with the sidebar on
 either side.
 
-Root, top to bottom:
+Root, top to bottom, with no section titles and one even gap between every card and tile (#1669, #1677):
 1. **Header**: favicon, site host/title, connection security.
 2. **Top actions**: 1–4 tiles the user picks (drag to edit); default **Copy Link, Share, Pin Tab, Find in
-   Page**.
+   Page**. A tile shows only its symbol (touch: 56 pt tall, 22 pt glyph; Mac 44/18); its name and keys
+   are its help tip and its accessibility label. A tile whose state is on wears the accent.
 3. **Waiting item** (pending permission request / blocked pop-up: Allow / Block).
 4. [Mac] Extensions.
-5. **Ads and trackers** card: shield (filled accent when blocking), "Blocked on {host}" / "Allowed on
-   {host}", switch that toggles blocking for the site (reloads), chips for the level and kinds blocked
-   (Ads, Trackers, Scams, Cookie notices, Annoyances, "Hidden by you"); chevron opens the Ads and
-   Trackers page.
+5. **Ads and trackers**: one wide toggle tile (shield, "Blocked on {host}" / "Allowed on {host}", the
+   switch toggles blocking for the site and reloads) with a chevron for the Ads and Trackers page (level,
+   kinds blocked: Ads, Trackers, Scams, Cookie notices, Annoyances, "Hidden by you"). [Mac] Every
+   extension acting on the page in a grid, four to a row, reordered by dragging (order kept).
 6. **Toggles** (3-column tiles on phone): **Reader** (On/Off), **Translate** (target language / Off /
    "Off while Reader is on"), **Desktop Site** (mobile).
 7. **Zoom** row: − / percentage (tap = Actual Size) / +.
@@ -1280,7 +1292,10 @@ Uploads: Photos, camera, Files (Android: `onShowFileChooser`).
 **Library** (Crest 0.12+, #1645, #1658, #1660, #1661): one place for a Space's archived tabs, history and
 downloads on one timeline (views All, History, Archive, Downloads), in rows or in a grid that previews
 each file (the choice is device-wide), under the time sections of §1.10 with the date beside each row.
-It opens in place of the Space's tabs from the Library button in the Space switcher's outer corner.
+It opens in place of the Space's tabs from the Library button in the Space switcher's outer corner. On
+iPad (and the open Duo) the Library button turns the sidebar into the Library (Settings at the top, a row
+for All / History / Archive / Downloads, one timeline below); on iPhone it is a sheet, and one Library
+button replaces the separate Archive and Downloads buttons; holding it lists the views (#1659).
 New finished downloads pile up on that button in place of its icon (a click opens the top file; resting
 on it lists recent downloads above it); its badge counts what the pile doesn't show and is ringed with
 progress while files transfer. Files lift out of the pile, the list and the Library to be dropped
