@@ -1078,6 +1078,10 @@ source tab (survives tab/Space switches; return to the source tab to continue).
   targets (the opener) and split cards keep their rule.
 - New tabs a page opens (Cmd/Ctrl-click, middle-click, `target=_blank`) go where **Open new tabs at**
   says, keeping the Space, the selection and the opener Back returns to (#1632).
+- While the new-tab palette or a Start Page with no page behind it shows, a page is built ahead for the
+  shown Space's profile, so the next page opened there skips the engine's process launch (#1777); it is
+  let go in the background, on low memory and when the profile's data is erased. A Start Page pick starts
+  its load before the window lays out the page that replaces it (#1776).
 - **Clear** (divider button / ⇧⌘K / "Clear Other Tabs"): archives every current tab except the shown one
   and its split partners; **Clear All Tabs** (⌥⇧⌘K, Space "…" menu) archives all current tabs. Pinned and
   saved stay. Undoable.

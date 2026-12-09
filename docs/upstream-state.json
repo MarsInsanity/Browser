@@ -1,14 +1,14 @@
 {
-  "reviewedAt": "2026-12-08",
+  "reviewedAt": "2026-12-09",
   "crest": {
     "repo": "crest-browser/Crest",
-    "commit": "5ab063983da02463a580a208aac5e6d99f97a3c1",
-    "note": "Reviewed through #1761 (the Library, the Space manager and the download pile are pending in PARITY.md) and the 0.12.0 release notes."
+    "commit": "0378e8e328a8f8f6c25d754ee36312c494567f5b",
+    "note": "Reviewed through #1781 (the Library, the Space manager and the download pile are pending in PARITY.md) and the 0.12.0 release notes."
   },
   "adblock": "0.13.6",
   "ublock": {
-    "gorhill/uBlock": "d940598b88727591e36392ce9840294066ef062a",
-    "uBlockOrigin/uAssets": "f55aaaec744b6eb75bbb3ec2195f6da2a9f0f1f0",
+    "gorhill/uBlock": "d68bab052e417af44d656f99a4aff862efcf91b2",
+    "uBlockOrigin/uAssets": "6fcb5e55613a7b21a8770d63bb78307f9e97074f",
     "resources": 236
   },
   "build": {
