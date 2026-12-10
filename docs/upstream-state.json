@@ -1,20 +1,20 @@
 {
-  "reviewedAt": "2026-12-09",
+  "reviewedAt": "2026-12-10",
   "crest": {
     "repo": "crest-browser/Crest",
-    "commit": "0378e8e328a8f8f6c25d754ee36312c494567f5b",
-    "note": "Reviewed through #1781 (the Library, the Space manager and the download pile are pending in PARITY.md) and the 0.12.0 release notes."
+    "commit": "84e793c66147b247a1e78b63a3f6f21e9532abef",
+    "note": "Reviewed through #1803 (the Library, the Space manager and the download pile are pending in PARITY.md) and the 0.12.0 release notes."
   },
   "adblock": "0.13.6",
   "ublock": {
-    "gorhill/uBlock": "d68bab052e417af44d656f99a4aff862efcf91b2",
-    "uBlockOrigin/uAssets": "6fcb5e55613a7b21a8770d63bb78307f9e97074f",
-    "resources": 236
+    "gorhill/uBlock": "25949b66a46f3ffffe70986cf77c4f1d3529b8b3",
+    "uBlockOrigin/uAssets": "e8159c0ae55827aa1438f7c314b6f726eec78112",
+    "resources": 243
   },
   "build": {
     "agp": "8.13.2",
     "kotlin": "2.5.0",
-    "gradle": "8.14.8",
+    "gradle": "8.14.9",
     "composeBom": "2026.03.01",
     "androidxWebkit": "1.18.0",
     "compileSdk": 36
