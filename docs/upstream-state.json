@@ -1,14 +1,14 @@
 {
-  "reviewedAt": "2026-12-10",
+  "reviewedAt": "2026-12-11",
   "crest": {
     "repo": "crest-browser/Crest",
-    "commit": "84e793c66147b247a1e78b63a3f6f21e9532abef",
-    "note": "Reviewed through #1803 (the Library, the Space manager and the download pile are pending in PARITY.md) and the 0.12.0 release notes."
+    "commit": "958791bbb4d0b22f7d45e6db15b41da5e8af7dda",
+    "note": "Reviewed through #1812 (Mac Core Animation for Peek, the address bar move and the Library slide; nothing to port) and the 0.12.0 release notes. The Library, the Space manager and the download pile are pending in PARITY.md."
   },
-  "adblock": "0.13.6",
+  "adblock": "0.13.7",
   "ublock": {
-    "gorhill/uBlock": "25949b66a46f3ffffe70986cf77c4f1d3529b8b3",
-    "uBlockOrigin/uAssets": "e8159c0ae55827aa1438f7c314b6f726eec78112",
+    "gorhill/uBlock": "81f8231aa46a9147121b190c364fb644831f1c19",
+    "uBlockOrigin/uAssets": "44d24b6fb8aea011742db968db42a286a3284a85",
     "resources": 243
   },
   "build": {
