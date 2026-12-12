@@ -102,7 +102,11 @@ import app.strata.browser.ui.theme.Ink
 import app.strata.browser.ui.theme.LocalAppSettings
 import app.strata.browser.ui.theme.LocalMetrics
 import app.strata.browser.ui.theme.LocalSpaceColors
+import app.strata.browser.ui.theme.paintedBackground
 import app.strata.browser.util.Urls
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.compositeOver
+import kotlinx.coroutines.launch
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import androidx.compose.ui.zIndex
@@ -512,6 +516,14 @@ fun SpaceList(c: WindowController, state: SessionState, space: Space) {
     val dragState = remember(space.id) { SidebarDragState(c, listState, splitPx) }
     dragState.items = items
     val dragging = dragState.drag?.item?.key
+    // While the selected tab's row is scrolled out of view it waits at that edge of the list as its
+    // icon and an arrow; a tap brings the row back (list rows start after the pins and the header).
+    val selectedRow = remember(items, selected) {
+        items.indexOfFirst { (it is SidebarItem.TabRow && it.tab.id == selected) || (it is SidebarItem.SplitRow && it.tabs.any { t -> t.id == selected }) }
+            .let { if (it < 0) -1 else it + 2 }
+    }
+    val edge by remember(listState, selectedRow) { androidx.compose.runtime.derivedStateOf { offscreenEdge(listState.layoutInfo, selectedRow) } }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize().onGloballyPositioned { dragState.listTop = it.positionInWindow().y },
@@ -546,7 +558,72 @@ fun SpaceList(c: WindowController, state: SessionState, space: Space) {
                 }
             }
         }
+        val selectedTab = selected?.let { state.tab(it) }
+        val back: () -> Unit = {
+            // Land the row a third of the way in from the edge it comes back from, not flush with it.
+            val third = listState.layoutInfo.viewportSize.height / 3
+            scope.launch { listState.animateScrollToItem(selectedRow, if (edge < 0) -third else -2 * third) }
+        }
+        for (side in intArrayOf(-1, 1)) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = edge == side && dragging == null && selectedTab != null,
+                modifier = Modifier.align(if (side < 0) Alignment.TopStart else Alignment.BottomStart),
+                enter = fadeIn(tween(160)) + androidx.compose.animation.scaleIn(tween(160), initialScale = 0.8f),
+                exit = fadeOut(tween(120)) + androidx.compose.animation.scaleOut(tween(120), targetScale = 0.8f),
+            ) {
+                val tab = app.strata.browser.ui.components.rememberLast(selectedTab) ?: return@AnimatedVisibility
+                SelectedTabPill(c, tab, up = side < 0, onClick = back)
+            }
+        }
         DragOverlay(dragState, c)
+    }
+}
+
+/**
+ * Where the list's row [index] lies: -1 above the viewport, 1 below it, 0 in view (at least half of
+ * it showing) or no such row.
+ */
+internal fun offscreenEdge(info: androidx.compose.foundation.lazy.LazyListLayoutInfo, index: Int): Int {
+    val visible = info.visibleItemsInfo
+    if (index < 0 || index >= info.totalItemsCount || visible.isEmpty()) return 0
+    val item = visible.firstOrNull { it.index == index } ?: return if (index < visible.first().index) -1 else 1
+    val shown = minOf(item.offset + item.size, info.viewportEndOffset) - maxOf(item.offset, info.viewportStartOffset)
+    return when {
+        shown * 2 >= item.size -> 0
+        item.offset < info.viewportStartOffset -> -1
+        else -> 1
+    }
+}
+
+/** The selected tab waiting at the edge of the sidebar: a small chip with its icon and an arrow. */
+@Composable
+private fun SelectedTabPill(c: WindowController, tab: Tab, up: Boolean, onClick: () -> Unit) {
+    val colors = LocalSpaceColors.current
+    val settings = LocalAppSettings.current
+    val session = c.engine.session(tab.id)
+    val paper = settings.selectedTabStyle == SelectedTabStyle.WHITE
+    val ink = if (paper) Ink.ink else colors.content
+    val behind = colors.paintedBackground.let { it[it.size / 2] }
+    val fill = rowBackground(selected = true, hovered = false).compositeOver(behind)
+    val shape = RoundedCornerShape(50)
+    val (hover, hovered) = rememberHover()
+    Row(
+        Modifier
+            // The margin around the chip takes touches too (44 dp tall in all).
+            .hoverable(hover)
+            .browserClickable(onClick, label = "Scroll to ${tab.displayTitle}")
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .shadow(6.dp, shape)
+            .clip(shape)
+            .background(if (hovered) ink.copy(alpha = 0.06f).compositeOver(fill) else fill)
+            .then(if (settings.accentOutlineSelected) Modifier.border(1.dp, colors.accent, shape) else Modifier)
+            .height(32.dp)
+            .padding(start = 10.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Favicon(tab.url, session.favicon, 16.dp, colors.accent, fetch = !c.currentSpace().isPrivate)
+        Icon(if (up) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, null, Modifier.size(20.dp), tint = ink)
     }
 }
 

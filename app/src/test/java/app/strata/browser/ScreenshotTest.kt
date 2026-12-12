@@ -648,6 +648,43 @@ class ScreenshotTest {
     }
 
     @Test
+    fun theSelectedTabWaitsAtTheEdgeOfTheSidebarWhileItsRowIsScrolledAway() {
+        val c = seeded()
+        val space = c.currentSpace()
+        repeat(30) { i -> c.store.openTab(space.id, "https://example.com/$i", TabKind.TEMP, title = "Example $i", nextToOpener = false) }
+        val wiki = c.store.current.tabs.first { it.title == "Android — Wikipedia" }
+        c.select(wiki.id)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val pillUp = hasContentDescription("Scroll to Android — Wikipedia") and hasClickAction()
+        compose.onAllNodes(pillUp).assertCountEquals(0)
+        // Scroll the list down past the selected row: it waits at the top edge.
+        repeat(4) {
+            compose.onAllNodesWithText("Example", substring = true).onFirst().performTouchInput { swipeUp(startY = bottom, endY = top - 400f, durationMillis = 150) }
+            compose.waitForIdle()
+        }
+        compose.onAllNodesWithText("Android — Wikipedia").assertCountEquals(0)
+        compose.onAllNodes(pillUp).assertCountEquals(1)
+        compose.onRoot().captureRoboImage("screenshots/wide-selected-tab-edge.png")
+        // A tap brings the row back and the chip goes.
+        compose.onNode(pillUp).performClick()
+        compose.waitForIdle()
+        compose.onAllNodes(pillUp).assertCountEquals(0)
+        compose.onAllNodesWithText("Android — Wikipedia").assertCountEquals(1)
+        // A tab picked further down than the list shows waits at the bottom edge.
+        val far = c.store.current.tabs.first { it.title == "Example 0" }
+        compose.runOnUiThread { c.select(far.id) }
+        compose.waitForIdle()
+        val pillDown = hasContentDescription("Scroll to Example 0") and hasClickAction()
+        compose.onAllNodes(pillDown).assertCountEquals(1)
+        assertTrue("at the bottom", compose.onNode(pillDown).fetchSemanticsNode().boundsInRoot.top > 400f)
+        compose.onNode(pillDown).performClick()
+        compose.waitForIdle()
+        compose.onAllNodes(pillDown).assertCountEquals(0)
+        compose.onAllNodesWithText("Example 0").assertCountEquals(1)
+    }
+
+    @Test
     fun dragToPinInTheCompactTabViewer() {
         RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
         val c = seeded()

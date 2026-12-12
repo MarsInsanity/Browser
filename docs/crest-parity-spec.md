@@ -495,6 +495,11 @@ Screenshot reference: `Documentation/Images/devices.png` (left device).
      trailing **Clear** button (and Tidy) → **"+ New Tab" row** → Current section (rows, folders, groups,
      splits). Divider: inset 16 horizontal, 22 vertical (touch); Clear target 44 dp, gap 8. Section end
      bands 28 dp (drop targets).
+     **Selected tab at the edge** [Mac, #1822, #1831]: while the selected tab's row (or the split
+     holding it) is scrolled out of view, the selection waits at that edge of the list as a chip with
+     the tab's icon and an up/down arrow; clicking it scrolls the row back (inside folders and splits
+     too). It replaces the arrow that showed more tabs. The Mac highlight also glides between rows and
+     into pins (#1834); that motion is Mac-only.
 5. **Sidebar widgets** (above bottom chrome): Now Playing card (§4.15); vertical page control when
    several widgets.
 6. **Bottom chrome** (height 60; bottom inset 8 when docked, 6 when floating): two Liquid-Glass
