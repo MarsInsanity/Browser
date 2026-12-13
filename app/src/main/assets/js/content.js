@@ -626,15 +626,23 @@
       else if (a && a.type === 'remove-class') watched.add('class');
     }
 
+    // Passes are spaced by what the last one cost (at least 120 ms), so a page that builds itself
+    // in many small steps while it loads isn't slowed down by them.
     let queued = false;
+    let cost = 0;
+    const look = () => {
+      const t = performance.now();
+      apply();
+      cost = performance.now() - t;
+    };
     const schedule = () => {
       adopt();
       if (queued) return;
       queued = true;
-      setTimeout(() => { queued = false; apply(); }, 120);
+      setTimeout(() => { queued = false; look(); }, Math.max(120, cost * 4));
     };
     const start = () => {
-      apply();
+      look();
       // Only additions can bring new matches; removals include our own :remove() actions.
       new MutationObserver((records) => { if (records.some((r) => r.addedNodes.length)) schedule(); })
         .observe(document.documentElement, { childList: true, subtree: true });
@@ -648,9 +656,14 @@
         } catch (e) {}
       }
     };
-    // content.js can also run after parsing (the evaluateJavascript fallback of old WebViews).
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-    else start();
+    // Watched from the moment the document has a root, so what a page adds while it is still
+    // parsing is hidden as it comes, not once parsing ends. A last pass when the DOM is complete
+    // and when the page has loaded catches what the observer doesn't see (text written into
+    // nodes that were already there). content.js can also run after parsing (the
+    // evaluateJavascript fallback of old WebViews): then whenRoot starts at once.
+    whenRoot(start);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', schedule, { once: true });
+    if (document.readyState !== 'complete') window.addEventListener('load', schedule, { once: true });
   }
 
   function generic(exceptions) {
