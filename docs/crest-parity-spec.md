@@ -470,6 +470,8 @@ Screenshot reference: `Documentation/Images/devices.png` (left device).
    editing. **Loading fill**: Space accent at 55% opacity sweeping left→right with progress (min 4%).
    Background: device material + accent at `fill × 0.4`; border accent at `border` intensity.
    Tap → command palette grows out of the field (matched-geometry morph, card 26 radius).
+   The field keeps naming the page on screen until the next page loads; an address the user typed
+   shows at once (#1849).
 3. **Space switcher** (touch "scrolling segments"): capsule track 48 high, padding 3, segments fill the
    width, min segment 52 wide (smallest 44×42), overflow arrows 44 wide, crest icon 30 dp (lock badge 7),
    inset 12 horizontally, 6 from chrome above. Tones over a dark sidebar: well black 22%, group outline
@@ -1215,7 +1217,11 @@ reset. "Update Now" refetches everything.
 Scriptlet/redirect resources: uBlock Origin resources converted and published as a release asset
 (`ublock-resources.json`). `!#if` blocks resolved per platform (`env_mobile` on phones/tablets).
 Cosmetic filtering via an injected bridge (hide rules, procedural filters `:has-text()`, `:upward()`,
-`:matches-css()`, `:remove()`, `:style()`, collapse blocked frames/images, empty-slot sweep).
+`:matches-css()`, `:remove()`, `:style()`, collapse blocked frames/images, empty-slot sweep). The filter
+watches the page from the moment it knows the page blocks, so ads a page adds while it loads are hidden
+as they appear (#1838): until the page settles the observer only notes that something changed, looks
+at the whole document are spaced by what the last one cost, and a last look runs when the page settles
+and after each in-page navigation.
 
 **Your Lists**: subscribe by URL (title from `! Title:`), toggle, remove (≤ 30). **My Filters**: editor,
 "One rule per line, as filter lists write them. Block Element adds its rules here." Save/Revert.

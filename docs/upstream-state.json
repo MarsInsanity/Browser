@@ -1,15 +1,15 @@
 {
-  "reviewedAt": "2026-12-12",
+  "reviewedAt": "2026-12-13",
   "crest": {
     "repo": "crest-browser/Crest",
-    "commit": "7a89f6efd0de877fd8d91646c41a36d4323b3e3a",
-    "note": "Reviewed through #1834 (the selected tab waiting at the sidebar edge is built; the rest is Mac sidebar motion and performance) and the 0.12.0 release notes. The Library, the Space manager and the download pile are pending in PARITY.md."
+    "commit": "d8649cb885d3e4aed79b51e7c748547ae77fd079",
+    "note": "Reviewed through #1850 (late ads hidden while a page loads is built; a typed address showing at once is pending; the rest is Mac sidebar motion, the Space manager, Mac fixes and Crest's own sync) and the 0.12.0 release notes. The Library, the Space manager and the download pile are pending in PARITY.md."
   },
   "adblock": "0.13.7",
   "ublock": {
-    "gorhill/uBlock": "9224d3b1632a77ad1ebf596976ec461db993571f",
-    "uBlockOrigin/uAssets": "9c46bd4a8bfabe34be3aee3b6ad50046968a04b4",
-    "resources": 243
+    "gorhill/uBlock": "c94e50410bb52940d2e6c6951a1a5353b143abdf",
+    "uBlockOrigin/uAssets": "e7b27c73e6acd2455a5c8ee36accb38380d8a63a",
+    "resources": 247
   },
   "build": {
     "agp": "8.13.2",
