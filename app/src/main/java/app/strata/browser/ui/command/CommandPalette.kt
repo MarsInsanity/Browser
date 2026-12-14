@@ -223,15 +223,19 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     val top = mutableListOf<PaletteItem>()
     Calculator.evaluate(q)?.let { top += PaletteItem.Calc(q, it) }
     val looksLikeUrl = !q.contains(' ') && (q.contains('.') || q.startsWith("localhost") || q.contains("://"))
+    // A tab titled exactly what was typed comes before those that only contain it (a stable sort keeps
+    // the rest in sidebar order), so a run of partial matches can't push it out of the rows.
+    val exact = { t: Tab -> t.displayTitle.trim().equals(q, ignoreCase = true) }
     val openTabs = s.tabs.filter { t ->
         val sp = s.space(t.spaceId)
         if (t.hidden) return@filter false
         // Never a locked Space's tabs (their titles and addresses are what the lock hides).
         sp != null && (!sp.isPrivate || sp.id == space.id) && !c.app.isLocked(sp, s) &&
             (t.displayTitle.lowercase().contains(lower) || t.url.lowercase().contains(lower))
-    }
+    }.sortedByDescending(exact)
     val inSpace = openTabs.filter { it.spaceId == space.id }
-    val tabMatch = inSpace.firstOrNull { Urls.displayHost(it.url).startsWith(lower) || it.displayTitle.lowercase().startsWith(lower) }
+    val tabMatch = inSpace.firstOrNull(exact)
+        ?: inSpace.firstOrNull { Urls.displayHost(it.url).startsWith(lower) || it.displayTitle.lowercase().startsWith(lower) }
     if (tabMatch != null && q.length >= 2) top += PaletteItem.SwitchTab(tabMatch, null)
     // Intent row: open the address, or search.
     val fixed = Urls.fixup(q, c.searchTemplate(space))
@@ -239,7 +243,8 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     top += PaletteItem.Search(q, engineName)
     sections += PaletteSection(null, top)
 
-    val tabs = (inSpace + openTabs.filter { it.spaceId != space.id }).filter { it.id != tabMatch?.id && it.kind == TabKind.TEMP }.take(8)
+    val tabs = (inSpace + openTabs.filter { it.spaceId != space.id }).sortedByDescending(exact)
+        .filter { it.id != tabMatch?.id && it.kind == TabKind.TEMP }.take(8)
     if (tabs.isNotEmpty()) sections += PaletteSection("Tabs", tabs.map { PaletteItem.SwitchTab(it, if (it.spaceId != space.id) s.space(it.spaceId)?.name else null) })
     val saved = inSpace.filter { it.kind != TabKind.TEMP && it.id != tabMatch?.id }.take(5)
     if (saved.isNotEmpty()) sections += PaletteSection("Pinned & Saved", saved.map { PaletteItem.SwitchTab(it, null) })

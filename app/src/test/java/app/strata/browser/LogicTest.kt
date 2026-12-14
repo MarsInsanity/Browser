@@ -410,6 +410,24 @@ class LogicTest {
     }
 
     @Test
+    fun anOpenTabTitledExactlyWhatWasTypedIsNeverCrowdedOut() {
+        val app = ApplicationProvider.getApplicationContext<StrataApp>()
+        val store = app.store
+        val space = store.createSpace("Exact", "🎯", store.current.spaces.first().theme)
+        val elsewhere = store.createSpace("Exact elsewhere", "🎯", store.current.spaces.first().theme)
+        val c = WindowController(app, "exact-title")
+        c.switchSpace(space.id)
+        repeat(10) { i -> store.openTab(space.id, "https://notes.test/$i", TabKind.TEMP, title = "Notes from meeting $i", nextToOpener = false) }
+        val here = store.openTab(space.id, "https://write.test/", TabKind.TEMP, title = "Notes", nextToOpener = false)
+        val there = store.openTab(elsewhere.id, "https://other.test/", TabKind.TEMP, title = "notes", nextToOpener = false)
+        val sections = buildSections(c, "Notes", emptyList(), emptyList())
+        assertEquals("the top hit", PaletteItem.SwitchTab(store.current.tab(here.id)!!, null), sections.first().items.first())
+        val tabs = sections.single { it.title == "Tabs" }.items.map { (it as PaletteItem.SwitchTab).tab.id }
+        assertEquals("the other Space's exact match leads the Tabs rows", there.id, tabs.first())
+        assertEquals(8, tabs.size)
+    }
+
+    @Test
     fun storeAndSidebar() {
         val app = ApplicationProvider.getApplicationContext<StrataApp>()
         val store = app.store
