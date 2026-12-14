@@ -906,6 +906,8 @@ previous tab. Limits user-selectable 1–10, 15, 20; sections reorderable ("Rese
 
 Ranking signals: tab recency (200 pts within the hour, fading to 0 over a day), frecency (60 per
 doubling, max 300), open tab (if "Prefer open tabs"), pinned/saved, text match quality, learned choice.
+Open tabs titled exactly what was typed come first among the open tabs, so tabs that only start with
+the text can't fill the rows ahead of them (#1720).
 An open page appears once (as its tab). Optional **match reasons** under rows: "Completes what you typed",
 "You chose this before", "Often visited", "Recently used", "Already open", "Pinned or saved", "Matches the
 title", "Matches the address".
