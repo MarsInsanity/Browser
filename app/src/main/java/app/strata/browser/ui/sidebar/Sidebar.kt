@@ -524,6 +524,20 @@ fun SpaceList(c: WindowController, state: SessionState, space: Space) {
     }
     val edge by remember(listState, selectedRow) { androidx.compose.runtime.derivedStateOf { offscreenEdge(listState.layoutInfo, selectedRow) } }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // Next/Previous Tab and Ctrl+1–9 keep the picked tab's row (or the pins) in view: once this list
+    // shows the selection, an offscreen row is scrolled just far enough to show it at that edge.
+    val rowPx = with(LocalDensity.current) { (LocalMetrics.current.rowHeight + LocalMetrics.current.rowGap).roundToPx() }
+    val endPadPx = with(LocalDensity.current) { 12.dp.roundToPx() }
+    val reveal = c.revealTab
+    LaunchedEffect(reveal, selected, selectedRow) {
+        if (reveal == null || reveal != selected) return@LaunchedEffect
+        val index = if (selectedRow >= 0) selectedRow else if (pins.any { it.id == reveal }) 0 else -1
+        val side = if (index >= 0) offscreenEdge(listState.layoutInfo, index) else 0
+        // The scroll runs in the list's scope: clearing the request restarts this effect.
+        if (side < 0) scope.launch { listState.animateScrollToItem(index) }
+        if (side > 0) scope.launch { listState.animateScrollToItem(index, -(listState.layoutInfo.viewportSize.height - endPadPx - rowPx).coerceAtLeast(0)) }
+        c.revealTab = null
+    }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize().onGloballyPositioned { dragState.listTop = it.positionInWindow().y },

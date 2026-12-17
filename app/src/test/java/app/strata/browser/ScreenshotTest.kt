@@ -685,6 +685,33 @@ class ScreenshotTest {
     }
 
     @Test
+    fun nextAndPreviousTabKeepThePickedRowInView() {
+        val c = seeded()
+        val space = c.currentSpace()
+        repeat(30) { i -> c.store.openTab(space.id, "https://example.com/$i", TabKind.TEMP, title = "Example $i", nextToOpener = false) }
+        fun tab(title: String) = c.store.current.tabs.first { it.title == title }
+        // Picked with a tap elsewhere (here: directly), an offscreen row only waits at the edge.
+        c.select(tab("Example 1").id)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Example 0").assertCountEquals(0)
+        compose.onAllNodes(hasContentDescription("Scroll to Example 1") and hasClickAction()).assertCountEquals(1)
+        // Next Tab scrolls the list just far enough to show the new row at the bottom edge.
+        compose.runOnUiThread { c.cycleTab(1) }
+        compose.waitForIdle()
+        assertEquals(tab("Example 0").id, c.selectedTabId())
+        compose.onAllNodesWithText("Example 0").assertCountEquals(1)
+        compose.onAllNodes(hasContentDescription("Scroll to Example 0") and hasClickAction()).assertCountEquals(0)
+        compose.onAllNodesWithText("Example 1").assertCountEquals(1)
+        // Ctrl+1 picks the first pin: the list scrolls back up to the pins.
+        compose.onAllNodes(hasContentDescription("Gmail") and hasClickAction()).assertCountEquals(0)
+        compose.runOnUiThread { c.selectTabIndex(0) }
+        compose.waitForIdle()
+        assertEquals(tab("Gmail").id, c.selectedTabId())
+        compose.onAllNodes(hasContentDescription("Gmail") and hasClickAction()).assertCountEquals(1)
+    }
+
+    @Test
     fun dragToPinInTheCompactTabViewer() {
         RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
         val c = seeded()

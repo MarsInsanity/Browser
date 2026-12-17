@@ -433,12 +433,20 @@ class WindowController(val app: StrataApp, val windowId: String) {
         store.current.orderedSpaces().filter { !it.isPrivate }.getOrNull(index)?.let { switchSpace(it.id) }
     }
 
+    /**
+     * A tab picked from the keyboard (Next/Previous Tab, Ctrl+1–9) whose row the sidebar scrolls into
+     * view once it shows the selection; cleared by the sidebar. Other picks leave the list where it is
+     * (an offscreen selection waits at its edge instead).
+     */
+    var revealTab by mutableStateOf<String?>(null)
+
     fun cycleTab(delta: Int) {
         val tabs = orderedTabs()
         if (tabs.isEmpty()) return
         val idx = tabs.indexOfFirst { it.id == selectedTabId() }
         val next = tabs[((idx + delta) % tabs.size + tabs.size) % tabs.size]
         select(next.id)
+        revealTab = next.id
     }
 
     /** The tab beside the selected one in sidebar order, without wrapping around (compact tab swipe). */
@@ -452,7 +460,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
     fun selectTabIndex(index: Int) {
         val tabs = orderedTabs()
         val tab = if (index == 8) tabs.lastOrNull() else tabs.getOrNull(index)
-        tab?.let { select(it.id) }
+        tab?.let { select(it.id); revealTab = it.id }
     }
 
     /** Most recently used tab other than the current one (Ctrl+Tab). */
