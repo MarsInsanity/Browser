@@ -1,14 +1,14 @@
 {
-  "reviewedAt": "2026-12-17",
+  "reviewedAt": "2026-12-18",
   "crest": {
     "repo": "crest-browser/Crest",
-    "commit": "64fd69f32a4ac45794fab213ab5d34798c7a15a1",
-    "note": "Reviewed through 0.13.0 and #1933 (Next/Previous Tab keeping the selected row in view is built; www. kept in typed addresses and Split View close already match; the Library filter redesign joins the pending Library; the rest is Mac, iPhone and desktop fixes and Crest's own sync). A typed address showing at once, the Library, the Space manager and the download pile are pending in PARITY.md."
+    "commit": "7f6f0f5439b6c1fea33a0579c7a0615c4a8092b5",
+    "note": "Reviewed through 0.13.0 and #1951 (#1942 Help Center, #1951 Mac fixes) (Next/Previous Tab keeping the selected row in view is built; www. kept in typed addresses and Split View close already match; the Library filter redesign joins the pending Library; the rest is Mac, iPhone and desktop fixes and Crest's own sync). A typed address showing at once, the Library, the Space manager and the download pile are pending in PARITY.md."
   },
   "adblock": "0.13.7",
   "ublock": {
-    "gorhill/uBlock": "0bfe527faaf1a204d893c1431ee18e915055c173",
-    "uBlockOrigin/uAssets": "f9713dd223cee4ae72962edbeba10ee4d8f2f823",
+    "gorhill/uBlock": "092e026a64b2e35afddd4c44bb02c65800e242b7",
+    "uBlockOrigin/uAssets": "7092fe0531a5e6d1d1bdf0284be52ddf7923aa87",
     "resources": 263
   },
   "build": {
