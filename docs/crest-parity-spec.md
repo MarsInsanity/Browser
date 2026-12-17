@@ -502,6 +502,9 @@ Screenshot reference: `Documentation/Images/devices.png` (left device).
      the tab's icon and an up/down arrow; clicking it scrolls the row back (inside folders and splits
      too). It replaces the arrow that showed more tabs. The Mac highlight also glides between rows and
      into pins (#1834); that motion is Mac-only.
+     Next Tab / Previous Tab scroll the list to keep the selected tab in view (0.13, Mac and desktop).
+     The highlight's glide between tabs can be turned off: Appearance > "Animate the highlight when
+     switching tabs" (0.13).
 5. **Sidebar widgets** (above bottom chrome): Now Playing card (§4.15); vertical page control when
    several widgets.
 6. **Bottom chrome** (height 60; bottom inset 8 when docked, 6 when floating): two Liquid-Glass
