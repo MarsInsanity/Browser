@@ -1174,6 +1174,9 @@ tools.
 Location, Notifications, Automatic Pop-ups (blocked by default; "Default (Block)"), Automatic Downloads
 (first one goes through, then asks; "Default (Ask after First)"), External Apps. Mac-only: Screen
 Sharing, Automatic Picture in Picture. Decisions: Ask, Allow/Deny for session, Allow/Deny persistently.
+External Apps (#1954): a site set to Block stays blocked even for apps the user let it open before
+(Block beats every per-app allow), and Site Controls names the apps the site may open without asking or
+may never open. Chromium pages ask before opening another app.
 Request copy: "Wants to use your camera" / "Use your camera?" etc. Blocked pop-up shows a warning dot on
 Page Actions and a waiting item with Allow (then retry).
 
