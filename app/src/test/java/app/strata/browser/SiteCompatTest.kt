@@ -822,6 +822,47 @@ class SiteCompatTest {
     }
 
     @Test
+    fun aSiteSetToBlockExternalAppsNeverOpensOneAndAllowSkipsTheQuestion() {
+        val host = object : TestHost("apps-window") { override val activityContext = android.content.ContextWrapper(app) }
+        app.engine.registerHost(host)
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://shop.example/", TabKind.TEMP)
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), host)
+        val s = app.engine.session(tab.id)
+        val wv = s.webView!!
+        val client = shadowOf(wv).webViewClient
+        val site = Urls.host(s.url)!!
+        val withFallback = "intent://item/1#Intent;scheme=shopapp;package=com.example.shop;S.browser_fallback_url=https%3A%2F%2Fshop.example%2Fitem%2F1;end"
+
+        // Block wins even over a tap: no question, no app; the page's own fallback still loads.
+        app.history.setSiteSetting(space.storageId, site, TabEngine.SITE_APPS, "deny")
+        assertEquals(true, client.shouldOverrideUrlLoading(wv, request("mailto:me@example.com", redirect = false, gesture = true)))
+        assertNull(s.prompt)
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertEquals(true, client.shouldOverrideUrlLoading(wv, request(withFallback, redirect = false, gesture = true)))
+        assertNull(s.prompt)
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertEquals("https://shop.example/item/1", shadowOf(wv).lastLoadedUrl)
+
+        // Allow opens the app at once, but still only for a tap.
+        app.history.setSiteSetting(space.storageId, site, TabEngine.SITE_APPS, "allow")
+        client.shouldOverrideUrlLoading(wv, request("mailto:me@example.com", redirect = false, gesture = true))
+        assertNull(s.prompt)
+        assertEquals("mailto:me@example.com", shadowOf(app).nextStartedActivity?.dataString)
+        client.shouldOverrideUrlLoading(wv, request("https://shop.example/next", redirect = false, gesture = false))
+        client.shouldOverrideUrlLoading(wv, request("mailto:me@example.com", redirect = false, gesture = false))
+        assertNull(shadowOf(app).nextStartedActivity)
+
+        // Back to Ask: the question again.
+        app.history.setSiteSetting(space.storageId, site, TabEngine.SITE_APPS, null)
+        client.shouldOverrideUrlLoading(wv, request("mailto:me@example.com", redirect = false, gesture = true))
+        assertEquals("mailto:me@example.com", (s.prompt as PagePrompt.ExternalApp).url)
+        assertNull(shadowOf(app).nextStartedActivity)
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
     fun httpsFirstUpgradesAndAsksBeforeOpeningAnHttpOnlySite() {
         assertEquals("HTTPS-First is on by default", true, app.settings.current.httpsUpgrade)
         val host = TestHost("upgrade-window")

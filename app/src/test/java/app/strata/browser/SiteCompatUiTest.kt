@@ -2,6 +2,7 @@ package app.strata.browser
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -66,6 +67,19 @@ class SiteCompatUiTest {
         compose.waitForIdle()
         org.junit.Assert.assertTrue(stopped)
         org.junit.Assert.assertEquals(true, answered)
+    }
+
+    @Test
+    fun siteControlsCanBlockASiteFromOpeningApps() {
+        val (c, _) = window("https://shop.example/item")
+        c.siteControls = true
+        compose.setContent { BrowserScreen(c) }
+        compose.onNodeWithText("External Apps").assertExists().performScrollTo()
+        compose.onNodeWithContentDescription("External Apps: Ask").performClick()
+        compose.onNodeWithText("Block").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals("deny", c.app.history.siteSettings(c.currentSpace().storageId, "shop.example")[app.strata.browser.engine.TabEngine.SITE_APPS])
+        compose.onNodeWithContentDescription("External Apps: Block").assertExists()
     }
 
     @Test

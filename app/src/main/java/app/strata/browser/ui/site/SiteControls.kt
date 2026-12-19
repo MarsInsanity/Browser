@@ -262,6 +262,7 @@ private fun SitePermissions(c: WindowController, session: app.strata.browser.eng
         Triple("location", "Location", Icons.Rounded.LocationOn),
         Triple("popups", "Pop-ups", Icons.Rounded.OpenInNew),
         Triple("downloads", "Automatic Downloads", Icons.Rounded.Download),
+        Triple(app.strata.browser.engine.TabEngine.SITE_APPS, "External Apps", Icons.Rounded.Apps),
     )
     Spacer(Modifier.height(12.dp))
     Text("PERMISSIONS", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))

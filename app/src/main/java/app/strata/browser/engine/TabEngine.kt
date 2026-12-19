@@ -2290,23 +2290,31 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             return
         }
         val fallback = intent.getStringExtra("browser_fallback_url")?.takeIf { Urls.isHttp(it) }
-        if (!gesture) {
+        // Site Controls > External Apps: Block always wins (even over a tap), Allow skips the question.
+        val choice = Urls.host(s.url)?.let { site -> spaceOf(s.tabId)?.let { app.history.siteSettings(it.storageId, site)[SITE_APPS] } }
+        if (!gesture || choice == "deny") {
             fallback?.let { load(s, it) }
             return
         }
+        if (choice == "allow") return launchExternal(s, intent, fallback)
         // Package visibility hides most apps from resolveActivity on Android 11+, so just try.
         val pm = app.packageManager
         val label = runCatching { intent.resolveActivityInfo(pm, 0)?.loadLabel(pm)?.toString() }.getOrNull() ?: "another app"
         s.prompt = PagePrompt.ExternalApp(url, label) { ok ->
             s.prompt = null
-            val host = hostFor(s)
-            if (!ok || startExternal(intent, host)) return@ExternalApp
-            when {
-                fallback != null -> load(s, fallback)
-                storePageFor(intent, host) -> Unit
-                !intent.`package`.isNullOrBlank() -> load(s, "https://play.google.com/store/apps/details?id=" + Uri.encode(intent.`package`))
-                else -> android.widget.Toast.makeText(app, "No app can open this link", android.widget.Toast.LENGTH_SHORT).show()
-            }
+            if (ok) launchExternal(s, intent, fallback)
+        }
+    }
+
+    /** Opens the app for a page's link; with none installed, its fallback page or store page. */
+    private fun launchExternal(s: TabSession, intent: Intent, fallback: String?) {
+        val host = hostFor(s)
+        if (startExternal(intent, host)) return
+        when {
+            fallback != null -> load(s, fallback)
+            storePageFor(intent, host) -> Unit
+            !intent.`package`.isNullOrBlank() -> load(s, "https://play.google.com/store/apps/details?id=" + Uri.encode(intent.`package`))
+            else -> android.widget.Toast.makeText(app, "No app can open this link", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -2437,6 +2445,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         internal const val MEDIA_GRACE_MS = 30_000L
         /** Site setting: "allow" once the user chose to open the site over HTTP (HTTPS-First). */
         const val SITE_HTTP = "http"
+        /** External Apps in Site Controls: null asks, "allow" opens without asking, "deny" never opens one. */
+        const val SITE_APPS = "apps"
         private val IPV4 = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
 
         /** No certificate to check a local name or an address against: never upgraded to HTTPS. */
