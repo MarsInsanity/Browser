@@ -1,14 +1,14 @@
 {
-  "reviewedAt": "2026-12-19",
+  "reviewedAt": "2026-12-20",
   "crest": {
     "repo": "crest-browser/Crest",
     "commit": "3e910926e3612946bde1beed927da0a6dc9e6d96",
     "note": "Reviewed through 0.13.8 (#1954: a site set to Block for External Apps stays blocked, built as a per-site Ask/Allow/Block in Site Controls; asking before Chromium pages open other apps is desktop Chromium). A typed address showing at once, per-app External Apps lists, the Library, the Space manager and the download pile are pending in PARITY.md."
   },
-  "adblock": "0.13.9",
+  "adblock": "0.13.10",
   "ublock": {
     "gorhill/uBlock": "a3308d692acb1cd80d2efc2e72840e5f0ba1a246",
-    "uBlockOrigin/uAssets": "4aab5d1b911ea31818a28637124b0909019e78b2",
+    "uBlockOrigin/uAssets": "ed7e8d5528bc4f9cc427591e5f0a89a0b7f37bd7",
     "resources": 266
   },
   "build": {
