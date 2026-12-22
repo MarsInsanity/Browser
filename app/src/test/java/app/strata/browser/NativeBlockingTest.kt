@@ -192,4 +192,23 @@ class NativeBlockingTest {
         assertTrue(blocks("three.test"))
         assertTrue(!blocks("one.test"))
     }
+
+    @Test
+    fun anEngineCacheThatCantBeReadIsRebuiltFromTheLists() {
+        engine(lists = mapOf("easylist" to "||one.test^"))
+        val dat = File(app.filesDir, "adblock/balanced.dat")
+        val key = File(app.filesDir, "adblock/balanced.key")
+        assertTrue(dat.isFile && key.isFile)
+        // A folder where the cache was: reading it fails (as a storage error would), the key still matches.
+        dat.delete()
+        File(dat, "x").apply { parentFile!!.mkdirs(); writeText("") }
+        val handle = call("loadOrBuild", BlockingLevel.BALANCED) as Long
+        assertTrue("built from the lists instead", handle != 0L)
+        call("install", BlockingLevel.BALANCED, handle)
+        assertEquals("B", app.blocker.match(BlockingLevel.BALANCED, "https://one.test/a.js", "https://news.test/", AdblockNative.TYPE_SCRIPT))
+        // Storing the new cache failed too: without a key the folder is never read as this engine.
+        assertTrue(!key.exists())
+        assertTrue(!File(app.filesDir, "adblock/balanced.dat.tmp").exists())
+        dat.deleteRecursively()
+    }
 }

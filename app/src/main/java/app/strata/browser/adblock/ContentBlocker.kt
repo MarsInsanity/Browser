@@ -95,9 +95,10 @@ class ContentBlocker(private val context: Context, private val settings: Setting
         val key = cacheKey(level)
         val cache = File(cacheDir, "${level.name.lowercase()}.dat")
         val keyFile = File(cacheDir, "${level.name.lowercase()}.key")
-        if (cache.exists() && keyFile.exists() && keyFile.readText() == key) {
+        // A cache that can't be read (an I/O error, no memory) is rebuilt from the lists instead.
+        if (cache.exists() && keyFile.exists() && runCatching { keyFile.readText() }.getOrNull() == key) {
             val start = System.nanoTime()
-            val handle = AdblockNative.nativeDeserialize(cache.readBytes())
+            val handle = runCatching { AdblockNative.nativeDeserialize(cache.readBytes()) }.getOrDefault(0L)
             if (handle != 0L) {
                 loadResources(handle)
                 Log.i(TAG, "Loaded $level engine from cache in ${(System.nanoTime() - start) / 1_000_000} ms")
@@ -121,11 +122,19 @@ class ContentBlocker(private val context: Context, private val settings: Setting
         val handle = AdblockNative.nativeCreate(texts.toTypedArray())
         if (handle == 0L) return 0L
         // Cache before loading resources: resources are not part of the serialized engine.
+        // Best effort: the key goes first and comes back only with a stored engine, so a cache the
+        // device couldn't write is never read back as this one.
         runCatching {
             AdblockNative.nativeSerialize(handle)?.let { bytes ->
                 val name = level.name.lowercase()
-                File(cacheDir, "$name.dat.tmp").apply { writeBytes(bytes); renameTo(File(cacheDir, "$name.dat")) }
-                File(cacheDir, "$name.key").writeText(cacheKey(level))
+                val keyFile = File(cacheDir, "$name.key").apply { delete() }
+                val tmp = File(cacheDir, "$name.dat.tmp")
+                try {
+                    tmp.writeBytes(bytes)
+                    if (tmp.renameTo(File(cacheDir, "$name.dat"))) keyFile.writeText(cacheKey(level))
+                } finally {
+                    if (tmp.isFile) tmp.delete()
+                }
             }
         }
         loadResources(handle)

@@ -588,4 +588,33 @@ class LogicTest {
         assertEquals(listOf("month-2026-10", "October", "2026"), heading(at(2026, 10, 24)))
         assertEquals(listOf("month-2025-12", "December", "2025"), heading(at(2025, 12, 31)))
     }
+
+    @Test
+    fun aListTheDeviceCantStoreKeepsTheCopyItHadAndIsFetchedAgain() {
+        val dir = kotlin.io.path.createTempDirectory("lists").toFile()
+        val list = java.io.File(dir, "easylist.txt").apply { writeText("old") }
+        val etag = java.io.File(dir, "easylist.etag").apply { writeText("\"v1\"") }
+        val tmp = java.io.File(dir, "easylist.tmp")
+        assertTrue(app.strata.browser.adblock.FilterUpdateWorker.keep(dir, "easylist", "new", "\"v2\""))
+        assertEquals("new", list.readText())
+        assertEquals("\"v2\"", etag.readText())
+        assertTrue("no temporary file left", !tmp.exists())
+
+        // The download can't be written (a folder refuses it): the list stays, and without its
+        // ETag the next update downloads it again instead of hearing "not modified".
+        java.io.File(tmp, "x").apply { parentFile!!.mkdirs(); writeText("") }
+        assertTrue(!app.strata.browser.adblock.FilterUpdateWorker.keep(dir, "easylist", "newer", "\"v3\""))
+        assertEquals("new", list.readText())
+        assertTrue(!etag.exists())
+        tmp.deleteRecursively()
+
+        // The list can't be replaced: same, and the written copy doesn't stay behind taking room.
+        val other = java.io.File(dir, "other.txt").apply { mkdirs(); java.io.File(this, "x").writeText("") }
+        java.io.File(dir, "other.etag").writeText("\"o1\"")
+        assertTrue(!app.strata.browser.adblock.FilterUpdateWorker.keep(dir, "other", "body", "\"o2\""))
+        assertTrue(other.isDirectory)
+        assertTrue(!java.io.File(dir, "other.etag").exists())
+        assertTrue(!java.io.File(dir, "other.tmp").exists())
+        dir.deleteRecursively()
+    }
 }

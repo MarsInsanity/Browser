@@ -67,10 +67,7 @@ class FilterUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
                         val body = resp.body.string()
                         // Sanity check: never replace a list with an error page.
                         if (body.length < 200 || body.trimStart().startsWith("<")) return@use
-                        val tmp = File(app.blocker.listDir, "${list.id}.tmp")
-                        tmp.writeText(body)
-                        if (tmp.renameTo(target)) changed++
-                        resp.header("ETag")?.let { etagFile.writeText(it) }
+                        if (keep(app.blocker.listDir, list.id, body, resp.header("ETag"))) changed++
                     }
                 } catch (t: Throwable) {
                     Log.w(TAG, "${list.id}: ${t.message}")
@@ -79,6 +76,26 @@ class FilterUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
             app.getSharedPreferences("strata_blocker", Context.MODE_PRIVATE).edit()
                 .putLong("lists_updated_at", System.currentTimeMillis()).apply()
             return changed
+        }
+
+        /**
+         * Stores a downloaded list in [dir]. When the device can't (full, or the file can't be
+         * replaced) the copy already there stays in force, and the list's ETag is dropped so the
+         * next update downloads it again instead of hearing it hasn't changed. Never throws.
+         */
+        internal fun keep(dir: File, id: String, body: String, etag: String?): Boolean {
+            val tmp = File(dir, "$id.tmp")
+            val kept = try {
+                tmp.writeText(body)
+                tmp.renameTo(File(dir, "$id.txt"))
+            } catch (t: Throwable) {
+                Log.w(TAG, "$id: can't store the list: ${t.message}")
+                false
+            } finally {
+                runCatching { if (tmp.isFile) tmp.delete() }
+            }
+            runCatching { File(dir, "$id.etag").let { if (kept && etag != null) it.writeText(etag) else it.delete() } }
+            return kept
         }
     }
 }
