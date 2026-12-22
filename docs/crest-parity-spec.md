@@ -1128,7 +1128,9 @@ Up/Down, New Sub-Space, Make Sub-Space of ▸, Separate from "Primary"…, Lock 
 - Reorder rows/folders/pins by long-press-drag; insertion indicator; folder top/bottom edge = place
   beside, middle band (50%) = file inside; between empty folders supported.
 - Drag a tab onto another **current** tab → creates a folder; into a Saved folder → saves it; into a
-  Current folder → groups it.
+  Current folder → groups it. Since #1980 (Mac and iPhone/iPad) a held tab shows three choices on the
+  tab it's over: its left or right side makes a split with the tab on that side, its middle a folder.
+  Saved tabs offer the same.
 - Drag a whole folder between Saved and Current to move it with contents.
 - Drag a tab onto the page → join/create Split View; onto a Space in the picker → move to that Space
   (loads under destination profile; refusal reasons shown under the picker with `nosign`).
@@ -1230,6 +1232,10 @@ watches the page from the moment it knows the page blocks, so ads a page adds wh
 as they appear (#1838): until the page settles the observer only notes that something changed, looks
 at the whole document are spaced by what the last one cost, and a last look runs when the page settles
 and after each in-page navigation.
+
+**Storage failures** (#1975): a downloaded list the device can't save counts as a failed download: the
+copy it had stays in force and the list is tried again later. Compiled rules that don't read are
+converted again; saving the lists' state is best effort and never stops the app.
 
 **Your Lists**: subscribe by URL (title from `! Title:`), toggle, remove (≤ 30). **My Filters**: editor,
 "One rule per line, as filter lists write them. Block Element adds its rules here." Save/Revert.
