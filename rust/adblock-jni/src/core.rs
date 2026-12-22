@@ -215,7 +215,9 @@ pub fn match_request(engine: &Engine, url: &str, source: &str, kind: &str) -> Ve
         return Verdict::Allow;
     }
     let source = if source.is_empty() { url } else { source };
-    let Ok(request) = Request::new(url, source, kind, "get") else {
+    // Since adblock 0.14 a source that isn't a web address (about:blank, data:, blob:) is an error;
+    // match it as before, with no source domain (third-party), instead of letting it through.
+    let Ok(request) = Request::new(url, source, kind, "get").or_else(|_| Request::new(url, "", kind, "get")) else {
         return Verdict::Allow;
     };
     let result = engine.check_network_request(&request);
@@ -287,6 +289,24 @@ $removeparam=utm_source
             match_request(&e, "data:text/plain,hi", "https://news.test/", "other"),
             Verdict::Allow
         );
+    }
+
+    #[test]
+    fn requests_from_pages_without_a_web_address_are_still_matched() {
+        // A pop-up written into about:blank, a data: or blob: page: no source domain, so third-party.
+        let e = engine();
+        for source in ["about:blank", "data:text/html,<p>hi", "blob:https://news.test/1234", "not a url"] {
+            assert_eq!(
+                match_request(&e, "https://ads.example.com/x.js", source, "script"),
+                Verdict::Block,
+                "from {source}"
+            );
+            assert_eq!(
+                match_request(&e, "https://tracker.test/p", source, "image"),
+                Verdict::Block,
+                "$third-party from {source}"
+            );
+        }
     }
 
     #[test]
