@@ -1,5 +1,7 @@
 package app.strata.browser
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.view.KeyEvent
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -15,6 +17,8 @@ import app.strata.browser.ui.command.PaletteSection
 import app.strata.browser.ui.command.buildSections
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -130,5 +134,48 @@ class KeysAndPaletteTest {
         c.switchSpace(space.id)
         assertTrue(Shortcuts.handle(c, LayoutKey(KeyEvent.KEYCODE_1, '\u0000', altGr)))
         assertEquals(app.store.current.orderedSpaces().first { !it.isPrivate }.id, c.currentSpace().id)
+    }
+
+    @Test
+    fun aLockedSpaceKeepsItsPageAndTabsFromTheKeyboard() {
+        val (c, space) = window("locked")
+        val other = open(space, "https://other.test/", "Other")
+        val secret = open(space, "https://secret.test/", "Secret")
+        c.select(secret.id)
+        app.store.updateSpaceSettings(space.id) { it.copy(lockWithBiometrics = true) }
+        app.unlockedSpaces.clear()
+        val clipboard = app.getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("before", "before"))
+        val zoom = app.engine.session(secret.id).zoom
+        val taken = listOf(
+            key(KeyEvent.KEYCODE_C, ctrl = true, shift = true), key(KeyEvent.KEYCODE_C, ctrl = true, shift = true, alt = true),
+            key(KeyEvent.KEYCODE_W, ctrl = true), key(KeyEvent.KEYCODE_E, ctrl = true), key(KeyEvent.KEYCODE_K, ctrl = true, shift = true),
+            key(KeyEvent.KEYCODE_P, ctrl = true), key(KeyEvent.KEYCODE_T, ctrl = true), key(KeyEvent.KEYCODE_L, ctrl = true),
+            key(KeyEvent.KEYCODE_Y, ctrl = true), key(KeyEvent.KEYCODE_EQUALS, ctrl = true), key(KeyEvent.KEYCODE_1, ctrl = true),
+            key(KeyEvent.KEYCODE_2, ctrl = true), key(KeyEvent.KEYCODE_F5), key(KeyEvent.KEYCODE_F12), key(KeyEvent.KEYCODE_F, ctrl = true),
+        )
+        for (e in taken) assertTrue("$e", Shortcuts.handle(c, e))
+        assertEquals("before", clipboard.primaryClip!!.getItemAt(0).text.toString())
+        assertNotNull(app.store.current.tab(secret.id))
+        assertNotNull(app.store.current.tab(other.id))
+        assertEquals(secret.id, c.selectedTabId())
+        assertNull(c.palette)
+        assertNull(c.utility)
+        assertFalse(c.findOpen)
+        assertEquals(zoom, app.engine.session(secret.id).zoom)
+        // Return and Tab work the Unlock button; a Space can be left.
+        assertFalse(Shortcuts.handle(c, key(KeyEvent.KEYCODE_ENTER)))
+        assertFalse(Shortcuts.handle(c, key(KeyEvent.KEYCODE_TAB)))
+        assertFalse(Shortcuts.handle(c, key(KeyEvent.KEYCODE_ESCAPE)))
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_DPAD_LEFT, ctrl = true, alt = true)))
+        assertTrue(c.currentSpace().id != space.id)
+        c.switchSpace(space.id)
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_1, alt = true)))
+        assertTrue(c.currentSpace().id != space.id)
+        // Unlocked, they work again.
+        c.switchSpace(space.id)
+        app.unlock(space)
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_C, ctrl = true, shift = true)))
+        assertEquals("https://secret.test/", clipboard.primaryClip!!.getItemAt(0).text.toString())
     }
 }

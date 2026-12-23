@@ -25,6 +25,13 @@ object Shortcuts {
      */
     private fun pageShown(c: WindowController): Boolean = c.reader == null && c.peek == null && c.studioSpaceId == null && !c.windowsDialog
 
+    /**
+     * What still works while the Space (or private browsing) is locked: leaving it, and what doesn't
+     * touch its tabs. The page under the lock screen stays loaded, so Ctrl+P printed it, Ctrl+Shift+C
+     * copied its address and Ctrl+W closed it.
+     */
+    private val whileLocked = setOf("New Window", "Private Browsing", "Previous Space", "Next Space", "Settings")
+
     internal val bindings = listOf(
         Binding("New Tab", KeyEvent.KEYCODE_T) { it.newTab() },
         Binding("New Window", KeyEvent.KEYCODE_N) { it.newWindow() },
@@ -100,17 +107,18 @@ object Shortcuts {
         val alt = e.isAltPressed
         // The palette's field uses Esc (reject the gray completion, then close) and Ctrl+N/P (move the selection).
         if (c.palette != null && (e.keyCode == KeyEvent.KEYCODE_ESCAPE || (ctrl && !shift && !alt && e.keyCode in setOf(KeyEvent.KEYCODE_N, KeyEvent.KEYCODE_P)))) return false
+        val locked = c.app.isLocked(c.currentSpace())
         // Tab and Space selection by number.
         if (e.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 && !shift) {
             val n = e.keyCode - KeyEvent.KEYCODE_1
-            if (ctrl && !alt) { c.selectTabIndex(n); return true }
+            if (ctrl && !alt) { if (!locked) c.selectTabIndex(n); return true }
             // Right Alt with a key that types something is AltGr: @, {, [, #… on most European layouts.
             val types = e.metaState and KeyEvent.META_ALT_RIGHT_ON != 0 && e.getUnicodeChar(e.metaState) != 0
             if (alt && !ctrl && !types) { c.selectSpaceIndex(n); return true }
         }
         when (e.keyCode) {
-            KeyEvent.KEYCODE_F5 -> { c.reload(bypass = ctrl); return true }
-            KeyEvent.KEYCODE_F12 -> { c.toggleDevTools(); return true }
+            KeyEvent.KEYCODE_F5 -> { if (!locked) c.reload(bypass = ctrl); return true }
+            KeyEvent.KEYCODE_F12 -> { if (!locked) c.toggleDevTools(); return true }
             KeyEvent.KEYCODE_ESCAPE -> {
                 c.fullscreenSession()?.let { c.exitFullscreen(it); return true }
                 if (c.palette != null || c.peek != null || c.siteControls || c.findOpen || c.reader != null || c.utility != null || c.contextMenu != null ||
@@ -125,6 +133,7 @@ object Shortcuts {
         }
         if (!ctrl && !alt) return false
         val match = bindings.firstOrNull { it.key == e.keyCode && it.ctrl == ctrl && it.shift == shift && it.alt == alt } ?: return false
+        if (locked && match.label !in whileLocked) return true
         if (!match.active(c)) return false
         match.run(c)
         return true
