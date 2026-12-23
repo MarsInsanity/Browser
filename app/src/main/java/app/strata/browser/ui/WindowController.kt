@@ -786,6 +786,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
     fun closeFocused() {
         peek?.let { closePeek(); return }
         if (reader != null) { reader = null; return }
+        // A Custom Tab's page leaves the stack (the last one closes the Custom Tab), and never goes to the Archive.
+        if (customTab != null) { customTabStack.lastOrNull()?.let(::closeCustomTabPage); return }
         val id = focusedTabId() ?: return
         val tab = store.current.tab(id)
         if (tab?.kind == TabKind.PIN && tab.homeUrl != null) {

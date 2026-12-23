@@ -36,6 +36,16 @@ object Shortcuts {
     private val whileLocked = setOf("New Window", "Private Browsing", "Previous Space", "Next Space", "Settings")
 
     /**
+     * A Custom Tab shows only the pages of the link an app opened: just the keys that act on them. The
+     * others would replace the app's page with one of the browser's tabs, or clear tabs nobody sees there.
+     */
+    private val inCustomTab = setOf(
+        "Back", "Forward", "Reload Page", "Reload from Origin", "Stop Loading", "Find in Page", "Find Next", "Find Previous",
+        "Zoom In", "Zoom Out", "Actual Size", "Print", "Copy Page Link", "Copy Link as Markdown",
+        "Developer Tools", "JavaScript Console", "Inspect Elements", "Close Tab",
+    )
+
+    /**
      * Keys a page never gets first: tabs, windows, the address, Spaces, Split View and zoom. WebView zooms
      * on Ctrl +, - and 0 by itself, and moves the focus out of the page for arrows the page doesn't use, so
      * those can't wait for it either. Every other shortcut is the page's first, as in Chrome: Ctrl+S saves
@@ -127,7 +137,7 @@ object Shortcuts {
         if (c.palette != null && (e.keyCode == KeyEvent.KEYCODE_ESCAPE || (ctrl && !shift && !alt && e.keyCode in setOf(KeyEvent.KEYCODE_N, KeyEvent.KEYCODE_P)))) return false
         val locked = c.app.isLocked(c.currentSpace())
         // Tab and Space selection by number.
-        if (e.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 && !shift) {
+        if (e.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 && !shift && c.customTab == null) {
             val n = e.keyCode - KeyEvent.KEYCODE_1
             if (ctrl && !alt) { if (!locked) c.selectTabIndex(n); return true }
             // Right Alt with a key that types something is AltGr: @, {, [, #… on most European layouts.
@@ -155,6 +165,7 @@ object Shortcuts {
         }
         if (!ctrl && !alt) return false
         val match = bindings.firstOrNull { it.key == e.keyCode && it.ctrl == ctrl && it.shift == shift && it.alt == alt } ?: return false
+        if (c.customTab != null && match.label !in inCustomTab) return false
         if (locked && match.label !in whileLocked) return true
         if (!match.active(c)) return false
         if (pageFirst && match.key !in browserKeys && c.giveToPage(e)) return false

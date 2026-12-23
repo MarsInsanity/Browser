@@ -32,6 +32,7 @@ import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.command.PaletteItem
 import app.strata.browser.ui.command.PaletteSection
 import app.strata.browser.ui.command.buildSections
+import app.strata.browser.ui.customtab.CustomTabConfig
 import app.strata.browser.util.Urls
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -195,6 +196,43 @@ class KeysAndPaletteTest {
         app.unlock(space)
         assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_C, ctrl = true, shift = true)))
         assertEquals("https://secret.test/", clipboard.primaryClip!!.getItemAt(0).text.toString())
+    }
+
+    @Test
+    fun aCustomTabOnlyTakesTheKeysForItsPage() {
+        val (c, space) = window("custom-tab")
+        val a = open(space, "https://a.test/", "A")
+        val b = open(space, "https://b.test/", "B")
+        val page = app.store.openTab(space.id, "https://shared.test/", TabKind.TEMP, title = "Shared", hidden = true)
+        c.customTab = CustomTabConfig()
+        c.customTabStack += page.id
+        c.select(page.id)
+        val notHere = listOf(
+            key(KeyEvent.KEYCODE_TAB, ctrl = true), key(KeyEvent.KEYCODE_PAGE_DOWN, ctrl = true), key(KeyEvent.KEYCODE_1, ctrl = true),
+            key(KeyEvent.KEYCODE_9, ctrl = true), key(KeyEvent.KEYCODE_1, alt = true), key(KeyEvent.KEYCODE_K, ctrl = true, shift = true),
+            key(KeyEvent.KEYCODE_K, ctrl = true, shift = true, alt = true), key(KeyEvent.KEYCODE_DPAD_RIGHT, ctrl = true, alt = true),
+            key(KeyEvent.KEYCODE_T, ctrl = true), key(KeyEvent.KEYCODE_L, ctrl = true), key(KeyEvent.KEYCODE_K, ctrl = true),
+            key(KeyEvent.KEYCODE_S, ctrl = true), key(KeyEvent.KEYCODE_N, ctrl = true, shift = true), key(KeyEvent.KEYCODE_D, ctrl = true),
+        )
+        for (e in notHere) assertFalse("$e", Shortcuts.handle(c, e))
+        assertEquals(page.id, c.selectedTabId())
+        assertEquals(space.id, c.currentSpace().id)
+        assertNull(c.palette)
+        assertTrue(listOf(a.id, b.id, page.id).all { app.store.current.tab(it) != null })
+        // What acts on the page works.
+        val zoom = app.engine.session(page.id).zoom
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_EQUALS, ctrl = true)))
+        assertTrue(app.engine.session(page.id).zoom > zoom)
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_R, ctrl = true)))
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_F, ctrl = true)))
+        assertTrue(c.findOpen)
+        // Ctrl+W closes the top page of the Custom Tab, unarchived, and shows the one below.
+        val popup = c.openNew("https://popup.test/", space)
+        assertEquals(popup.id, c.selectedTabId())
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_W, ctrl = true)))
+        assertEquals(listOf(page.id), c.customTabStack.toList())
+        assertEquals(page.id, c.selectedTabId())
+        assertNull(c.notice)
     }
 
     @Test
