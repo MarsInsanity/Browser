@@ -335,7 +335,7 @@ class SyncTest {
             okhttp3.Response.Builder().request(req).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
                 .header("Content-Type", "application/json").body(okhttp3.ResponseBody.create(null, """{"index":0,"last":true,"messages":[]}""")).build()
         }.build()
-        for ((name, value) in listOf("http" to http, "auth" to FxaAuth(http))) {
+        for ((name, value) in listOf("http\$delegate" to lazyOf(http), "auth\$delegate" to lazyOf(FxaAuth(http)))) {
             SyncController::class.java.getDeclaredField(name).apply { isAccessible = true }.set(sync, value)
         }
         return polls

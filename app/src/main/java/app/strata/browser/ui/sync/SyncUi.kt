@@ -115,6 +115,7 @@ fun SyncDialog(c: WindowController) {
 private fun SignInSheet(c: WindowController) {
     val sync = c.app.sync
     val pairing = c.syncPairingUrl
+    val account by sync.account.collectAsState() // a link can open this before the saved account was read
     val flow = remember(pairing) { runCatching { sync.beginSignIn(pairing) }.getOrNull() }
     val bridge = remember(flow) { flow?.let { sync.bridgeFor(it) } }
     var busy by remember { mutableStateOf(false) }
@@ -155,7 +156,7 @@ private fun SignInSheet(c: WindowController) {
                 HorizontalDivider()
                 Box(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 420.dp)) {
                     when {
-                        pairing != null && sync.signedIn ->
+                        pairing != null && account != null && !busy -> // (busy: this sheet is the one signing in)
                             Message("Strata already syncs with a Mozilla account. To connect a different one, sign out in Settings > Sync first.")
                         !pairingConfirmed -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Message(

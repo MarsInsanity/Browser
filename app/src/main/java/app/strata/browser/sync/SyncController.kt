@@ -106,19 +106,22 @@ data class SyncPrefs(
  * from Zen, and imports Zen spaces and bookmarks into Strata.
  */
 class SyncController(private val app: StrataApp) {
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
-    val auth = FxaAuth(http)
-    private val client = SyncClient(http, auth)
+    private val http by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
+    val auth by lazy { FxaAuth(http) }
+    private val client by lazy { SyncClient(http, auth) }
     private val secure = SecureStore(app, "fxa-account")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val prefsFile = app.getSharedPreferences("strata_sync", Context.MODE_PRIVATE)
 
-    private val _account = MutableStateFlow(runCatching { secure.read()?.let { FxaAccount.fromJson(it) } }.getOrNull())
+    /** Null until [savedAccount] has read it (and while signed out). */
+    private val _account = MutableStateFlow<FxaAccount?>(null)
     val account: StateFlow<FxaAccount?> = _account
 
     private val _status = MutableStateFlow(
@@ -169,6 +172,13 @@ class SyncController(private val app: StrataApp) {
     // started before can't save its older copy over it and sign the user back in.
     private val accountLock = Any()
     private val generation = AtomicInteger()
+
+    // Reading it asks the Android Keystore, which can take a while: never on the main thread, where the first frame
+    // would wait for it. Whatever acts on being signed out waits for this first.
+    private val savedAccount = scope.launch {
+        val saved = runCatching { secure.read()?.let { FxaAccount.fromJson(it) } }.getOrNull() ?: return@launch
+        synchronized(accountLock) { _account.compareAndSet(null, saved) }
+    }
 
     private fun currentAccount(): Pair<Int, FxaAccount?> = synchronized(accountLock) { generation.get() to _account.value }
 
@@ -226,6 +236,7 @@ class SyncController(private val app: StrataApp) {
         runCatching {
             val fresh = auth.completeOAuthFlow(flow, outcome)
             savedDownloads.join()
+            savedAccount.join()
             val old = _account.value
             // Signing in again (an expired session) keeps the account; another one never replaces it.
             if (old != null) check(old.uid == fresh.uid) { "That's a different Mozilla account. Sign out in Settings > Sync first." }
@@ -308,6 +319,7 @@ class SyncController(private val app: StrataApp) {
 
     /** Runs a pass, then polls for sent tabs. False if the sync server couldn't be reached (the background job retries soon). */
     suspend fun syncOnce(manual: Boolean): Boolean {
+        savedAccount.join()
         if (_account.value == null || !mutex.tryLock()) return true
         try {
             val (gen, acct) = currentAccount()
@@ -513,9 +525,12 @@ class SyncController(private val app: StrataApp) {
                 if (_account.value != null) pollIfIdle()
             }
         }
-        if (_account.value == null) return
-        val last = _status.value.lastSyncMs
-        if (System.currentTimeMillis() - last > 10 * 60_000) syncNow() else scope.launch { pollIfIdle() }
+        scope.launch {
+            savedAccount.join()
+            if (_account.value == null) return@launch
+            val last = _status.value.lastSyncMs
+            if (System.currentTimeMillis() - last > 10 * 60_000) syncOnce(manual = false) else pollIfIdle()
+        }
     }
 
     fun onBackground() {
@@ -524,6 +539,7 @@ class SyncController(private val app: StrataApp) {
         // Zen lists our tabs as of the last sync: send the ones open when the user left. Through WorkManager, so the
         // pass finishes even once the process is cached or frozen.
         scope.launch {
+            savedAccount.join()
             if (!leavingNeedsSync()) return@launch
             val req = OneTimeWorkRequestBuilder<SyncWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -579,6 +595,14 @@ class SyncController(private val app: StrataApp) {
 
     /** The background job is wanted while signed in with a sign-in that still works. */
     internal val backgroundWanted: Boolean get() = _account.value != null && !prefsFile.getBoolean(NEEDS_SIGN_IN, false)
+
+    /** [scheduleBackground] at app start: only once the account is known, or it would remove the job every time. */
+    fun scheduleBackgroundOnStart() {
+        scope.launch {
+            savedAccount.join()
+            scheduleBackground()
+        }
+    }
 
     /** Schedules the background job when [backgroundWanted]; otherwise removes it. */
     fun scheduleBackground() {
