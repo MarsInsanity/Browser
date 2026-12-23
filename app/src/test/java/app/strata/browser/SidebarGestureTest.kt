@@ -191,6 +191,17 @@ class SidebarGestureTest {
     }
 
     @Test
+    fun rightClickingATabsCloseButtonOpensTheTabsMenu() {
+        val c = window("First page", "Second page")
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("Close tab").onFirst().performMouseInput { rightClick() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Duplicate Tab").assertExists()
+        assertEquals(listOf("First page", "Second page"), c.titles())
+    }
+
+    @Test
     fun aDragTheSystemCancelsChangesNothing() {
         val c = window("One", "Two", "Three", "Four")
         compose.setContent { BrowserScreen(c) }

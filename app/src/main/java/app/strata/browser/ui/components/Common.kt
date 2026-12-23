@@ -170,7 +170,7 @@ private fun Modifier.keyboardClick(onClick: () -> Unit, onContextMenu: ((Offset)
  * same gesture as [browserClickable], without turning the surface into a button for accessibility
  * services.
  */
-fun Modifier.absorbTaps(onTap: () -> Unit = {}): Modifier = tapGesture(onTap, null, null, null, null, null, null)
+fun Modifier.absorbTaps(onTap: () -> Unit = {}): Modifier = tapGesture(onTap, null, null, null, null, null, null, absorb = true)
 
 private fun Modifier.tapGesture(
     onClick: () -> Unit,
@@ -180,6 +180,7 @@ private fun Modifier.tapGesture(
     onDrag: DragHandler?,
     onModifiedClick: ((androidx.compose.ui.input.pointer.PointerKeyboardModifiers) -> Boolean)?,
     onMenuDismiss: (() -> Unit)?,
+    absorb: Boolean = false,
 ): Modifier = this
     .composed {
         // The gesture keeps running across recompositions (hover, drag state and selection all
@@ -199,7 +200,7 @@ private fun Modifier.tapGesture(
         Modifier.onGloballyPositioned { coords[0] = it }.pointerInput(onContextMenu != null, onMiddleClick != null, onDoubleClick != null, onDrag != null) {
             // A touch hold that registered (ready to drag, or about to open the menu) is felt, so
             // it's clear when moving will drag rather than scroll the list.
-            gesture(click, menu, middle, double, drag, modified, dismissMenu, coords) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) }
+            gesture(click, menu, middle, double, drag, modified, dismissMenu, coords, absorb) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) }
         }
     }
 
@@ -219,6 +220,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
     modifiedRef: androidx.compose.runtime.State<((androidx.compose.ui.input.pointer.PointerKeyboardModifiers) -> Boolean)?>,
     dismissMenuRef: androidx.compose.runtime.State<(() -> Unit)?>,
     coordsRef: Array<androidx.compose.ui.layout.LayoutCoordinates?>,
+    absorb: Boolean,
     onLongPressed: () -> Unit,
 ) {
         val onClick: () -> Unit = { clickRef.value() }
@@ -237,7 +239,8 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
             fun inWindow(p: Offset): Offset = coordsRef[0]?.takeIf { it.isAttached }?.localToWindow(p) ?: p
             val downInWindow = inWindow(down.position)
             if (event.buttons.isSecondaryPressed) {
-                down.consume()
+                // With no menu of its own (a tab's close button), a right click is for what it sits in.
+                if (onContextMenu != null || absorb) down.consume()
                 onContextMenu?.invoke(down.position)
                 return@awaitEachGesture
             }
