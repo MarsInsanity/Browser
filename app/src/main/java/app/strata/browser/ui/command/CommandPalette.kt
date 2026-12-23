@@ -227,7 +227,8 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     // the rest in sidebar order), so a run of partial matches can't push it out of the rows.
     val exact = { t: Tab -> t.displayTitle.trim().equals(q, ignoreCase = true) }
     val fixed = Urls.fixup(q, c.searchTemplate(space))
-    val showsAddress = { t: Tab -> looksLikeUrl && Urls.sameAddress(t.url, fixed) }
+    val isAddress = looksLikeUrl && Urls.isAddress(q)
+    val showsAddress = { t: Tab -> isAddress && Urls.sameAddress(t.url, fixed) }
     val openTabs = s.tabs.filter { t ->
         val sp = s.space(t.spaceId)
         if (t.hidden) return@filter false
@@ -240,13 +241,15 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     val tabMatch = if (q.length < 2) null else inSpace.firstOrNull(exact) ?: inSpace.firstOrNull(showsAddress) ?: inSpace.firstOrNull { t ->
         val host = Urls.displayHost(t.url)
         // A whole address opens: a tab on another page of that site is listed below. Part of a name goes to its tab.
-        if (looksLikeUrl) host.startsWith(lower) && host != lower
+        if (isAddress) host.startsWith(lower) && host != lower
         else host.startsWith(lower) || t.displayTitle.lowercase().startsWith(lower)
     }
     if (tabMatch != null) top += PaletteItem.SwitchTab(tabMatch, null)
     // Intent row: open the address, or search.
-    if (looksLikeUrl) top += PaletteItem.Open(fixed, Urls.displayUrl(fixed).ifBlank { q }, "Open address")
+    if (isAddress) top += PaletteItem.Open(fixed, Urls.displayUrl(fixed).ifBlank { q }, "Open address")
     top += PaletteItem.Search(q, engineName)
+    // A name with an ending the internet doesn't have is searched first (node.js); a company's own network may have it.
+    if (looksLikeUrl && !isAddress) Urls.address(q)?.let { top += PaletteItem.Open(it, Urls.displayUrl(it).ifBlank { q }, "Open address") }
     sections += PaletteSection(null, top)
 
     val tabs = (inSpace + openTabs.filter { it.spaceId != space.id }).sortedByDescending(exact)
@@ -383,7 +386,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
 
     fun submit(where: OpenIn) {
         if (completion != null && flat.getOrNull(selectedIndex) !is PaletteItem.SwitchTab && selectedIndex == 0) {
-            val url = Urls.fixup(completion, c.searchTemplate(space))
+            val url = Urls.fixup(completion, c.searchTemplate(space), anyEnding = true) // a site visited before
             c.palette = null
             if (mode == PaletteMode.NEW_TAB) c.openFromNewTab(url, where) else c.open(url, where)
             c.focusPage(where)

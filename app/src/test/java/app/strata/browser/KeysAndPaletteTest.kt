@@ -136,6 +136,28 @@ class KeysAndPaletteTest {
         assertTrue("typing one letter and Return still searches", sections.first().items.first() is PaletteItem.Search)
     }
 
+    @Test
+    fun namesWithADotThatAreNoAddressAreSearched() {
+        fun search(q: String) = Urls.searchUrl(q, ddg)
+        for (q in listOf("node.js", "vue.js", "package.json", "v1.2.3", "3.14", "report.pdf", "Node.JS")) assertEquals(q, search(q), Urls.fixup(q, ddg))
+        for (q in listOf("example.com", "EXAMPLE.COM", "main.py", "bücher.de", "日本語.jp", "президент.рф", "example.рф", "wiki.corp/page", "wiki.corp:8080", "example.com?q=1")) {
+            assertEquals("https://$q", Urls.fixup(q, ddg))
+        }
+        for (q in listOf("192.168.1.1", "localhost", "localhost:3000", "nas.local", "10.0.0.2:8123")) assertEquals("http://$q", Urls.fixup(q, ddg))
+        assertEquals("https://router.lan", Urls.fixup("router.lan", ddg))
+        // A pin's own address is one, whatever its ending.
+        assertEquals("https://wiki.corp", Urls.address("wiki.corp"))
+        assertNull(Urls.address("not an address"))
+
+        // The palette searches first and keeps the address below.
+        val (c, _) = window("dotted-search")
+        val engine = app.settings.searchEngineFor(c.currentSpace()).name
+        val top = buildSections(c, "node.js", emptyList(), emptyList()).first().items
+        assertEquals(listOf(PaletteItem.Search("node.js", engine), PaletteItem.Open("https://node.js", "node.js", "Open address")), top)
+        val address = buildSections(c, "example.com", emptyList(), emptyList()).first().items
+        assertTrue("$address", address[0] is PaletteItem.Open && address[1] is PaletteItem.Search)
+    }
+
     // ---- Shortcuts -------------------------------------------------------------------------
 
     @Test
