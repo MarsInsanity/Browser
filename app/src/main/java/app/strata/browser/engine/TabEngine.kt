@@ -668,7 +668,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
                     override fun onNavigationCompleted(navigation: Navigation) {
                         // A download or a 204 doesn't replace the page: back to the one that is shown.
-                        if (navigation.isSameDocument || navigation.didCommit() || s.pageUrlForBlocking != navigation.url) return
+                        if (navigation.isSameDocument || navigation.didCommit()) return
+                        if (sameAddress(s.openingUrl, navigation.url)) s.openingUrl = null
+                        if (s.pageUrlForBlocking != navigation.url) return
                         val shown = s.webView?.url ?: s.url
                         if (Urls.isHttp(shown) && shown != navigation.url) beginDocument(s, shown, resetCount = false)
                     }
@@ -898,7 +900,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      */
     private fun prepareScriptlets(s: TabSession, url: String?, navigation: Boolean = true): Boolean {
         // Every main-frame navigation passes here before it starts (history entries don't).
-        if (navigation && url != null) s.pendingMainUrl = url
+        if (navigation && url != null) {
+            s.pendingMainUrl = url
+            s.openingUrl = url
+        }
         if (!docStartSupported || url == null || !Urls.isHttp(url)) return false
         val wv = s.webView ?: return false
         if (levelFor(s.tabId, url) == BlockingLevel.OFF) {
@@ -2090,6 +2095,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             when (scheme) {
                 "http", "https" -> {
                     s.pendingMainUrl = url // also when a rewrite below restarts it (same host)
+                    s.openingUrl = url
                     val prefs = app.settings.current
                     val level = levelFor(s.tabId, url)
                     val v = documentVerdict(level, url)
@@ -2188,7 +2194,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             // What the page before still had to say (an alert nobody saw yet, see answeredUnseen) goes with it.
             (s.prompt as? PagePrompt.JsDialog)?.decline()
             val media = s.media
-            (view.getTag(BRIDGE_TAG) as? JsBridge)?.resetMedia()
+            (view.getTag(BRIDGE_TAG) as? JsBridge)?.newDocument()
             s.resetForNavigation(url)
             // Another site's page opens at that site's zoom (the page itself asked the bridge already).
             if (Urls.isHttp(url)) s.zoom = siteZoom(s, url)

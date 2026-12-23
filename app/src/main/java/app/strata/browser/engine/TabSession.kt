@@ -169,6 +169,8 @@ class TabSession(val tabId: String) {
     internal val httpOnlyHosts = HashSet<String>()
     /** The address the main frame is loading (or last loaded): certificate errors from other hosts are subresources. */
     internal var pendingMainUrl: String? = null
+    /** The page a navigation under way will open; null again when it opened none. Read by the bridge (JsBridge.ownPage). */
+    @Volatile internal var openingUrl: String? = null
     /** The address whose error page is on screen: not a visit, and its title isn't the site's. Main thread. */
     internal var failedMainUrl: String? = null
     /** The page opening now is one that had failed before (a Reload that worked: the first real visit). */

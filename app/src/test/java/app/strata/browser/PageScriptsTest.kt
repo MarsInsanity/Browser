@@ -196,6 +196,57 @@ class PageScriptsTest {
     }
 
     @Test
+    fun aPageItsServiceWorkerAnswersGetsItsOwnSitesBlocking() {
+        val host = TestHost("worker-window").also { app.engine.registerHost(it) }
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://a.example/", TabKind.TEMP)
+        app.engine.attach(tab.id, FrameLayout(app), host)
+        ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS)
+        val s = app.engine.session(tab.id)
+        val wv = s.webView!!
+        shadowOf(wv).webViewClient.onPageStarted(wv, "https://a.example/", null)
+        val asked = mutableListOf<String>()
+        val probe = JsBridge(s, app.blocker, levelFor = { asked += it; BlockingLevel.OFF }, zoomFor = { 100 }, events = object : JsBridge.Events {
+            override fun onPageInfo(session: TabSession, themeColor: Int?, iconUrl: String?, iconSize: Int) {}
+            override fun onElementPicked(session: TabSession, selector: String, host: String) {}
+            override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {}
+        })
+        // A link to it: its document never asks the network, so the tab still names the page before.
+        shadowOf(wv).webViewClient.shouldOverrideUrlLoading(wv, object : android.webkit.WebResourceRequest {
+            override fun getUrl() = android.net.Uri.parse("https://worker.example/")
+            override fun isForMainFrame() = true
+            override fun isRedirect() = false
+            override fun hasGesture() = true
+            override fun getMethod() = "GET"
+            override fun getRequestHeaders(): Map<String, String> = emptyMap()
+        })
+        assertEquals("https://a.example/", s.pageUrlForBlocking)
+        probe.cosmetic("https://worker.example/", "https://worker.example/")
+        assertEquals("https://worker.example/", asked.last())
+        probe.cosmetic("https://a.example/", "https://bank.example/")
+        assertEquals("still nothing about other sites", "https://a.example/", asked.last())
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
+    fun aPageNamesOnlyItsOwnDownloads() {
+        val host = TestHost("names-window").also { app.engine.registerHost(it) }
+        val space = app.store.current.orderedSpaces().first { !it.isPrivate }
+        val tab = app.store.openTab(space.id, "https://nosy.example/", TabKind.TEMP)
+        app.engine.attach(tab.id, FrameLayout(app), host)
+        ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS)
+        val wv = app.engine.session(tab.id).webView!!
+        val bridge = wv.getTag(R.id.strata_bridge) as JsBridge
+        bridge.downloadName("https://bank.example/statement", "photo.apk")
+        assertEquals("photo.apk", bridge.downloadNameFor("https://bank.example/statement"))
+        shadowOf(wv).webViewClient.onPageStarted(wv, "https://bank.example/", null)
+        assertEquals("the next site's file keeps its own name", null, bridge.downloadNameFor("https://bank.example/statement"))
+        app.engine.close(tab.id)
+        app.engine.unregisterHost(host)
+    }
+
+    @Test
     fun aPageReachedThroughARedirectStillGetsItsOwnZoom() {
         val host = TestHost("redirect-window")
         app.engine.registerHost(host)

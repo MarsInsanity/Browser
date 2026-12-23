@@ -51,7 +51,11 @@ class JsBridge(
      */
     private fun ownPage(address: String?): String {
         val page = session.pageUrlForBlocking
-        return address?.take(MAX_URL)?.takeIf { Urls.isHttp(it) && Urls.host(it) == Urls.host(page) } ?: page
+        val asked = address?.take(MAX_URL)?.takeIf { Urls.isHttp(it) } ?: return page
+        val host = Urls.host(asked)
+        // A page its service worker answers never asks the network, so the tab hears of it only once it has
+        // started: until then it is the page the tab is on its way to.
+        return if (host == Urls.host(page) || host == Urls.host(session.openingUrl)) asked else page
     }
 
     /** Cosmetic resources for a frame at [url], at the blocking level of the top-level page [top]. */
@@ -103,10 +107,11 @@ class JsBridge(
         }
     }
 
-    /** A new document: the frames that reported before are gone (main thread). */
-    fun resetMedia() {
+    /** A new document: the frames that reported before are gone, and the names given to files (main thread). */
+    fun newDocument() {
         mediaFrames.clear()
         mediaFrame = null
+        synchronized(downloadNames) { downloadNames.clear() }
     }
 
     private fun mergedMedia(): MediaState {
