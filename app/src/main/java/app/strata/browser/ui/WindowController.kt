@@ -963,10 +963,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     fun newFolder(saved: Boolean, parentId: String? = null, withTab: String? = null): Folder {
-        val f = store.createFolder(currentSpace().id, "New Folder", parentId).let { f ->
-            store.updateFolder(f.id) { it.copy(saved = saved) }
-            f.copy(saved = saved)
-        }
+        val f = store.createFolder(currentSpace().id, "New Folder", parentId, saved)
         withTab?.let { store.moveTab(it, if (saved) TabKind.SAVED else TabKind.TEMP, f.id) }
         renameTarget = MenuTarget.FolderItem(f.id)
         return f
