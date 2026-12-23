@@ -1261,7 +1261,9 @@ class WindowController(val app: StrataApp, val windowId: String) {
         focusedTabId()?.let { id -> engine.startElementPicker(id) { notice = Notice("Block Element doesn't work on this page") } }
     }
 
-    fun onElementPicked(selector: String, host: String) {
+    fun onElementPicked(selector: String, host: String, tabId: String) {
+        // The picker has hidden it in the page already. A rule would leave a private site's name in Settings.
+        if (engine.isPrivate(tabId)) { notice = Notice("Element hidden until this page reloads"); return }
         app.blocker.addCustomFilter("$host##$selector")
         notice = Notice("Element hidden on $host")
     }

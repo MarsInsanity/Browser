@@ -680,7 +680,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun returnsToOpener(session: TabSession): Boolean = controller.returnsToOpener(session.tabId)
 
-    override fun onElementPicked(session: TabSession, selector: String, host: String) = controller.onElementPicked(selector, host)
+    override fun onElementPicked(session: TabSession, selector: String, host: String) = controller.onElementPicked(selector, host, session.tabId)
 
     override fun openLinkFromPage(session: TabSession, url: String, background: Boolean) {
         val s = app.store.current
