@@ -14,9 +14,25 @@ import app.strata.browser.engine.WindowHost
 import app.strata.browser.model.BlockingLevel
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.page.ErrorOverlay
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.ScrollWheel
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
@@ -198,6 +214,27 @@ class BlockingTest {
 @Config(sdk = [35])
 class BlockedPageTest {
     @get:org.junit.Rule val compose = androidx.compose.ui.test.junit4.createComposeRule()
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    @Config(sdk = [35], qualifiers = "w1000dp-h800dp-mdpi")
+    fun aNoticeLeavesTrackpadSwipesToThePageUnderIt() {
+        var height by androidx.compose.runtime.mutableStateOf(800)
+        var reached = 0
+        compose.setContent {
+            Box(Modifier.size(1000.dp, height.dp)) {
+                // Stands in for the page view, which turns swipes and a mouse's Forward button into navigation.
+                Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) { awaitPointerEvent(); reached++ } } }.testTag("page"))
+                ErrorOverlay(PageError.Insecure("http://only-http.test/"), onRetry = {})
+            }
+        }
+        compose.onNodeWithTag("page").performMouseInput { moveTo(androidx.compose.ui.geometry.Offset(60f, 60f)); scroll(3f, ScrollWheel.Horizontal) }
+        compose.runOnIdle { assertTrue("the page view gets the events", reached > 0) }
+        // Too low for the notice (a Peek): it scrolls instead, so its buttons stay in reach.
+        height = 200
+        compose.waitForIdle()
+        compose.onNodeWithText("Continue to http://only-http.test").performScrollTo().assertIsDisplayed()
+    }
 
     @Test
     fun aBlockedPageOffersGoingBackOrContinuingOnce() {

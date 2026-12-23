@@ -550,54 +550,59 @@ private fun LinkStatus(url: String?, modifier: Modifier) {
 
 @Composable
 internal fun ErrorOverlay(error: PageError, onRetry: () -> Unit, onBack: () -> Unit = {}, onContinue: () -> Unit = {}) {
-    Column(
-        // Scrolls in a card too low for it (a Peek, a Split View pane), so its buttons stay in reach.
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).verticalScroll(rememberScrollState()).padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        val (icon, title, body) = when (error) {
-            is PageError.Network -> Triple(
-                Icons.Rounded.CloudOff,
-                "Can't open this page",
-                "${Urls.displayHost(error.url)} couldn't be reached. ${error.description}".trim(),
-            )
-            is PageError.Crashed -> Triple(
-                Icons.Rounded.ErrorOutline,
-                if (error.outOfMemory) "This page was unloaded to save memory" else "This page crashed",
-                "Reload to continue where you left off.",
-            )
-            is PageError.Blocked -> Triple(
-                Icons.Rounded.Shield,
-                "Blocked",
-                "Strata blocked ${Urls.displayHost(error.url)}. Your filter lists have it as an ad, tracking, scam or malware site.",
-            )
-            is PageError.Insecure -> Triple(
-                Icons.Rounded.NoEncryption,
-                "This site doesn't support a secure connection",
-                "${Urls.displayHost(error.url)} couldn't be opened over HTTPS. You can open its http:// page instead, but it isn't " +
-                    "encrypted: others on your network could see or change what you send and receive there.",
-            )
-        }
-        Icon(icon, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(14.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.semantics { paneTitle = title; heading() })
-        Spacer(Modifier.height(8.dp))
-        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
-            modifier = Modifier.widthIn(max = 560.dp))
-        Spacer(Modifier.height(20.dp))
-        if (error is PageError.Blocked) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onContinue) { Text("Continue once") }
-                Button(onClick = onBack) { Text("Go back") }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Scrolls in a card too low for it (a Peek, a Split View pane), so its buttons stay in reach. Only there: a
+        // scrolling notice keeps trackpad swipes and a mouse's side buttons from the page view under it, which navigates.
+        val low = maxHeight < 480.dp * LocalDensity.current.fontScale
+        Column(
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)
+                .then(if (low) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(32.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val (icon, title, body) = when (error) {
+                is PageError.Network -> Triple(
+                    Icons.Rounded.CloudOff,
+                    "Can't open this page",
+                    "${Urls.displayHost(error.url)} couldn't be reached. ${error.description}".trim(),
+                )
+                is PageError.Crashed -> Triple(
+                    Icons.Rounded.ErrorOutline,
+                    if (error.outOfMemory) "This page was unloaded to save memory" else "This page crashed",
+                    "Reload to continue where you left off.",
+                )
+                is PageError.Blocked -> Triple(
+                    Icons.Rounded.Shield,
+                    "Blocked",
+                    "Strata blocked ${Urls.displayHost(error.url)}. Your filter lists have it as an ad, tracking, scam or malware site.",
+                )
+                is PageError.Insecure -> Triple(
+                    Icons.Rounded.NoEncryption,
+                    "This site doesn't support a secure connection",
+                    "${Urls.displayHost(error.url)} couldn't be opened over HTTPS. You can open its http:// page instead, but it isn't " +
+                        "encrypted: others on your network could see or change what you send and receive there.",
+                )
             }
-        } else if (error is PageError.Insecure) {
-            // The safe choice is the prominent one; going on is remembered for the site.
-            Button(onClick = onBack) { Text("Go back") }
-            Spacer(Modifier.height(4.dp))
-            TextButton(onClick = onContinue) { Text("Continue to http://${Urls.displayHost(error.url)}") }
-        } else {
-            Button(onClick = onRetry) { Text("Reload") }
+            Icon(icon, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(14.dp))
+            Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.semantics { paneTitle = title; heading() })
+            Spacer(Modifier.height(8.dp))
+            Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(max = 560.dp))
+            Spacer(Modifier.height(20.dp))
+            if (error is PageError.Blocked) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onContinue) { Text("Continue once") }
+                    Button(onClick = onBack) { Text("Go back") }
+                }
+            } else if (error is PageError.Insecure) {
+                // The safe choice is the prominent one; going on is remembered for the site.
+                Button(onClick = onBack) { Text("Go back") }
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = onContinue) { Text("Continue to http://${Urls.displayHost(error.url)}") }
+            } else {
+                Button(onClick = onRetry) { Text("Reload") }
+            }
         }
     }
 }
