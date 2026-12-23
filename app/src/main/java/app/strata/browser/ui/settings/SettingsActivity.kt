@@ -347,7 +347,7 @@ private fun General(app: StrataApp, s: AppSettings, session: SessionState, set: 
         Toggle("Start on new tab", !s.restoreSession, "When the app starts, windows open on the Start Page instead of the last tab") { v -> set { it.copy(restoreSession = !v) } }
     }
     Section("Theme") {
-        Choice("Appearance", listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark"), s.themeMode) { v -> set { it.copy(themeMode = v) } }
+        Choice("Appearance", listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark"), s.themeMode) { v -> set { it.copy(themeMode = v) }; app.applyThemeMode() }
         Divider()
         val icons = AppIcons
         if (icons.available.size > 1) {

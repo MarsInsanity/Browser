@@ -1,6 +1,7 @@
 package app.strata.browser
 
 import android.app.ActivityManager
+import android.app.UiModeManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.data.ThemeMode
 import app.strata.browser.engine.MediaService
 import app.strata.browser.engine.MediaState
 import app.strata.browser.model.Space
@@ -371,5 +373,25 @@ class WindowsAndLocksTest {
         compose.runOnUiThread { c.switchSpace(private.id) }
         compose.waitForIdle()
         compose.onAllNodesWithText("Private page").assertCountEquals(2) // in the sidebar and in the list
+    }
+
+    @Test
+    fun pagesFollowTheAppearanceChosenInSettings() {
+        // What a page is told (prefers-color-scheme, Dark pages) comes from the app's night mode.
+        val night = shadowOf(app.getSystemService(UiModeManager::class.java))
+        compose.setContent { SettingsRoot(app, Page.GENERAL) {} }
+        compose.waitForIdle()
+        fun choose(label: String) {
+            compose.onNodeWithText(label).performScrollTo().performClick()
+            compose.waitForIdle()
+        }
+        choose("Dark")
+        assertEquals(ThemeMode.DARK, app.settings.current.themeMode)
+        assertEquals(UiModeManager.MODE_NIGHT_YES, night.applicationNightMode)
+        choose("Light")
+        assertEquals(UiModeManager.MODE_NIGHT_NO, night.applicationNightMode)
+        // The system remembers it: going back to System has to say so.
+        choose("System")
+        assertEquals(UiModeManager.MODE_NIGHT_AUTO, night.applicationNightMode)
     }
 }
