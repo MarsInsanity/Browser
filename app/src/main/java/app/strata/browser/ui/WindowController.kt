@@ -530,7 +530,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             OpenIn.BACKGROUND -> openNew(url, space, select = false)
             OpenIn.SPLIT -> {
                 // Shown at once beside the current page: no "Opened in background" notice.
-                if (current == null || customTab != null) openNew(url, space, select = true)
+                if (current == null || customTab != null || splitFull(current)) openNew(url, space, select = true)
                 else splitWith(current, store.openTab(space.id, url, TabKind.TEMP, atTop = app.settings.current.newTabsAtTop).id)
             }
             OpenIn.PEEK -> peekUrl(url, current?.let { engine.session(it) })
@@ -989,7 +989,22 @@ class WindowController(val app: StrataApp, val windowId: String) {
         store.update { s -> s.copy(folders = s.folders.map { if (it.spaceId == spaceId) it.copy(expanded = false) else it }) }
     }
 
+    /** Whether [tabId]'s Split View has no room for another tab; says so. */
+    private fun splitFull(tabId: String): Boolean {
+        val group = store.current.split(store.current.tab(tabId)?.splitGroupId) ?: return false
+        if (group.tabIds.size < 4) return false
+        notice = Notice("Split View holds up to four tabs")
+        return true
+    }
+
     fun splitWith(a: String, other: String) {
+        // Before anything moves: a full Split View stays as it is, and a tab already in it is only focused.
+        store.current.split(store.current.tab(a)?.splitGroupId)?.takeIf { other in it.tabIds }?.let {
+            select(a)
+            store.focusInSplit(it.id, other)
+            return
+        }
+        if (splitFull(a)) return
         val space = store.current.space(store.current.tab(a)?.spaceId)
         val tabB = store.current.tab(other) ?: return
         // A tab from another Space joins this one (reloading in its profile when they differ, as Move

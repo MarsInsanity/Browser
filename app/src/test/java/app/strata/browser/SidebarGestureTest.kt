@@ -184,6 +184,29 @@ class SidebarGestureTest {
         assertEquals("the layout chosen in between stays", SplitLayout.ROWS, now.layout)
     }
 
+    @Test
+    fun aFifthTabLeavesAFullSplitAlone() {
+        val c = window("One", "Two", "Three", "Four", "Five")
+        val four = listOf("One", "Two", "Three", "Four").map { tab(it).id }
+        val group = app.store.createSplit(four)!!
+        val before = app.store.current.split(group.id)
+        c.splitWith(four[0], tab("Five").id)
+        assertEquals(before!!.tabIds, app.store.current.split(group.id)?.tabIds)
+        assertEquals(1, app.store.current.splits.count { it.spaceId == c.currentSpace().id })
+        assertNull(tab("Five").splitGroupId)
+        assertEquals("Split View holds up to four tabs", c.notice?.text)
+        // A tab that is already in it is only focused.
+        c.splitWith(four[0], four[2])
+        assertEquals(four, app.store.current.split(group.id)?.tabIds)
+        assertEquals(four[2], c.focusedTabId())
+        // A link opened in Split View opens as a normal tab.
+        c.open("https://six.test/", OpenIn.SPLIT)
+        assertEquals(four, app.store.current.split(group.id)?.tabIds)
+        val six = app.store.current.tabs.single { it.url == "https://six.test/" }
+        assertNull(six.splitGroupId)
+        assertEquals(six.id, c.selectedTabId())
+    }
+
     // ---- Holds, clicks and drags -------------------------------------------------------------
 
     @Test
