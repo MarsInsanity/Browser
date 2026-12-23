@@ -268,7 +268,14 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
                     val e = awaitPointerEvent()
                     val ch = e.changes.firstOrNull { it.id == down.id }
                     if (ch == null) { handler.onEnd(cancelled = true); return }
-                    if (!ch.pressed) { ch.consume(); handler.onEnd(cancelled = false); return }
+                    if (!ch.pressed) {
+                        // Compose reports a touch the system took over, or an element that went away, as an
+                        // already consumed lift: nothing was dropped.
+                        val cancelled = ch.isConsumed
+                        ch.consume()
+                        handler.onEnd(cancelled)
+                        return
+                    }
                     val now = inWindow(ch.position)
                     val delta = now - last
                     last = now

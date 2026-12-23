@@ -190,6 +190,44 @@ class SidebarGestureTest {
         assertFalse("the button under the finger was pressed too", c.siteControls)
     }
 
+    @Test
+    fun aDragTheSystemCancelsChangesNothing() {
+        val c = window("One", "Two", "Three", "Four")
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val order = c.titles()
+        val from = bounds("One").center
+        compose.onRoot().performTouchInput { down(from); advanceEventTime(800); repeat(4) { moveBy(Offset(0f, 10f), delayMillis = 16) } }
+        compose.waitForIdle()
+        // Over the last tab's lower edge (the list moved down when the drag began, to offer the pins).
+        val to = bounds("Four").let { Offset(it.center.x, it.bottom - 4f) }
+        compose.onRoot().performTouchInput { moveTo(to) }
+        compose.waitForIdle()
+        compose.onRoot().performTouchInput { cancel() }
+        compose.waitForIdle()
+        assertEquals(order, c.titles())
+        assertTrue("filed into a folder", app.store.current.folders.none { it.spaceId == c.currentSpace().id })
+    }
+
+    @Test
+    fun aDraggedTabWhoseSidebarGoesAwayStaysWhereItWas() {
+        val c = window("One", "Two", "Three", "Four")
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val order = c.titles()
+        val from = bounds("One").center
+        compose.onRoot().performMouseInput { moveTo(from); press(); repeat(4) { moveBy(Offset(0f, 10f)) } }
+        compose.waitForIdle()
+        val to = bounds("Four").let { Offset(it.center.x, it.bottom - 4f) }
+        compose.onRoot().performMouseInput { moveTo(to) }
+        compose.waitForIdle()
+        compose.runOnUiThread { c.toggleSidebar() }
+        compose.waitForIdle()
+        compose.onRoot().performMouseInput { release() }
+        compose.waitForIdle()
+        assertEquals(order, c.titles())
+    }
+
     /** What Android's touchpad driver sends: a finger's pointer from a mouse source, with the button it clicked. */
     private fun trackpad(action: Int, at: Offset, time: Long, buttons: Int = MotionEvent.BUTTON_PRIMARY) {
         val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER })
