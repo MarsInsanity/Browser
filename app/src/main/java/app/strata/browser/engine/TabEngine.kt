@@ -784,7 +784,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
         override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {
             // Decoding and writing a large file would freeze the browser: in the background.
-            blobIo.execute { runCatching { app.downloads.saveBytes(Base64.decode(base64, Base64.DEFAULT), fileName, mime, session.tabId) } }
+            val storageId = spaceOf(session.tabId)?.storageId
+            blobIo.execute { runCatching { app.downloads.saveBytes(Base64.decode(base64, Base64.DEFAULT), fileName, mime, session.tabId, storageId) } }
         }
 
         override fun onBlobFailed(session: TabSession, tooLarge: Boolean) {

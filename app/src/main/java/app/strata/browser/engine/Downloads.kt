@@ -1,6 +1,7 @@
 package app.strata.browser.engine
 
 import android.app.DownloadManager
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -58,7 +59,7 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         storageId: String?,
         tabId: String? = null,
     ): Long? {
-        if (url.startsWith("data:")) return runCatching { saveDataUrl(url, contentDisposition, mimeType, tabId) }.getOrElse {
+        if (url.startsWith("data:")) return runCatching { saveDataUrl(url, contentDisposition, mimeType, tabId, storageId) }.getOrElse {
             Toast.makeText(context, "Couldn't save this file", Toast.LENGTH_SHORT).show()
             null
         }
@@ -88,8 +89,8 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         }
     }
 
-    /** Saves base64 payloads (data: URLs, blobs converted by the page script). */
-    fun saveBytes(bytes: ByteArray, fileName: String, mime: String, tabId: String? = null): Boolean = runCatching {
+    /** Saves base64 payloads (data: URLs, blobs converted by the page script), listed with [storageId]'s downloads. */
+    fun saveBytes(bytes: ByteArray, fileName: String, mime: String, tabId: String? = null, storageId: String? = null): Boolean = runCatching {
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, fileName)
@@ -101,6 +102,8 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
             values.clear()
             values.put(MediaStore.Downloads.IS_PENDING, 0)
             context.contentResolver.update(uri, values, null, null)
+            // Without a Space the record would show in every one, private tabs' files too.
+            if (storageId != null) db.recordDownload(-ContentUris.parseId(uri), uri.toString(), fileName, mime, storageId)
         } else {
             val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
             File(dir, fileName).writeBytes(bytes)
@@ -117,14 +120,14 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(context, text, length).show() }
     }
 
-    private fun saveDataUrl(url: String, contentDisposition: String?, mimeType: String?, tabId: String?): Long? {
+    private fun saveDataUrl(url: String, contentDisposition: String?, mimeType: String?, tabId: String?, storageId: String?): Long? {
         val header = url.substringBefore(',')
         val payload = url.substringAfter(',')
         val mime = header.removePrefix("data:").substringBefore(';').ifBlank { mimeType ?: "application/octet-stream" }
         val bytes = if (header.endsWith(";base64")) Base64.decode(Uri.decode(payload), Base64.DEFAULT) else Uri.decode(payload).toByteArray()
         val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
         val name = URLUtil.guessFileName("download.$ext", contentDisposition, mime)
-        saveBytes(bytes, name, mime, tabId)
+        saveBytes(bytes, name, mime, tabId, storageId)
         return null
     }
 
@@ -133,10 +136,9 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
      * [storageId] keeps a Space's own (see [HistoryDb.downloadIds]).
      */
     fun list(includePrivate: Boolean = false, storageId: String? = null): List<DownloadItem> {
-        val ids = db.downloadIds(includePrivate, storageId)
-        if (ids.isEmpty()) return emptyList()
-        val out = mutableListOf<DownloadItem>()
-        runCatching {
+        val (saved, ids) = db.downloadIds(includePrivate, storageId).partition { it < 0 }
+        val out = savedFiles(saved).toMutableList()
+        if (ids.isNotEmpty()) runCatching {
             dm.query(DownloadManager.Query().setFilterById(*ids.toLongArray()))?.use { c ->
                 val iId = c.getColumnIndex(DownloadManager.COLUMN_ID)
                 val iTitle = c.getColumnIndex(DownloadManager.COLUMN_TITLE)
@@ -159,12 +161,35 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         return out.sortedByDescending { it.time }
     }
 
+    /**
+     * Files Strata wrote itself (blob: and data: downloads, web archives). DownloadManager doesn't know them: they are
+     * recorded under MediaStore's id, negated. A file deleted since is no longer listed.
+     */
+    private fun savedFiles(ids: List<Long>): List<DownloadItem> = if (ids.isEmpty() || Build.VERSION.SDK_INT < 29) emptyList() else runCatching {
+        val columns = arrayOf(
+            MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads.MIME_TYPE,
+            MediaStore.Downloads.SIZE, MediaStore.Downloads.DATE_ADDED,
+        )
+        val where = "${MediaStore.Downloads._ID} IN (${ids.joinToString(",") { "${-it}" }})"
+        context.contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, columns, where, null, null)?.use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val uri = uriFor(-c.getLong(0)).toString()
+                    val name = c.getString(1) ?: ""
+                    add(DownloadItem(-c.getLong(0), name, uri, DownloadManager.STATUS_SUCCESSFUL, c.getLong(3), c.getLong(3), uri, typeFor(c.getString(2), name), c.getLong(4) * 1000))
+                }
+            }
+        }
+    }.getOrNull().orEmpty()
+
     fun remove(id: Long, deleteFile: Boolean) {
-        if (deleteFile) runCatching { dm.remove(id) }
+        if (deleteFile && id > 0) runCatching { dm.remove(id) }
         db.removeDownload(id)
     }
 
-    fun uriFor(id: Long): Uri? = runCatching { dm.getUriForDownloadedFile(id) }.getOrNull()
+    fun uriFor(id: Long): Uri? =
+        if (id < 0) ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, -id)
+        else runCatching { dm.getUriForDownloadedFile(id) }.getOrNull()
 
     companion object {
         /** What servers send for "a file to save", whatever it is: Android finds no app for these. */
