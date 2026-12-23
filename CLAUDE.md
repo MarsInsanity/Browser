@@ -100,9 +100,14 @@ Version = `0.1.<run number>`.
 - `AndroidView(update = …)` re-runs whenever snapshot state read inside it changes. `PageSlot` reads only
   `hostWindowId` and `error` on purpose; `TabEngine.attach` runs under `Snapshot.withoutReadObservation`.
   A crashed page is never recreated automatically more than once a minute (`onRenderProcessGone`).
+- A layer over the page that scrolls or takes pointer input keeps trackpad swipes and mouse buttons from the page
+  view under it: `ErrorOverlay` scrolls only when it doesn't fit.
+- Tabs with typed text unload last (`TabEngine.hiddenTabs`), and not at all when Strata itself finds memory low
+  (`sparable`); only Android's own critical signal, or too many loaded tabs, can still take one.
 - Tests: the blocker always counts as ready on the JVM; hold the first page with `TabEngine.blockerReady`.
   Robolectric fakes `Activity.currentFocus` (read `window.currentFocus`), and its key map is US only (subclass
-  `KeyEvent` for other layouts).
+  `KeyEvent` for other layouts). A dialog with a Material text field never goes idle in a window about 400dp wide
+  there (Material's own, not Strata's): test those dialogs in a wide window.
 - A page the palette opens or switches to takes the keyboard (`WindowController.focusPage`; one not on
   screen yet gets it from `pageAttached`, which `PageSlot`'s update calls without reading state), and so
   does the page under a Peek that had the keyboard when it closes (or the tab it becomes).
