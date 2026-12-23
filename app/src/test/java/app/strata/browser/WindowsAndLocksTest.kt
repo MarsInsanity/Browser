@@ -8,6 +8,7 @@ import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.getValue
@@ -34,6 +35,7 @@ import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.PeekState
 import app.strata.browser.ui.ReaderContent
 import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.customtab.SheetMode
 import app.strata.browser.ui.settings.Page
 import app.strata.browser.ui.settings.SettingsRoot
 import app.strata.browser.ui.theme.SystemPalette
@@ -48,6 +50,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
@@ -446,5 +449,27 @@ class WindowsAndLocksTest {
             assertNotEquals("${hidden.name}: ${intent.action}", hidden.id, c.currentSpace().id)
             assertTrue(app.store.current.tabsIn(hidden.id).isEmpty())
         }
+    }
+
+    @Test
+    fun aCustomTabSheetFollowsTheWindowsSize() {
+        val link = customTab("https://ct.test/") { setInitialActivityWidthPx(500); setInitialActivityHeightPx(300) }
+        val ct = Robolectric.buildActivity(CustomTabActivity::class.java, link).create().start().resume()
+        val activity = ct.get()
+        assertEquals(SheetMode.SIDE, activity.controller.customTab!!.mode)
+        assertEquals(500, activity.window.attributes.width)
+        // Turned upright: too narrow for a side sheet, so a bottom sheet of at least half this height.
+        RuntimeEnvironment.setQualifiers("w800dp-h1280dp-port-mdpi")
+        ct.configurationChange()
+        assertTrue("handled, not recreated", ct.get() === activity)
+        assertEquals(SheetMode.BOTTOM, activity.controller.customTab!!.mode)
+        assertEquals(WindowManager.LayoutParams.MATCH_PARENT, activity.window.attributes.width)
+        assertEquals(640, activity.window.attributes.height)
+        // And back.
+        RuntimeEnvironment.setQualifiers("w1280dp-h800dp-land-mdpi")
+        ct.configurationChange()
+        assertEquals(SheetMode.SIDE, activity.controller.customTab!!.mode)
+        assertEquals(500, activity.window.attributes.width)
+        assertEquals(WindowManager.LayoutParams.MATCH_PARENT, activity.window.attributes.height)
     }
 }

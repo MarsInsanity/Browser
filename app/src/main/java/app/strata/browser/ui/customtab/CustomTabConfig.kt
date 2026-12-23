@@ -33,8 +33,18 @@ data class CustomTabConfig(
     val widthPx: Int = 0,
     val sideAtStart: Boolean = false,
     val backgroundInteraction: Boolean = true,
+    val sideBreakpointDp: Int = DEFAULT_SIDE_BREAKPOINT_DP,
 ) {
     val partial: Boolean get() = mode != SheetMode.FULL
+
+    /** The layout for a screen this wide: only a wide one has room for a side sheet. */
+    fun inWindow(widthDp: Int): CustomTabConfig = copy(
+        mode = when {
+            widthPx > 0 && widthDp >= sideBreakpointDp -> SheetMode.SIDE
+            heightPx > 0 -> SheetMode.BOTTOM
+            else -> SheetMode.FULL
+        },
+    )
 
     companion object {
         private const val DEFAULT_SIDE_BREAKPOINT_DP = 840
@@ -64,13 +74,6 @@ data class CustomTabConfig(
             }.take(5)
             val height = intent.getIntExtra(CustomTabsIntent.EXTRA_INITIAL_ACTIVITY_HEIGHT_PX, 0)
             val width = intent.getIntExtra(CustomTabsIntent.EXTRA_INITIAL_ACTIVITY_WIDTH_PX, 0)
-            val breakpoint = intent.getIntExtra(CustomTabsIntent.EXTRA_ACTIVITY_SIDE_SHEET_BREAKPOINT_DP, DEFAULT_SIDE_BREAKPOINT_DP)
-            val wide = resources.configuration.screenWidthDp >= breakpoint
-            val mode = when {
-                width > 0 && wide -> SheetMode.SIDE
-                height > 0 -> SheetMode.BOTTOM
-                else -> SheetMode.FULL
-            }
             CustomTabConfig(
                 toolbarColor = scheme.toolbarColor,
                 showTitle = intent.getIntExtra(CustomTabsIntent.EXTRA_TITLE_VISIBILITY_STATE, CustomTabsIntent.NO_TITLE) == CustomTabsIntent.SHOW_PAGE_TITLE,
@@ -78,13 +81,13 @@ data class CustomTabConfig(
                 closeIcon = IntentCompat.getParcelableExtra(intent, CustomTabsIntent.EXTRA_CLOSE_BUTTON_ICON, Bitmap::class.java),
                 actionButton = action,
                 menuItems = menu,
-                mode = mode,
                 heightPx = height,
                 widthPx = width,
                 sideAtStart = intent.getIntExtra(CustomTabsIntent.EXTRA_ACTIVITY_SIDE_SHEET_POSITION, CustomTabsIntent.ACTIVITY_SIDE_SHEET_POSITION_DEFAULT) ==
                     CustomTabsIntent.ACTIVITY_SIDE_SHEET_POSITION_START,
                 backgroundInteraction = !intent.getBooleanExtra(CustomTabsIntent.EXTRA_DISABLE_BACKGROUND_INTERACTION, false),
-            )
+                sideBreakpointDp = intent.getIntExtra(CustomTabsIntent.EXTRA_ACTIVITY_SIDE_SHEET_BREAKPOINT_DP, DEFAULT_SIDE_BREAKPOINT_DP),
+            ).inWindow(resources.configuration.screenWidthDp)
         }.getOrDefault(CustomTabConfig())
     }
 }

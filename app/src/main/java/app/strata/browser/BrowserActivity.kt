@@ -283,6 +283,17 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         applyCustomTabWindow()
     }
 
+    /** The screen was rotated or resized: a side sheet needs room beside it, a bottom sheet at least half of this height. */
+    private fun refitCustomTab() {
+        val cfg = controller.customTab ?: return
+        val now = cfg.inWindow(resources.configuration.screenWidthDp)
+        // Not in picture-in-picture: the window is tiny there, and gets its size back.
+        if ((!cfg.partial && !now.partial) || controller.inPictureInPicture || isInPictureInPictureMode) return
+        controller.customTab = now
+        if (now.partial && !controller.customTabExpanded && Build.VERSION.SDK_INT >= 30) setTranslucent(true)
+        applyCustomTabWindow()
+    }
+
     /** Sends a calling app's button or menu item, with the page URL, back to that app. */
     fun sendCustomTabAction(action: CustomTabAction, url: String) {
         val fill = Intent().setData(Uri.parse(url))
@@ -802,6 +813,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         super.onConfigurationChanged(newConfig)
         // New Material You colors reach an open window here.
         SystemPalette.refresh(this)
+        if (::controller.isInitialized) refitCustomTab()
         updateWindowShape()
     }
 
@@ -809,6 +821,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (!::controller.isInitialized) return
         controller.inPictureInPicture = isInPictureInPictureMode
+        refitCustomTab()
         updateWindowShape()
     }
 
