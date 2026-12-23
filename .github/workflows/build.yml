@@ -144,6 +144,8 @@ jobs:
             grep -q " $f\$" <<< "$CONTENTS" || { echo "::error::$f is missing from the APK"; exit 1; }
           done
           sha256sum dist/*.apk > dist/SHA256SUMS
+          # Turns the shortened names in this build's crash reports back into real ones (R8's retrace).
+          gzip -9c app/build/outputs/mapping/release/mapping.txt > "dist/mapping-${VERSION_NAME}.txt.gz"
           # Record which key signed the APK so updates can be checked against it.
           CERT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "dist/strata-${VERSION_NAME}.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)
           if [ -z "$CERT" ]; then echo "::error::could not read the APK's signing certificate"; exit 1; fi
@@ -154,9 +156,10 @@ jobs:
       - name: Decide whether to release
         id: gate
         env:
-          # Repository variable: the SHA-256 digest of the key installed copies were signed with. A
-          # release signed with another key (secrets added, lost or renamed) can't update them.
-          EXPECTED_CERT: ${{ vars.STRATA_SIGNING_CERT_SHA256 }}
+          # The SHA-256 digest of the key installed copies were signed with. A release signed with
+          # another key (secrets lost or renamed) can't update them. A fork that signs with its own
+          # key sets the repository variable.
+          EXPECTED_CERT: ${{ vars.STRATA_SIGNING_CERT_SHA256 || '187eec3366a397045e669801f35a9ed56615cfc359fd2c4e9bb1bde8ba768009' }}
         run: |
           release=false
           if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "schedule" ]; then
@@ -166,10 +169,8 @@ jobs:
           fi
           if [ "$release" = true ]; then
             norm() { echo "$1" | tr -d ': ' | tr 'A-F' 'a-f'; }
-            if [ -z "$EXPECTED_CERT" ]; then
-              echo "::warning::Set the repository variable STRATA_SIGNING_CERT_SHA256 to ${SIGNING_CERT} so a change of signing key stops the release."
-            elif [ "$(norm "$SIGNING_CERT")" != "$(norm "$EXPECTED_CERT")" ]; then
-              echo "::error::APK signed with ${SIGNING_CERT}, expected ${EXPECTED_CERT}: installed copies would refuse this update. Check the STRATA_KEYSTORE_* secrets, or change STRATA_SIGNING_CERT_SHA256 on purpose (with a migration note)."
+            if [ "$(norm "$SIGNING_CERT")" != "$(norm "$EXPECTED_CERT")" ]; then
+              echo "::error::APK signed with ${SIGNING_CERT}, expected ${EXPECTED_CERT}: installed copies would refuse this update. Check the STRATA_KEYSTORE_* secrets, or set the repository variable STRATA_SIGNING_CERT_SHA256 on purpose (with a migration note)."
               exit 1
             fi
           fi
@@ -218,6 +219,6 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         # gh keeps the release a draft until the files are uploaded, then publishes it as latest.
         run: |
-          gh release create "v${VERSION}" "dist/strata-${VERSION}.apk" dist/SHA256SUMS \
+          gh release create "v${VERSION}" "dist/strata-${VERSION}.apk" dist/SHA256SUMS "dist/mapping-${VERSION}.txt.gz" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Strata ${VERSION}" --notes-file dist/NOTES.md --latest

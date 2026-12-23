@@ -95,7 +95,8 @@ Version = `0.1.<run number>`.
   background: `unlockedSpaces` holds storage ids). Entering private browsing with no private tabs unlocks it.
 - Crash reports (`util/CrashReports`): uncaught exceptions are written to `filesDir/crashes`, and Android's
   `ApplicationExitInfo` adds native crashes, ANRs and low-memory kills; Settings > About lists them with
-  Copy. Local only, never sent. Ask for one when a crash can't be reproduced.
+  Copy. Local only, never sent. Ask for one when a crash can't be reproduced. Release builds shorten names:
+  each release carries `mapping-<version>.txt.gz` for R8's `retrace`.
 - `MediaService` shows `TabEngine.mediaOwner` (the newest tab playing with sound: `MediaState.playing` means
   audible, a muted autoplay loop doesn't count) via `MediaService.sync`, keeps the foreground through the 30 s
   grace after a pause, and must call `startForeground` before it can stop.
@@ -217,6 +218,10 @@ Version = `0.1.<run number>`.
 - A tab's blocking context (page URL, level, blocked count) switches on its main-frame request in
   `TabEngine.intercept` (network thread), not in the posted page callbacks; every top-level navigation is
   also matched as a document (`$document` rules and bare `||host^` rules block the page, as uBO does).
+- uBO's own lists come from uAssetsCDN's `*.min.txt` files, which are complete. The source files in uAssets
+  are mostly `!#include` lines, which adblock-rust reads as comments: until 0.1.76 three quarters of the
+  uBlock filters never loaded. `core::apply_conditions` leaves out the `!#if` sections written for other
+  browsers (Strata counts as uBO on Chromium; `env_mobile` keeps both sides).
 - adblock-rust needs its `css-validation` feature: without it uBO procedural operators (`:has-text`,
   `:upward`, …) come out as plain CSS selectors. content.js writes one CSS rule per selector, because one
   unsupported selector in a grouped rule voids the whole group. `core::build_engine` stores procedural
