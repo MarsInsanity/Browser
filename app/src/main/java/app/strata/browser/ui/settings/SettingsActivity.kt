@@ -72,6 +72,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -279,8 +280,8 @@ private fun SliderSetting(title: String, value: Float, range: ClosedFloatingPoin
 }
 
 @Composable
-private fun ActionItem(title: String, subtitle: String? = null, danger: Boolean = false, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().heightIn(min = 50.dp).browserClickable(onClick, keyboard = true).padding(horizontal = 16.dp, vertical = 12.dp)) {
+private fun ActionItem(title: String, subtitle: String? = null, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().heightIn(min = 50.dp).then(if (enabled) Modifier.browserClickable(onClick, keyboard = true) else Modifier.alpha(0.5f)).padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(title, fontSize = 15.sp, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
         subtitle?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
@@ -307,7 +308,7 @@ private fun PageContent(app: StrataApp, page: Page) {
             Page.SYNC -> SyncSettings(app)
             Page.PRIVACY -> Privacy(app, s, session, ::set)
             Page.BLOCKING -> Blocking(app, s, session, ::set)
-            Page.ADVANCED -> Advanced(app, s, ::set)
+            Page.ADVANCED -> Advanced(app, s, session, ::set)
             Page.ABOUT -> About(app)
         }
     }
@@ -762,8 +763,10 @@ private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set:
         }
     }
     Section("Sites with blocking off") {
-        if (off.isEmpty()) Text("None", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        for ((sp, host) in off) {
+        // Not the sites of a locked Space.
+        val shown = off.filter { (sp, _) -> !app.isLocked(sp, session) }
+        if (shown.isEmpty()) Text("None", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        for ((sp, host) in shown) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(host)
@@ -779,7 +782,7 @@ private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set:
 }
 
 @Composable
-private fun Advanced(app: StrataApp, s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) {
+private fun Advanced(app: StrataApp, s: AppSettings, session: SessionState, set: ((AppSettings) -> AppSettings) -> Unit) {
     val context = LocalContext.current
     val json = remember { Json { prettyPrint = true; encodeDefaults = false; ignoreUnknownKeys = true } }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -845,7 +848,14 @@ private fun Advanced(app: StrataApp, s: AppSettings, set: ((AppSettings) -> AppS
         ) { set { it.copy(gettingStartedShown = false) } }
     }
     Section("Import and export") {
-        ActionItem("Export Spaces and Tabs…", "Saves Spaces, pins, saved tabs, folders and open tabs as JSON") { exporter.launch("strata-spaces.json") }
+        // The file would hold a locked Space's tabs. Decided here: picking the file's place locks the Spaces again.
+        val locked = session.spaces.any { !it.isPrivate && app.isLocked(it, session) }
+        ActionItem(
+            "Export Spaces and Tabs…",
+            if (locked) "Unlock your locked Spaces first, in a browser window: the file holds their tabs"
+            else "Saves Spaces, pins, saved tabs, folders and open tabs as JSON",
+            enabled = !locked,
+        ) { exporter.launch("strata-spaces.json") }
         Divider()
         ActionItem("Import Spaces and Tabs…") { importer.launch(arrayOf("application/json")) }
     }

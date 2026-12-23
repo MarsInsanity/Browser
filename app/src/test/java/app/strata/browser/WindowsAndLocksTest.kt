@@ -12,6 +12,8 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasText
@@ -492,5 +494,33 @@ class WindowsAndLocksTest {
         compose.onNodeWithText("Material You").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText("main window closes", substring = true).assertExists()
+    }
+
+    @Test
+    fun settingsDoesntExportOrListALockedSpace() {
+        val vault = lockedSpace()
+        app.store.openTab(vault.id, "https://secret.test/", TabKind.TEMP)
+        app.history.setSiteSetting(vault.storageId, "secret.test", "blocking", "off")
+        app.history.setSiteSetting(home().storageId, "news.test", "blocking", "off")
+        var page by mutableStateOf(Page.BLOCKING)
+        compose.setContent { key(page) { SettingsRoot(app, page) {} } }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("news.test").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText("secret.test").assertCountEquals(0)
+        compose.runOnUiThread { app.unlock(vault) }
+        compose.waitForIdle()
+        compose.onNodeWithText("secret.test").assertExists()
+        // Export would write the Space's tabs to a file: not while it is locked.
+        compose.runOnUiThread { app.unlockedSpaces.clear(); page = Page.ADVANCED }
+        compose.waitForIdle()
+        val pickers = { shadowOf(compose.activity).nextStartedActivityForResult }
+        compose.onNodeWithText("Export Spaces and Tabs…").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertNull(pickers())
+        compose.onNodeWithText("Unlock your locked Spaces first", substring = true).assertExists()
+        compose.runOnUiThread { app.unlock(vault) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Export Spaces and Tabs…").performClick()
+        compose.waitForIdle()
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, pickers()?.intent?.action)
     }
 }
