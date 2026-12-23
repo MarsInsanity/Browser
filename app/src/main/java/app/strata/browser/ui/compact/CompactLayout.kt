@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.ChromeButton
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.watchWheel
 import app.strata.browser.ui.page.PageArea
 import app.strata.browser.ui.sidebar.NewMenu
 import app.strata.browser.ui.sidebar.Sidebar
@@ -115,6 +116,7 @@ private fun TabViewer(c: WindowController, sheet: TabSheet) {
             .testTag("tab-sheet")
             .background(colors.backgroundBrush())
             // Lists scroll; pulled down past their top (or dragged anywhere else), the sheet follows.
+            .watchWheel { sheet.wheel = it }
             .nestedScroll(scrolling)
             .draggable(drag, androidx.compose.foundation.gestures.Orientation.Vertical, onDragStarted = { sheet.beginDrag() }, onDragStopped = { v -> sheet.release(c, v) })
             .padding(top = top + 10.dp, bottom = bottom + keyboard + 6.dp, start = 6.dp, end = 6.dp),

@@ -89,6 +89,7 @@ import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.SpaceIcon
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.watchWheel
 import app.strata.browser.ui.theme.LocalSpaceColors
 import app.strata.browser.util.Urls
 import kotlinx.coroutines.Dispatchers
@@ -407,6 +408,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
                     if (!c.compact) Modifier else Modifier
                         .onSizeChanged { drag.height = it.height.toFloat().coerceAtLeast(1f) }
                         .graphicsLayer { translationY = drag.offset.value }
+                        .watchWheel { drag.wheel = it }
                         .nestedScroll(dragDown)
                         .draggable(dragState, androidx.compose.foundation.gestures.Orientation.Vertical, onDragStopped = { v -> drag.release(v, close) }),
                 )

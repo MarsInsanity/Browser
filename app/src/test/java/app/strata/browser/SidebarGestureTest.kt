@@ -484,6 +484,43 @@ class SidebarGestureTest {
         assertEquals("Three", app.store.current.tab(c.selectedTabId())?.title)
     }
 
+    @Test
+    fun aMouseWheelAtTheTopOfTheTabListLeavesTheSheetInPlace() {
+        RuntimeEnvironment.setQualifiers("w411dp-h500dp-port")
+        val c = window(*Array(24) { "Page $it" })
+        c.tabViewer = true
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        fun top() = compose.onNodeWithTag("tab-sheet").fetchSemanticsNode().boundsInRoot.top
+        assertEquals(0f, top(), 1f)
+        compose.onRoot().performMouseInput { moveTo(Offset(200f, 300f)); repeat(4) { scroll(1f); advanceEventTime(200) } }
+        compose.waitForIdle()
+        assertTrue("the list scrolled", bounds("Page 5").top < 300f)
+        repeat(10) { compose.onRoot().performMouseInput { scroll(-1.3f); advanceEventTime(200) }; compose.waitForIdle() }
+        assertEquals("the sheet slid down with the wheel", 0f, top(), 1f)
+        compose.runOnUiThread { c.select(tab("Page 3").id) }
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("tab-sheet").assertCountEquals(0)
+    }
+
+    @Test
+    fun aMouseWheelLeavesTheCompactPaletteInPlace() {
+        RuntimeEnvironment.setQualifiers("w411dp-h500dp-port")
+        val c = window(*Array(24) { "Page $it" })
+        c.paletteText = "page"
+        c.palette = PaletteMode.EDIT
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        fun top() = compose.onNodeWithTag("palette-sheet").fetchSemanticsNode().boundsInRoot
+        compose.waitUntil(5_000) { top().height > 250f }
+        compose.waitForIdle()
+        val at = top()
+        compose.onRoot().performMouseInput { moveTo(Offset(at.center.x, at.bottom - 60f)); repeat(4) { scroll(1f); advanceEventTime(200) } }
+        compose.waitForIdle()
+        repeat(10) { compose.onRoot().performMouseInput { scroll(-1.3f); advanceEventTime(200) }; compose.waitForIdle() }
+        assertEquals(at.top, top().top, 1f)
+    }
+
     // ---- The address field and direction -----------------------------------------------------
 
     private fun pixels(points: List<Offset>): List<Int> {
