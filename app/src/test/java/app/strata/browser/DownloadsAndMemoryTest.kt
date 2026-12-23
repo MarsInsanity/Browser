@@ -255,7 +255,7 @@ class DownloadsAndMemoryTest {
         val host = window("short-memory")
         val tabs = (1..5).map { open("https://t$it.example/") }
         tabs.dropLast(1).forEach { app.engine.detach(it.id, show(it, host)) }
-        show(tabs.last(), host)
+        val shown = show(tabs.last(), host)
         fun loaded() = tabs.map { app.engine.isLoaded(it.id) }
         val am = shadowOf(app.getSystemService(ActivityManager::class.java))
 
@@ -275,6 +275,13 @@ class DownloadsAndMemoryTest {
         show(next, host)
         assertEquals(listOf(false, false, false, true, true), loaded())
         assertTrue(app.engine.isLoaded(next.id))
+        // Never one with something typed in it, though it was used longest ago.
+        app.engine.session(tabs[3].id).edited = true
+        app.engine.detach(tabs.last().id, shown)
+        app.engine.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+        assertEquals(listOf(false, false, false, true, false), loaded())
+        app.engine.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+        assertEquals(listOf(false, false, false, true, false), loaded())
         (tabs + next).forEach { app.engine.close(it.id) }
         app.engine.unregisterHost(host)
     }

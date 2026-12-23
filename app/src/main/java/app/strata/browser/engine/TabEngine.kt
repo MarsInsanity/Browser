@@ -455,12 +455,15 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         loadedOrder.add(tabId)
     }
 
-    /** Loaded tabs nobody sees or hears, the ones used longest ago first. */
+    /** Loaded tabs nobody sees or hears, the ones used longest ago first; those with something typed in them last. */
     private fun hiddenTabs(): List<String> = loadedOrder.filter { id ->
         val s = sessions[id] ?: return@filter false
         val tab = app.store.current.tab(id)
         s.hostWindowId == null && !playsAudibly(s) && s.fullscreenView == null && tab?.keepLoaded != true && tab != null
-    }
+    }.sortedBy { sessions[it]?.edited == true }
+
+    /** Short of memory: up to [count] of [hidden], none with something typed in it (the page would come back without it). */
+    private fun sparable(hidden: List<String>, count: Int) = hidden.filter { sessions[it]?.edited != true }.take(count)
 
     private fun memoryInfo() = ActivityManager.MemoryInfo().also { app.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
 
@@ -471,7 +474,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val low = memoryInfo().lowMemory
         if (excess <= 0 && !low) return
         val hidden = hiddenTabs()
-        hidden.take(maxOf(excess, if (low) hidden.size / 2 else 0)).forEach { unload(it) }
+        (hidden.take(maxOf(excess, 0)) + if (low) sparable(hidden, hidden.size / 2) else emptyList()).distinct().forEach { unload(it) }
     }
 
     // ---- Creating -------------------------------------------------------------------------
@@ -2764,7 +2767,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 val memory = memoryInfo()
                 if (memory.lowMemory || memory.availMem < 2 * memory.threshold) {
                     snapshots.clear()
-                    hidden.take((hidden.size + 1) / 2).forEach { unload(it) }
+                    sparable(hidden, (hidden.size + 1) / 2).forEach { unload(it) }
                 }
                 persistStates()
             }
