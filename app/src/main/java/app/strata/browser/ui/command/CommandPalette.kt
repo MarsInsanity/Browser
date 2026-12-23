@@ -606,16 +606,21 @@ private fun PaletteRow(c: WindowController, item: PaletteItem, selected: Boolean
 
 /** Tiny arithmetic evaluator for the palette: + − × ÷ ^ % and parentheses. */
 object Calculator {
+    /** 12,500 or 1,234,567: commas between groups of three digits. */
+    private val thousands = Regex("(?<![\\d.,])[1-9]\\d{0,2}(,\\d{3})+(?![\\d,])")
+
     fun evaluate(input: String): String? {
         val text = input.replace('×', '*').replace('÷', '/').replace('−', '-').replace(" ", "")
         if (text.length < 3 || !text.any { it in "+-*/^%" } || !text.all { it.isDigit() || it in "+-*/^%().," }) return null
         if (!text.any { it.isDigit() }) return null
         return runCatching {
-            val p = Parser(text.replace(',', '.'))
+            // Any other comma, and each one where it is the decimal separator, is a decimal point.
+            val grouped = java.text.DecimalFormatSymbols.getInstance().decimalSeparator != ','
+            val p = Parser((if (grouped) thousands.replace(text) { it.value.replace(",", "") } else text).replace(',', '.'))
             val v = p.expr()
             if (p.pos != p.s.length || v.isNaN() || v.isInfinite()) null
             else if (v == Math.floor(v) && kotlin.math.abs(v) < 1e15) v.toLong().toString()
-            else "%.10g".format(v).trimEnd('0').trimEnd('.')
+            else "%.10g".format(v).let { r -> r.substringBefore('e').trimEnd('0').trimEnd('.', ',') + r.drop(r.substringBefore('e').length) }
         }.getOrNull()
     }
 

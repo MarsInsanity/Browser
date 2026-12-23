@@ -29,6 +29,7 @@ import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.ReaderContent
 import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.command.Calculator
 import app.strata.browser.ui.command.PaletteItem
 import app.strata.browser.ui.command.PaletteSection
 import app.strata.browser.ui.command.buildSections
@@ -44,6 +45,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.util.Locale
 
 private fun meta(ctrl: Boolean, shift: Boolean, alt: Boolean): Int {
     var meta = 0
@@ -157,6 +159,27 @@ class KeysAndPaletteTest {
         assertEquals(listOf(PaletteItem.Search("node.js", engine), PaletteItem.Open("https://node.js", "node.js", "Open address")), top)
         val address = buildSections(c, "example.com", emptyList(), emptyList()).first().items
         assertTrue("$address", address[0] is PaletteItem.Open && address[1] is PaletteItem.Search)
+    }
+
+    @Test
+    fun theCalculatorReadsThousandsAndKeepsTheExponent() {
+        val before = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.US)
+            assertEquals("37500", Calculator.evaluate("12,500*3"))
+            assertEquals("1234568", Calculator.evaluate("1,234,567+1"))
+            assertEquals("25001", Calculator.evaluate("12,500.50*2"))
+            assertEquals("a decimal comma still is one", "1", Calculator.evaluate("0,125*8"))
+            assertEquals("3", Calculator.evaluate("1,5*2"))
+            assertEquals("1.475739526e+20", Calculator.evaluate("2^67"))
+            assertEquals("1e+20", Calculator.evaluate("10^20"))
+            assertEquals("1e-10", Calculator.evaluate("10^(-10)"))
+            Locale.setDefault(Locale.GERMANY)
+            assertEquals("where the comma is the decimal separator", "37,5", Calculator.evaluate("12,500*3"))
+            assertEquals("1e+20", Calculator.evaluate("10^20"))
+        } finally {
+            Locale.setDefault(before)
+        }
     }
 
     @Test
