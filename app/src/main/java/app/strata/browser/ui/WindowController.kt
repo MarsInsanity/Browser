@@ -1169,13 +1169,20 @@ class WindowController(val app: StrataApp, val windowId: String) {
     fun saveWebArchive() {
         val s = focusedSession() ?: return
         val wv = s.webView ?: return
-        val dir = app.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: app.filesDir
+        val storageId = (store.current.space(store.current.tab(s.tabId)?.spaceId) ?: currentSpace()).storageId
         val name = (s.title.ifBlank { Urls.displayHost(s.url) }).replace(Regex("[^A-Za-z0-9 ._-]"), "_").take(60) + ".mht"
-        val file = java.io.File(dir, name)
+        // WebView writes it to a file of its own; that one goes once it is in Downloads.
+        val file = java.io.File(java.io.File(app.cacheDir, StrataApp.ARCHIVES).apply { mkdirs() }, "${app.newTabId()}.mht")
         wv.saveWebArchive(file.absolutePath, false) { path ->
-            if (path != null) scope.launch(Dispatchers.IO) {
-                val bytes = runCatching { java.io.File(path).readBytes() }.getOrNull() ?: return@launch
-                withContext(Dispatchers.Main) { app.downloads.saveBytes(bytes, name, "multipart/related", s.tabId) }
+            if (path == null) { notice = Notice("Couldn't save this page"); return@saveWebArchive }
+            scope.launch(Dispatchers.IO) {
+                try {
+                    val bytes = runCatching { file.readBytes() }.getOrNull()
+                    if (bytes != null) app.downloads.saveBytes(bytes, name, "multipart/related", s.tabId, storageId)
+                    else withContext(Dispatchers.Main) { notice = Notice("Couldn't save this page") }
+                } finally {
+                    file.delete()
+                }
             }
         }
     }

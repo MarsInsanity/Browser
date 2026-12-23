@@ -154,7 +154,15 @@ open class StrataApp : Application() {
             }
         }
         // Photos and videos taken for uploads (private tabs' too): no page of an earlier process can use them.
-        Thread({ runCatching { java.io.File(cacheDir, "captures").deleteRecursively() } }, CAPTURE_CLEANUP).apply { priority = Thread.MIN_PRIORITY }.start()
+        Thread({
+            runCatching { java.io.File(cacheDir, "captures").deleteRecursively() }
+            // Web archives on their way to Downloads when the process ended, and the second copy of every one that
+            // earlier builds kept where no file manager shows it (before Android 10 that was the only copy).
+            runCatching { java.io.File(cacheDir, ARCHIVES).deleteRecursively() }
+            if (android.os.Build.VERSION.SDK_INT >= 29) runCatching {
+                getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)?.listFiles { f -> f.name.endsWith(".mht") }?.forEach { it.delete() }
+            }
+        }, CAPTURE_CLEANUP).apply { priority = Thread.MIN_PRIORITY }.start()
         // Custom Tabs don't survive the process: their pages and windows go (a recreated Custom
         // Tab reopens its link).
         store.current.tabs.filter { it.hidden }.map { it.id }.toSet().takeIf { it.isNotEmpty() }?.let { store.removeTabs(it) }
@@ -309,5 +317,8 @@ open class StrataApp : Application() {
 
         /** The threads that delete upload camera captures. */
         internal const val CAPTURE_CLEANUP = "strata-capture-cleanup"
+
+        /** Where a page's web archive is written on its way to Downloads (in the cache folder). */
+        internal const val ARCHIVES = "archives"
     }
 }

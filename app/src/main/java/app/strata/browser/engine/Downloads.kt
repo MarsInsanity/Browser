@@ -31,6 +31,8 @@ data class DownloadItem(
 /** Hands downloads to the system DownloadManager (resumable, notified, survives the app). */
 class Downloads(private val context: Context, private val db: HistoryDb) {
     private val dm = context.getSystemService(DownloadManager::class.java)
+    /** Decodes and writes data: downloads: a large one froze every window. */
+    private val io by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
 
     /** A download began (or a file was saved) for [tabId]'s page: its window shows where it went. */
     data class Started(val name: String, val mime: String?, val tabId: String?)
@@ -59,9 +61,9 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         storageId: String?,
         tabId: String? = null,
     ): Long? {
-        if (url.startsWith("data:")) return runCatching { saveDataUrl(url, contentDisposition, mimeType, tabId, storageId) }.getOrElse {
-            Toast.makeText(context, "Couldn't save this file", Toast.LENGTH_SHORT).show()
-            null
+        if (url.startsWith("data:")) {
+            io.execute { runCatching { saveDataUrl(url, contentDisposition, mimeType, tabId, storageId) }.onFailure { toast("Couldn't save this file", Toast.LENGTH_SHORT) } }
+            return null
         }
         if (!url.startsWith("http")) return null
         val given = specific(mimeType)
@@ -120,7 +122,7 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(context, text, length).show() }
     }
 
-    private fun saveDataUrl(url: String, contentDisposition: String?, mimeType: String?, tabId: String?, storageId: String?): Long? {
+    private fun saveDataUrl(url: String, contentDisposition: String?, mimeType: String?, tabId: String?, storageId: String?) {
         val header = url.substringBefore(',')
         val payload = url.substringAfter(',')
         val mime = header.removePrefix("data:").substringBefore(';').ifBlank { mimeType ?: "application/octet-stream" }
@@ -128,7 +130,6 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
         val name = URLUtil.guessFileName("download.$ext", contentDisposition, mime)
         saveBytes(bytes, name, mime, tabId, storageId)
-        return null
     }
 
     /**
@@ -188,7 +189,7 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
     }
 
     fun uriFor(id: Long): Uri? =
-        if (id < 0) ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, -id)
+        if (id < 0 && Build.VERSION.SDK_INT >= 29) ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, -id)
         else runCatching { dm.getUriForDownloadedFile(id) }.getOrNull()
 
     companion object {
