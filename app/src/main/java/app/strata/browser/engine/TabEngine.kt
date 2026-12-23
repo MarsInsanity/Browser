@@ -619,6 +619,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.webChromeClient = Chrome(s)
         wv.input = InputBridge(s)
         wv.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            s.upgradedFrom = null // it answered over HTTPS (watchUpgrade)
             // A new tab opened just for a download would stay empty: it goes, and the download is its opener's.
             val from = handOffFreshPopup(s) ?: s
             val start = {
@@ -970,6 +971,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         if (!url.startsWith("http")) return null
         if (request.isForMainFrame) {
             beginDocument(s, url)
+            main.post { watchUpgrade(s, url) }
             // Navigations the browser starts itself (restores, back/forward, reloads) only show up here.
             if (!blocksDocument(s, url, documentVerdict(s.levelCache, url))) return null
             countBlocked(s)
@@ -1296,6 +1298,34 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         return "https://" + url.substring("http://".length)
     }
 
+    /**
+     * An upgraded address was just requested. A firewall that drops port 443 never answers, and
+     * WebView would wait for minutes: after [UPGRADE_WAIT_MS] without an answer the page asks about
+     * its http:// original, as when HTTPS fails.
+     */
+    private fun watchUpgrade(s: TabSession, requested: String) {
+        val original = s.upgradedFrom ?: return
+        val wv = s.webView ?: return
+        if (!requested.startsWith("https://") || Urls.host(requested) != Urls.host(original)) return
+        stopUpgradeWatch(s)
+        val watch = Runnable {
+            // Opened, failed or replaced by another address meanwhile.
+            if (s.webView !== wv || s.upgradedFrom != original) return@Runnable
+            s.upgradedFrom = null
+            wv.stopLoading()
+            showNotice(s, PageError.Insecure(original))
+            s.loading = false
+        }
+        s.upgradeWatch = watch
+        main.postDelayed(watch, UPGRADE_WAIT_MS)
+    }
+
+    /** The upgraded address answered without opening a page yet (a redirect, a sign-in, a 204). */
+    private fun stopUpgradeWatch(s: TabSession) {
+        s.upgradeWatch?.let { main.removeCallbacks(it) }
+        s.upgradeWatch = null
+    }
+
     /** "Continue to the http:// site" was chosen for [host] in this tab's Space (remembered per site). */
     private fun allowsHttp(s: TabSession, host: String): Boolean {
         val space = spaceOf(s.tabId) ?: return false
@@ -1389,6 +1419,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     }
 
     fun stop(tabId: String) {
+        sessions[tabId]?.upgradedFrom = null
         sessions[tabId]?.webView?.stopLoading()
     }
 
@@ -1830,6 +1861,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val url = request.url.toString()
             val scheme = request.url.scheme?.lowercase()
             if (!request.isForMainFrame) return false
+            stopUpgradeWatch(s)
             // A page navigating on its own (no tap) can't hand over to an app through redirects.
             if (!request.isRedirect) {
                 s.externalAllowedChain = request.hasGesture()
@@ -1962,6 +1994,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
         override fun onPageFinished(view: WebView, url: String) {
             restoreDevTools(s)
+            if (sameAddress(url, s.pendingMainUrl)) stopUpgradeWatch(s)
             s.loading = false
             s.progress = 100
             updateBackForward(s, view)
@@ -2041,6 +2074,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String) {
+            stopUpgradeWatch(s)
             s.prompt = PagePrompt.HttpAuth(host, realm) { user, pass ->
                 s.prompt = null
                 if (user != null && pass != null) handler.proceed(user, pass) else handler.cancel()
@@ -2053,6 +2087,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
          * The default cancels, and the server then fails with no hint of why.
          */
         override fun onReceivedClientCertRequest(view: WebView, request: android.webkit.ClientCertRequest) {
+            stopUpgradeWatch(s)
             val activity = hostFor(s)?.activityContext as? android.app.Activity ?: return request.cancel()
             val space = spaceOf(s.tabId)?.takeIf { !it.isPrivate }
             val remembered = space?.let { app.history.siteSettings(it.storageId, request.host)["clientCert"] }
@@ -2537,6 +2572,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             host == "localhost" || host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".home.arpa") ||
                 '.' !in host || host.startsWith("[") || IPV4.matches(host)
         private const val BLOCKER_WAIT_MS = 4000L
+        /** How long an address upgraded to HTTPS may stay unanswered (HTTPS-First). Chrome waits 3 to 5 s. */
+        private const val UPGRADE_WAIT_MS = 8000L
         private const val MAX_SCRIPTLET_ORIGINS = 24
         private const val MAX_SCRIPTLET_ENTRIES = 96
         private const val HISTORY_STEP_ENTRIES = 3
