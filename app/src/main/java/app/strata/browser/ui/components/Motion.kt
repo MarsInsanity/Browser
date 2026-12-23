@@ -95,6 +95,22 @@ fun androidx.compose.ui.Modifier.dismissBackdrop(onDismiss: () -> Unit): android
 }
 
 /**
+ * Tells whether this element's latest scrolling comes from a mouse wheel. A wheel doesn't let go as a finger
+ * does, so a sheet it pulled down past the top of its list stayed there, half open.
+ */
+fun Modifier.watchWheel(onWheel: (Boolean) -> Unit): Modifier = composed {
+    val report = androidx.compose.runtime.rememberUpdatedState(onWheel)
+    pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) when (awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).type) {
+                androidx.compose.ui.input.pointer.PointerEventType.Scroll -> report.value(true)
+                androidx.compose.ui.input.pointer.PointerEventType.Press -> report.value(false)
+            }
+        }
+    }
+}
+
+/**
  * A sheet that can be dragged down to close (compact overlays). [offset] is how far it has been
  * pulled down, in px; it follows the finger and either springs back or closes on release.
  */
@@ -102,6 +118,8 @@ fun androidx.compose.ui.Modifier.dismissBackdrop(onDismiss: () -> Unit): android
 class SheetDrag(private val scope: kotlinx.coroutines.CoroutineScope) {
     val offset = androidx.compose.animation.core.Animatable(0f)
     var height = 1f
+    /** The list is being scrolled with a mouse wheel, which leaves the sheet alone ([watchWheel]). */
+    var wheel = false
 
     fun dragBy(dy: Float) {
         val next = (offset.value + dy).coerceAtLeast(0f)
@@ -140,7 +158,7 @@ class SheetDrag(private val scope: kotlinx.coroutines.CoroutineScope) {
         }
 
         override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-            if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && available.y > 0) {
+            if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && available.y > 0 && !wheel) {
                 dragBy(available.y)
                 return androidx.compose.ui.geometry.Offset(0f, available.y)
             }

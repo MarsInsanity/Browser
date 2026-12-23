@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -169,7 +170,7 @@ private fun Modifier.keyboardClick(onClick: () -> Unit, onContextMenu: ((Offset)
  * same gesture as [browserClickable], without turning the surface into a button for accessibility
  * services.
  */
-fun Modifier.absorbTaps(onTap: () -> Unit = {}): Modifier = tapGesture(onTap, null, null, null, null, null, null)
+fun Modifier.absorbTaps(onTap: () -> Unit = {}): Modifier = tapGesture(onTap, null, null, null, null, null, null, absorb = true)
 
 private fun Modifier.tapGesture(
     onClick: () -> Unit,
@@ -179,6 +180,7 @@ private fun Modifier.tapGesture(
     onDrag: DragHandler?,
     onModifiedClick: ((androidx.compose.ui.input.pointer.PointerKeyboardModifiers) -> Boolean)?,
     onMenuDismiss: (() -> Unit)?,
+    absorb: Boolean = false,
 ): Modifier = this
     .composed {
         // The gesture keeps running across recompositions (hover, drag state and selection all
@@ -198,9 +200,16 @@ private fun Modifier.tapGesture(
         Modifier.onGloballyPositioned { coords[0] = it }.pointerInput(onContextMenu != null, onMiddleClick != null, onDoubleClick != null, onDrag != null) {
             // A touch hold that registered (ready to drag, or about to open the menu) is felt, so
             // it's clear when moving will drag rather than scroll the list.
-            gesture(click, menu, middle, double, drag, modified, dismissMenu, coords) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) }
+            gesture(click, menu, middle, double, drag, modified, dismissMenu, coords, absorb) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) }
         }
     }
+
+/**
+ * [down] is a mouse's or a trackpad's click. Android sends a trackpad's pointer as a finger's, but with the
+ * button it clicked; a finger on the screen presses none.
+ */
+internal fun androidx.compose.ui.input.pointer.PointerEvent.isMousePress(down: androidx.compose.ui.input.pointer.PointerInputChange): Boolean =
+    down.type == PointerType.Mouse || (down.type == PointerType.Touch && buttons.isPrimaryPressed)
 
 private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
     clickRef: androidx.compose.runtime.State<() -> Unit>,
@@ -211,6 +220,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
     modifiedRef: androidx.compose.runtime.State<((androidx.compose.ui.input.pointer.PointerKeyboardModifiers) -> Boolean)?>,
     dismissMenuRef: androidx.compose.runtime.State<(() -> Unit)?>,
     coordsRef: Array<androidx.compose.ui.layout.LayoutCoordinates?>,
+    absorb: Boolean,
     onLongPressed: () -> Unit,
 ) {
         val onClick: () -> Unit = { clickRef.value() }
@@ -229,7 +239,8 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
             fun inWindow(p: Offset): Offset = coordsRef[0]?.takeIf { it.isAttached }?.localToWindow(p) ?: p
             val downInWindow = inWindow(down.position)
             if (event.buttons.isSecondaryPressed) {
-                down.consume()
+                // With no menu of its own (a tab's close button), a right click is for what it sits in.
+                if (onContextMenu != null || absorb) down.consume()
                 onContextMenu?.invoke(down.position)
                 return@awaitEachGesture
             }
@@ -238,7 +249,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
                 (onMiddleClick ?: onClick).invoke()
                 return@awaitEachGesture
             }
-            val isMouse = down.type == PointerType.Mouse
+            val isMouse = event.isMousePress(down)
             // One handler for the whole gesture, even if the row recomposes meanwhile.
             val onDrag = dragRef.value
             val waitsForLongPress = !isMouse && (onContextMenu != null || onDrag != null)
@@ -268,7 +279,14 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
                     val e = awaitPointerEvent()
                     val ch = e.changes.firstOrNull { it.id == down.id }
                     if (ch == null) { handler.onEnd(cancelled = true); return }
-                    if (!ch.pressed) { ch.consume(); handler.onEnd(cancelled = false); return }
+                    if (!ch.pressed) {
+                        // Compose reports a touch the system took over, or an element that went away, as an
+                        // already consumed lift: nothing was dropped.
+                        val cancelled = ch.isConsumed
+                        ch.consume()
+                        handler.onEnd(cancelled)
+                        return
+                    }
                     val now = inWindow(ch.position)
                     val delta = now - last
                     last = now
@@ -297,26 +315,23 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
                 PHASE_MOVED -> if (isMouse && onDrag != null) dragLoop(onDrag, down.position)
                 PHASE_TIMEOUT -> {
                     onLongPressed()
-                    if (onDrag == null) {
-                        onContextMenu?.invoke(down.position)
-                        return@awaitEachGesture
-                    }
-                    // Armed. Where the menu can be closed again, it opens now, under the still-held
-                    // finger (moving on closes it and drags); otherwise it opens on lifting.
+                    // Armed. Where nothing can be dragged, or the menu can be closed again, it opens now, under
+                    // the still-held finger (moving on closes it and drags); otherwise it opens on lifting.
                     val dismiss = dismissMenuRef.value
-                    val menuNow = onContextMenu != null && dismiss != null
+                    val menuNow = onContextMenu != null && (onDrag == null || dismiss != null)
                     if (menuNow) onContextMenu?.invoke(down.position)
+                    // The rest of this touch belongs to the hold. It is taken in the Initial pass, before a
+                    // button inside sees it: holding a tab by its Close button also closed the tab on lifting.
                     while (true) {
-                        val e = awaitPointerEvent()
+                        val e = awaitPointerEvent(PointerEventPass.Initial)
                         val ch = e.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
                         if (ch.isConsumed) return@awaitEachGesture
+                        ch.consume()
                         if (!ch.pressed) {
-                            ch.consume()
                             if (!menuNow) onContextMenu?.invoke(down.position)
                             return@awaitEachGesture
                         }
-                        if ((ch.position - down.position).getDistance() > slop) {
-                            ch.consume()
+                        if (onDrag != null && (ch.position - down.position).getDistance() > slop) {
                             if (menuNow) dismiss?.invoke()
                             dragLoop(onDrag, down.position)
                             return@awaitEachGesture

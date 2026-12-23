@@ -283,6 +283,15 @@ open class StrataApp : Application() {
         store.deleteTab(tabId)
     }
 
+    /** Deletes a folder: its tabs move up a level, or with [deleteContents] go to the Archive and their pages close. */
+    fun deleteFolder(folderId: String, deleteContents: Boolean = false) {
+        if (deleteContents) {
+            val all = store.descendantFolders(folderId) + folderId
+            store.current.tabs.filter { it.folderId in all }.forEach { engine.close(it.id) }
+        }
+        store.deleteFolder(folderId, deleteContents)
+    }
+
     /** Finds or creates the private browsing Space. */
     fun privateSpace(): Space {
         store.current.spaces.firstOrNull { it.isPrivate }?.let { return it }

@@ -242,9 +242,10 @@ object SplitTree {
             if (index !in 0 until box.children.size - 1) return node
             val sum = box.sizes.sum()
             val d = fraction * sum
-            val min = MIN_SHARE * sum
             val pair = box.sizes[index] + box.sizes[index + 1]
-            val a = (box.sizes[index] + d).coerceIn(min, pair - min)
+            // Two panes with less room than two minimums (one docked beside a narrow pane) share it evenly.
+            val min = minOf(MIN_SHARE * sum, pair / 2f)
+            val a = (box.sizes[index] + d).coerceIn(min, maxOf(min, pair - min))
             return box.copy(sizes = box.sizes.toMutableList().also { it[index] = a; it[index + 1] = pair - a })
         }
         val box = node as? SplitNode.Box ?: return node

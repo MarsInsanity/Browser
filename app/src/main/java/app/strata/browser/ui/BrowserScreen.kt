@@ -57,9 +57,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.areAnyPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -131,7 +133,14 @@ fun BrowserScreen(c: WindowController) {
     }
     val colors = app.strata.browser.ui.theme.animateSpaceColors(target)
     StrataTheme(settings, dynamic = space.theme.paletteId == app.strata.browser.ui.theme.Palettes.MATERIAL_ID) {
-        CompositionLocalProvider(LocalSpaceColors provides colors, LocalMetrics provides Metrics.from(settings)) {
+        // The window is laid out and dragged in screen coordinates (the sidebar's edge is a setting, not the
+        // start), and its text is English: mirrored for a right-to-left language, drags ran backwards. A Custom
+        // Tab has none of those; its side sheet is placed by the system at the language's own start or end.
+        val direction = if (c.customTab != null) androidx.compose.ui.platform.LocalLayoutDirection.current else androidx.compose.ui.unit.LayoutDirection.Ltr
+        CompositionLocalProvider(
+            LocalSpaceColors provides colors, LocalMetrics provides Metrics.from(settings),
+            androidx.compose.ui.platform.LocalLayoutDirection provides direction,
+        ) {
             SystemBars(lightIcons = colors.lightContent)
             // A Custom Tab sheet draws its own rounded card over the calling app: no window backdrop.
             val sheet = c.customTab?.partial == true && !c.customTabExpanded
@@ -193,7 +202,21 @@ private fun WideLayout(c: WindowController, width: Dp) {
     val left = settings.sidebarEdge == SidebarEdge.LEFT
     val b = metrics.border
     val (topInset, bottomInset, keyboard) = app.strata.browser.ui.theme.windowChromeInsets(c.floatingWindow)
-    Box(Modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+    // The pointer has left the revealed sidebar during a drag or with one of its menus open: it goes once that is over.
+    val leftCard = remember { BooleanArray(1) }
+    Box(
+        Modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val e = awaitPointerEvent(PointerEventPass.Final)
+                        if (!leftCard[0]) continue
+                        if (!c.floatingSidebar) leftCard[0] = false
+                        else if (!e.buttons.areAnyPressed && c.sidebarHolds == 0) { leftCard[0] = false; c.hideFloatingSidebar() }
+                    }
+                }
+            },
+    ) {
         val startPad by androidx.compose.animation.core.animateDpAsState(if (docked && left) 0.dp else b, tween(240), label = "start")
         val endPad by androidx.compose.animation.core.animateDpAsState(if (docked && !left) 0.dp else b, tween(240), label = "end")
         Row(Modifier.fillMaxSize()) {
@@ -264,12 +287,18 @@ private fun WideLayout(c: WindowController, width: Dp) {
                                 while (true) {
                                     val e = awaitPointerEvent()
                                     val hidden = c.store.current.window(c.windowId)?.sidebarVisible == false || c.overlayDismissed
-                                    if (e.type == PointerEventType.Exit && hidden && !c.floatingSticky) c.hideFloatingSidebar()
+                                    if (e.type == PointerEventType.Enter) leftCard[0] = false
+                                    if (e.type == PointerEventType.Exit && hidden && !c.floatingSticky) {
+                                        // A tab dragged out onto the page, or the pointer on its way to a menu
+                                        // (a window of its own), still needs the sidebar.
+                                        if (e.buttons.areAnyPressed || c.sidebarHolds > 0) leftCard[0] = true else c.hideFloatingSidebar()
+                                    }
                                 }
                             }
                         },
                 ) {
                     Sidebar(c, Modifier.fillMaxSize())
+                    app.strata.browser.ui.sidebar.ForgetListWhenGone(c)
                 }
             }
         }

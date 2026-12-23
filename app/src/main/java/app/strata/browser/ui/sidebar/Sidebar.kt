@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -59,6 +60,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -94,6 +96,7 @@ import app.strata.browser.ui.components.PickerDialog
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.SpaceIcon
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.isMousePress
 import app.strata.browser.ui.components.disclosure
 import app.strata.browser.ui.components.rememberHover
 import app.strata.browser.ui.panels.UtilityPanel
@@ -205,9 +208,28 @@ private fun NavStrip(c: WindowController) {
     }
 }
 
+/** Composed while a menu or dialog of the sidebar is open: a sidebar revealed by hovering waits for it. */
+@Composable
+internal fun KeepSidebar(c: WindowController) {
+    androidx.compose.runtime.DisposableEffect(c) {
+        c.sidebarHolds++
+        onDispose { c.sidebarHolds-- }
+    }
+}
+
+/**
+ * For a sidebar that comes and goes (the compact tab viewer, the floating card): once it has gone, so has
+ * the list open in it. It then showed in place of the tabs the next time.
+ */
+@Composable
+internal fun ForgetListWhenGone(c: WindowController) {
+    androidx.compose.runtime.DisposableEffect(c) { onDispose { if (!c.sidebarShown) c.utility = null } }
+}
+
 @Composable
 fun HistoryMenu(c: WindowController, expanded: Boolean, onDismiss: () -> Unit) {
     val id = app.strata.browser.ui.focusedSessionState(c)?.tabId
+    if (expanded && id != null) KeepSidebar(c)
     DropdownMenu(expanded = expanded && id != null, onDismissRequest = onDismiss) {
         val entries = remember(expanded) { id?.let { c.engine.history(it) } ?: emptyList() }
         entries.withIndex().reversed().take(15).forEach { (i, e) ->
@@ -225,7 +247,8 @@ fun AddressField(c: WindowController, modifier: Modifier = Modifier) {
     val m = LocalMetrics.current
     val s = app.strata.browser.ui.focusedSessionState(c)
     val url = s?.url.orEmpty()
-    val progress by animateFloatAsState(if (s?.loading == true) (s.progress / 100f).coerceAtLeast(0.04f) else 0f, tween(180), label = "progress")
+    // Sweeps along as the page loads and goes when it has, without sweeping back.
+    val progress by animateFloatAsState(if (s?.loading == true) (s.progress / 100f).coerceAtLeast(0.04f) else 0f, if (s?.loading == true) tween(180) else snap(), label = "progress")
     val (hover, hovered) = rememberHover()
     val shape = RoundedCornerShape(m.rowCorner)
     var menu by remember { mutableStateOf(false) }
@@ -240,7 +263,10 @@ fun AddressField(c: WindowController, modifier: Modifier = Modifier) {
             .browserClickable({ c.editAddress() }, onContextMenu = { menu = true }, label = "Address"),
     ) {
         if (progress > 0f) {
-            Box(Modifier.matchParentSize().fillMaxWidth(progress).background(colors.accent.copy(alpha = colors.loadingFill)))
+            // In a box of its own: matchParentSize leaves the width no smaller choice.
+            Box(Modifier.matchParentSize()) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(colors.accent.copy(alpha = colors.loadingFill)))
+            }
         }
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
             val secure = Urls.isSecure(url)
@@ -271,6 +297,7 @@ fun AddressField(c: WindowController, modifier: Modifier = Modifier) {
                 }
             }
         }
+        if (menu) KeepSidebar(c)
         DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem(text = { Text("Copy Link") }, onClick = { menu = false; c.copyLink() }, leadingIcon = { Icon(Icons.Rounded.Link, null) })
             DropdownMenuItem(text = { Text("Copy as Markdown") }, onClick = { menu = false; c.copyLink(markdown = true) }, leadingIcon = { Icon(Icons.Rounded.Code, null) })
@@ -414,13 +441,18 @@ private fun SpacePager(c: WindowController, state: SessionState, modifier: Modif
             if (animate) pager.animateScrollToPage(index) else pager.scrollToPage(index)
         }
     }
-    LaunchedEffect(pager, spaces) {
+    // Only a page the pager settles on switches the Space. When the list of Spaces changes (one made,
+    // deleted or leaving private browsing), the page it still rests on says nothing: following it
+    // undid the switch that came with the change.
+    val latest by rememberUpdatedState(spaces)
+    val canCreate by rememberUpdatedState(creatable)
+    LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect { p ->
-            if (creatable && p == spaces.size) {
+            if (canCreate && p == latest.size) {
                 c.newSpaceDialog = true
                 return@collect
             }
-            val target = spaces.getOrNull(p) ?: return@collect
+            val target = latest.getOrNull(p) ?: return@collect
             if (target.id != c.currentSpace().id) c.switchSpace(target.id)
         }
     }
@@ -879,9 +911,10 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
 }
 
 /**
- * The speaker badge on a playing tab's favicon: a mouse click or an accessibility action toggles
- * mute. Touch is left to the row: Compose widens a 13dp touch target to 48dp, so it took taps
- * on the favicon and the start of the title (Mute Tab stays in the row's menu).
+ * The speaker badge on a playing tab's favicon: a mouse or trackpad click or an accessibility action
+ * toggles mute. Touch is left to the row: Compose widens a 13dp touch target to 48dp, so it took taps
+ * on the favicon and the start of the title (Mute Tab stays in the row's menu). A trackpad's target is
+ * widened too: only a click on the badge itself counts.
  */
 private fun Modifier.muteBadgeClick(label: String, toggle: () -> Unit): Modifier = composed {
     val onToggle by androidx.compose.runtime.rememberUpdatedState(toggle)
@@ -894,7 +927,8 @@ private fun Modifier.muteBadgeClick(label: String, toggle: () -> Unit): Modifier
         .pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown()
-                if (down.type != androidx.compose.ui.input.pointer.PointerType.Mouse || !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+                if (!currentEvent.isMousePress(down) || !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+                if (down.position.x !in 0f..size.width.toFloat() || down.position.y !in 0f..size.height.toFloat()) return@awaitEachGesture
                 down.consume()
                 val up = waitForUpOrCancellation() ?: return@awaitEachGesture
                 up.consume()
@@ -1283,6 +1317,7 @@ private fun PickedTabsMenu(c: WindowController, onDismiss: () -> Unit) {
 @Composable
 fun TabMenu(c: WindowController, tab: Tab, expanded: Boolean, onDismiss: () -> Unit) {
     if (!expanded) return
+    KeepSidebar(c)
     if (c.multiSelection.size > 1 && tab.id in c.multiSelection) {
         PickedTabsMenu(c, onDismiss)
         return
@@ -1374,6 +1409,7 @@ fun TabMenu(c: WindowController, tab: Tab, expanded: Boolean, onDismiss: () -> U
 @Composable
 fun FolderMenu(c: WindowController, folder: Folder, expanded: Boolean, onDismiss: () -> Unit) {
     if (!expanded) return
+    KeepSidebar(c)
     var colorPicker by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
@@ -1398,7 +1434,7 @@ fun FolderMenu(c: WindowController, folder: Folder, expanded: Boolean, onDismiss
     if (confirmDelete) {
         ConfirmDialog("Delete “${folder.name}”?", "Tabs inside move up a level. Choose Delete Everything to archive them too.",
             confirm = "Keep Tabs", secondary = "Delete Everything",
-            onConfirm = { c.store.deleteFolder(folder.id) }, onSecondary = { c.store.deleteFolder(folder.id, deleteContents = true) },
+            onConfirm = { c.app.deleteFolder(folder.id) }, onSecondary = { c.app.deleteFolder(folder.id, deleteContents = true) },
             onDismiss = { confirmDelete = false; onDismiss() })
     }
 }
@@ -1407,6 +1443,7 @@ fun FolderMenu(c: WindowController, folder: Folder, expanded: Boolean, onDismiss
 @Composable
 fun NewMenu(c: WindowController, expanded: Boolean, onDismiss: () -> Unit) {
     if (!expanded) return
+    KeepSidebar(c)
     DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
         fun act(block: () -> Unit) = { onDismiss(); block() }
         MenuEntry("New Tab", Icons.Rounded.Add, onClick = act { c.newTab() })
@@ -1420,6 +1457,7 @@ fun NewMenu(c: WindowController, expanded: Boolean, onDismiss: () -> Unit) {
 fun SpaceMenu(c: WindowController, space: Space, expanded: Boolean, onDismiss: () -> Unit) {
     var enginePicker by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    if (expanded || confirmDelete || enginePicker) KeepSidebar(c)
     if (confirmDelete) {
         app.strata.browser.ui.components.DeleteSpaceDialog(
             c.app, space,

@@ -25,6 +25,8 @@ class TabSheet(private val scope: CoroutineScope, open: Boolean) {
     val progress = Animatable(if (open) 1f else 0f)
     /** Height of the window area the sheet travels, in px. */
     var height = 1f
+    /** The list is being scrolled with a mouse wheel, which leaves the sheet alone (watchWheel). */
+    var wheel = false
     var dragging by mutableStateOf(false)
         private set
     private var startedOpen = open
@@ -89,7 +91,7 @@ class TabSheet(private val scope: CoroutineScope, open: Boolean) {
         }
 
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            if (source == NestedScrollSource.UserInput && available.y > 0) {
+            if (source == NestedScrollSource.UserInput && available.y > 0 && !wheel) {
                 dragBy(available.y)
                 return Offset(0f, available.y)
             }

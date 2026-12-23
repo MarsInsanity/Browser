@@ -112,6 +112,32 @@ class WindowController(val app: StrataApp, val windowId: String) {
             if (value == Utility.DOWNLOADS) newDownloads = 0
         }
 
+    /** The sidebar, which holds the lists, is on screen: docked, floating over the page or, in the compact layout, as the tab viewer. */
+    val sidebarShown: Boolean
+        get() = when {
+            customTab != null -> false
+            compact -> tabViewer
+            else -> floatingSidebar || (window().sidebarVisible && !(sidebarOverlaysPage && overlayDismissed))
+        }
+
+    /**
+     * Opens a list from outside the sidebar (a shortcut, the palette, a notice), bringing the sidebar on
+     * screen if it is hidden and closing what would cover it. A Custom Tab has no sidebar to show it in.
+     */
+    fun showUtility(list: Utility) {
+        if (customTab != null) return
+        reader = null
+        studioSpaceId = null
+        siteControls = false
+        closePeek()
+        utility = list
+        when {
+            compact -> tabViewer = true
+            !window().sidebarVisible -> showFloatingSidebar(sticky = true)
+            sidebarOverlaysPage -> overlayDismissed = false
+        }
+    }
+
     // ---- Downloads: where they went --------------------------------------------------------
 
     /** A file on its way to the Archive button: [from] is where it started, in window pixels. */
@@ -149,7 +175,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         if (owner == null && activity?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == false) return
         if (downloadTarget() == null) {
             newDownloads++
-            notice = Notice("Downloading ${e.name}", "Show") { utility = Utility.DOWNLOADS }
+            notice = if (customTab != null) Notice("Downloading ${e.name}") else Notice("Downloading ${e.name}", "Show") { showUtility(Utility.DOWNLOADS) }
             return
         }
         downloadFlights += DownloadFlight(System.nanoTime(), e.name, e.mime, session?.let(::downloadOrigin))
@@ -168,7 +194,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
     /** The file reached its button: the badge counts it and the button bumps. */
     fun downloadLanded(flight: DownloadFlight) {
         downloadFlights.remove(flight)
-        newDownloads++
+        // Seen arriving in the open list: nothing left to point at.
+        if (!(utility == Utility.DOWNLOADS && sidebarShown)) newDownloads++
         downloadLandings++
     }
     var studioSpaceId by mutableStateOf<String?>(null)
@@ -185,6 +212,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
     var customTabExpanded by mutableStateOf(false)
     /** The floating sidebar was opened on purpose (edge handle tap or swipe), not by hovering: it stays until dismissed. */
     var floatingSticky by mutableStateOf(false)
+    /** Open menus and dialogs of the sidebar: while there are any, one revealed by hovering stays (see KeepSidebar). */
+    var sidebarHolds = 0
     /** The sidebar is shown but the window is too narrow to dock it: it floats over the page (set by the wide layout). */
     var sidebarOverlaysPage by mutableStateOf(false)
     /** That floating sidebar was put away (a tab was picked, or a tap outside); the edge handle brings it back. */
@@ -600,7 +629,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             OpenIn.BACKGROUND -> openNew(url, space, select = false)
             OpenIn.SPLIT -> {
                 // Shown at once beside the current page: no "Opened in background" notice.
-                if (current == null || customTab != null) openNew(url, space, select = true)
+                if (current == null || customTab != null || splitFull(current)) openNew(url, space, select = true)
                 else splitWith(current, store.openTab(space.id, url, TabKind.TEMP, atTop = app.settings.current.newTabsAtTop).id)
             }
             OpenIn.PEEK -> peekUrl(url, current?.let { engine.session(it) })
@@ -1084,7 +1113,22 @@ class WindowController(val app: StrataApp, val windowId: String) {
         store.update { s -> s.copy(folders = s.folders.map { if (it.spaceId == spaceId) it.copy(expanded = false) else it }) }
     }
 
+    /** Whether [tabId]'s Split View has no room for another tab; says so. */
+    private fun splitFull(tabId: String): Boolean {
+        val group = store.current.split(store.current.tab(tabId)?.splitGroupId) ?: return false
+        if (group.tabIds.size < 4) return false
+        notice = Notice("Split View holds up to four tabs")
+        return true
+    }
+
     fun splitWith(a: String, other: String) {
+        // Before anything moves: a full Split View stays as it is, and a tab already in it is only focused.
+        store.current.split(store.current.tab(a)?.splitGroupId)?.takeIf { other in it.tabIds }?.let {
+            select(a)
+            store.focusInSplit(it.id, other)
+            return
+        }
+        if (splitFull(a)) return
         val space = store.current.space(store.current.tab(a)?.spaceId)
         val tabB = store.current.tab(other) ?: return
         // A tab from another Space joins this one (reloading in its profile when they differ, as Move
@@ -1238,7 +1282,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             palette != null -> { palette = null; return true }
             reader != null -> { reader = null; return true }
             siteControls -> { siteControls = false; return true }
-            utility != null -> { utility = null; return true }
+            utility != null && sidebarShown -> { utility = null; return true }
             studioSpaceId != null -> { studioSpaceId = null; return true }
             findOpen -> { closeFind(); return true }
             floatingSidebar -> { hideFloatingSidebar(); return true }
@@ -1252,7 +1296,6 @@ class WindowController(val app: StrataApp, val windowId: String) {
             return false // the Custom Tab closes
         }
         if (backToOpener(s.tabId)) return true
-        if (compact) { tabViewer = true; return true }
         return false
     }
 

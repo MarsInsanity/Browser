@@ -253,6 +253,8 @@ fun SplitView(c: WindowController, group: SplitGroup, modifier: Modifier = Modif
         val arranged = SplitTree.arrange(treeState.value, PaneRect(0f, 0f, width, height), gap)
         val latestGroup by androidx.compose.runtime.rememberUpdatedState(group)
         val latestArranged by androidx.compose.runtime.rememberUpdatedState(arranged)
+        // A grip's gesture outlives an arrangement (a preset, a divider moved), and this state with it.
+        val latestTree by androidx.compose.runtime.rememberUpdatedState(treeState)
         // Dragging a pane by its grip: which one, and where the pointer is (split coordinates). The pane
         // stays put, dimmed; a card with its title follows the pointer, so the drop zone stays in view.
         val draggedState = remember(group.id) { mutableStateOf<String?>(null) }
@@ -291,9 +293,9 @@ fun SplitView(c: WindowController, group: SplitGroup, modifier: Modifier = Modif
                                         onDragEnd = {
                                             val d = splitDrop(id, pointerState.value, latestArranged, strip)
                                             if (d != null) {
-                                                val tree = if (d.side == null) SplitTree.swap(treeState.value, id, d.target)
-                                                else SplitTree.dock(treeState.value, id, d.target, d.side)
-                                                treeState.value = tree
+                                                val tree = if (d.side == null) SplitTree.swap(latestTree.value, id, d.target)
+                                                else SplitTree.dock(latestTree.value, id, d.target, d.side)
+                                                latestTree.value = tree
                                                 c.store.setSplitTree(latestGroup.id, tree)
                                             }
                                             draggedState.value = null
@@ -435,6 +437,7 @@ internal fun splitLayoutIcon(kind: SplitLayout) = when (kind) {
 @Composable
 internal fun SplitLayoutMenu(c: WindowController, group: SplitGroup, expanded: Boolean, onDismiss: () -> Unit) {
     val current = SplitTree.kind(group.arrangement)
+    if (expanded) app.strata.browser.ui.sidebar.KeepSidebar(c)
     androidx.compose.material3.DropdownMenu(expanded, onDismiss) {
         val options = listOf(SplitLayout.COLUMNS to "Side by Side", SplitLayout.ROWS to "Stacked") +
             if (group.tabIds.size >= 3) listOf(SplitLayout.GRID to "Grid") else emptyList()

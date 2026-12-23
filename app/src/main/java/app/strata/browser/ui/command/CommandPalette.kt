@@ -89,6 +89,7 @@ import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.SpaceIcon
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.watchWheel
 import app.strata.browser.ui.theme.LocalSpaceColors
 import app.strata.browser.util.Urls
 import kotlinx.coroutines.Dispatchers
@@ -141,9 +142,9 @@ fun paletteActions(c: WindowController): List<PaletteItem.Action> = buildList {
     add(PaletteItem.Action("All Windows", Icons.Rounded.FilterNone, null) { c.windowsDialog = true })
     add(PaletteItem.Action(if (c.isPrivate()) "Leave Private Browsing" else "Private Browsing", Icons.Rounded.VisibilityOff, "Ctrl Shift N") { c.togglePrivate() })
     add(PaletteItem.Action("Reopen Closed Tab", Icons.Rounded.Restore, "Ctrl Shift T") { c.reopenClosed() })
-    add(PaletteItem.Action("Show History", Icons.Rounded.History, "Ctrl Y") { c.utility = Utility.HISTORY })
-    add(PaletteItem.Action("Show Archive", Icons.Rounded.Inventory2, null) { c.utility = Utility.ARCHIVE })
-    add(PaletteItem.Action("Show Downloads", Icons.Rounded.Download, "Ctrl Shift J") { c.utility = Utility.DOWNLOADS })
+    add(PaletteItem.Action("Show History", Icons.Rounded.History, "Ctrl Y") { c.showUtility(Utility.HISTORY) })
+    add(PaletteItem.Action("Show Archive", Icons.Rounded.Inventory2, null) { c.showUtility(Utility.ARCHIVE) })
+    add(PaletteItem.Action("Show Downloads", Icons.Rounded.Download, "Ctrl Shift J") { c.showUtility(Utility.DOWNLOADS) })
     add(PaletteItem.Action("Show or Hide Sidebar", Icons.AutoMirrored.Rounded.ViewSidebar, "Ctrl S") { c.toggleSidebar() })
     add(PaletteItem.Action("New Space", Icons.Rounded.AddCircle, null) { c.newSpaceDialog = true })
     add(PaletteItem.Action("Developer Tools", Icons.Rounded.DeveloperMode, "F12") { c.toggleDevTools() })
@@ -155,7 +156,7 @@ fun paletteActions(c: WindowController): List<PaletteItem.Action> = buildList {
     add(PaletteItem.Action("Collapse All Folders", Icons.Rounded.UnfoldLess, null) { c.collapseAllFolders() })
     if (c.app.sync.signedIn) {
         add(PaletteItem.Action("Sync Now", Icons.Rounded.Sync, null) { c.app.sync.syncNow(manual = true) })
-        add(PaletteItem.Action("Show Tabs from Other Devices", Icons.Rounded.Devices, null) { c.utility = Utility.DEVICES })
+        add(PaletteItem.Action("Show Tabs from Other Devices", Icons.Rounded.Devices, null) { c.showUtility(Utility.DEVICES) })
     } else {
         add(PaletteItem.Action("Sync with Zen Browser", Icons.Rounded.Sync, null) { c.syncDialog = true })
     }
@@ -426,6 +427,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
                     if (!c.compact) Modifier else Modifier
                         .onSizeChanged { drag.height = it.height.toFloat().coerceAtLeast(1f) }
                         .graphicsLayer { translationY = drag.offset.value }
+                        .watchWheel { drag.wheel = it }
                         .nestedScroll(dragDown)
                         .draggable(dragState, androidx.compose.foundation.gestures.Orientation.Vertical, onDragStopped = { v -> drag.release(v, close) }),
                 )
