@@ -238,13 +238,20 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
     fun deleteSpace(id: String) {
         if (current.spaces.size <= 1) return
         update { s ->
-            val fallback = s.orderedSpaces().firstOrNull { it.id != id }?.id
+            // Never the private Space: these windows would be in private browsing without having asked for it.
+            val fallback = s.orderedSpaces().firstOrNull { it.id != id && !it.isPrivate }?.id
             s.copy(
                 spaces = s.spaces.filter { it.id != id },
                 tabs = s.tabs.filter { it.spaceId != id },
                 folders = s.folders.filter { it.spaceId != id },
                 splits = s.splits.filter { it.spaceId != id },
-                windows = s.windows.map { w -> if (w.spaceId == id) w.copy(spaceId = fallback) else w },
+                windows = s.windows.map { w ->
+                    w.copy(
+                        spaceId = if (w.spaceId == id) fallback else w.spaceId,
+                        selectedTabs = w.selectedTabs - id,
+                        beforePrivateSpaceId = w.beforePrivateSpaceId?.takeIf { it != id },
+                    )
+                },
             )
         }
     }
@@ -257,13 +264,15 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         s.copy(spaces = s.spaces.map { reordered[it.id] ?: it })
     }
 
+    /** [toIndex] counts the Spaces that are listed: not the private one, which stays behind them. */
     fun moveSpace(id: String, toIndex: Int) = update { s ->
-        val ordered = s.orderedSpaces().toMutableList()
+        val (privateOnes, listed) = s.orderedSpaces().partition { it.isPrivate }
+        val ordered = listed.toMutableList()
         val idx = ordered.indexOfFirst { it.id == id }
         if (idx < 0) return@update s
         val item = ordered.removeAt(idx)
         ordered.add(toIndex.coerceIn(0, ordered.size), item)
-        val reordered = ordered.mapIndexed { i, sp -> sp.copy(order = i.toDouble()) }.associateBy { it.id }
+        val reordered = (ordered + privateOnes).mapIndexed { i, sp -> sp.copy(order = i.toDouble()) }.associateBy { it.id }
         s.copy(spaces = s.spaces.map { reordered[it.id] ?: it })
     }
 
