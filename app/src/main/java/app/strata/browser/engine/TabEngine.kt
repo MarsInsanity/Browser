@@ -2363,7 +2363,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     /**
      * Reads a blob: download in the page and saves it. The page's own file name (<a download>, kept
-     * by content.js) wins over one guessed from the blob's UUID; failures say so instead of
+     * by content.js) wins over one guessed from the blob's UUID. The blob itself comes from content.js
+     * too: fetching its address is refused by pages with a strict connect-src. Failures say so instead of
      * vanishing, and blobs too large to pass through the bridge are refused with a message.
      */
     private fun downloadBlob(s: TabSession, url: String, contentDisposition: String?, mime: String?) {
@@ -2377,7 +2378,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val b = "window[${q(bridge.name)}]"
         val js = """
             (function(){const n=${q(nonce)},u=${q(url)};const f=window[${q(bridge.name + "dlname")}];const named=(f&&f(u))||'';
-            fetch(u).then(r=>r.blob()).then(b=>{if(b.size>$MAX_BLOB_BYTES){$b.blobFailed(n,'large');return;}const fr=new FileReader();
+            const g=window[${q(bridge.name + "blobof")}];
+            Promise.resolve((g&&g(u))||fetch(u).then(r=>r.blob())).then(b=>{if(b.size>$MAX_BLOB_BYTES){$b.blobFailed(n,'large');return;}const fr=new FileReader();
             fr.onloadend=()=>{if(fr.error){$b.blobFailed(n,'');return;}const d=String(fr.result);$b.blob(n,d.substring(d.indexOf(',')+1),b.type||${q(mime ?: "")},named||${q(name)});};
             fr.readAsDataURL(b);}).catch(()=>$b.blobFailed(n,''));})();
         """.trimIndent()

@@ -88,9 +88,11 @@
   // ---- Blob downloads --------------------------------------------------------------------------
   // WebView reports a blob: download after the click, and the browser reads the blob then: pages
   // that revoke the URL right after clicking (a.click(); URL.revokeObjectURL(u)) keep it readable
-  // for a minute. The file name the page gave (<a download>) is kept for the browser too.
+  // for a minute. The file name the page gave (<a download>) is kept for the browser too, and so are
+  // the blobs themselves: a page whose security policy doesn't allow connecting to blob: can't fetch them.
   try {
     const names = new Map();
+    const blobs = new Map();
     const remember = (a) => {
       try {
         if (!a || !a.hasAttribute || !a.hasAttribute('download') || !/^(blob|data):/.test(a.href)) return;
@@ -99,8 +101,17 @@
       } catch (e) {}
     };
     onUse.push(() => {
+      const create = URL.createObjectURL;
+      URL.createObjectURL = new Proxy(create, { apply: (t, self, args) => {
+        const u = Reflect.apply(t, self, args);
+        if (args[0] instanceof Blob) {
+          blobs.set(u, args[0]);
+          if (blobs.size > 50) blobs.delete(blobs.keys().next().value);
+        }
+        return u;
+      } });
       const revoke = URL.revokeObjectURL;
-      URL.revokeObjectURL = new Proxy(revoke, { apply: (t, self, args) => { setTimeout(() => { try { Reflect.apply(t, self, args); } catch (e) {} }, 60000); } });
+      URL.revokeObjectURL = new Proxy(revoke, { apply: (t, self, args) => { setTimeout(() => { try { Reflect.apply(t, self, args); blobs.delete(String(args[0])); } catch (e) {} }, 60000); } });
       // click() lives on HTMLElement.prototype: replaced there, so nothing new appears on anchors.
       // An anchor that was never added to the page (a.click() on a new element) reaches no listener.
       const click = HTMLElement.prototype.click;
@@ -108,6 +119,7 @@
     });
     document.addEventListener('click', (e) => { remember(e.target && e.target.closest ? e.target.closest('a[download]') : null); }, true);
     Object.defineProperty(window, '__BRIDGE__dlname', { value: (u) => names.get(u) || '' });
+    Object.defineProperty(window, '__BRIDGE__blobof', { value: (u) => blobs.get(u) || null });
   } catch (e) {}
 
   // ---- Right click (mouse / two-finger trackpad click) ---------------------------------------
