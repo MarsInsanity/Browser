@@ -432,20 +432,23 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         loadedOrder.add(tabId)
     }
 
+    /** Loaded tabs nobody sees or hears, the ones used longest ago first. */
+    private fun hiddenTabs(): List<String> = loadedOrder.filter { id ->
+        val s = sessions[id] ?: return@filter false
+        val tab = app.store.current.tab(id)
+        s.hostWindowId == null && !playsAudibly(s) && s.fullscreenView == null && tab?.keepLoaded != true && tab != null
+    }
+
+    private fun memoryInfo() = ActivityManager.MemoryInfo().also { app.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
+
     private fun enforceLimit() {
-        val limit = maxLive
-        if (loadedOrder.size <= limit) return
-        val candidates = loadedOrder.filter { id ->
-            val s = sessions[id] ?: return@filter false
-            val tab = app.store.current.tab(id)
-            s.hostWindowId == null && !playsAudibly(s) && s.fullscreenView == null && tab?.keepLoaded != true && tab != null
-        }
-        var excess = loadedOrder.size - limit
-        for (id in candidates) {
-            if (excess <= 0) break
-            unload(id)
-            excess--
-        }
+        val excess = loadedOrder.size - maxLive
+        // Android 14 and later don't tell an app in front that memory runs low (TRIM_MEMORY_RUNNING_LOW):
+        // looked up whenever a page is shown. The tab just left stays, being the one used last.
+        val low = memoryInfo().lowMemory
+        if (excess <= 0 && !low) return
+        val hidden = hiddenTabs()
+        hidden.take(maxOf(excess, if (low) hidden.size / 2 else 0)).forEach { unload(it) }
     }
 
     // ---- Creating -------------------------------------------------------------------------
@@ -2423,15 +2426,22 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     // ---- Memory -------------------------------------------------------------------------
 
     override fun onTrimMemory(level: Int) {
-        val hidden = loadedOrder.filter { id ->
-            val s = sessions[id]
-            s != null && s.hostWindowId == null && !playsAudibly(s) && app.store.current.tab(id)?.keepLoaded != true
-        }
+        val hidden = hiddenTabs()
         if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) snapshots.clear()
         when {
             level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> hidden.forEach { unload(it) }
             level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> hidden.take(hidden.size / 2 + 1).forEach { unload(it) }
-            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> persistStates()
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
+                // Since Android 14 the only word an app in the background gets, on nearly every trip away and
+                // however short memory is. Only when it is short do the tabs used longest ago go: before
+                // Android closes all of Strata instead, private tabs with it.
+                val memory = memoryInfo()
+                if (memory.lowMemory || memory.availMem < 2 * memory.threshold) {
+                    snapshots.clear()
+                    hidden.take((hidden.size + 1) / 2).forEach { unload(it) }
+                }
+                persistStates()
+            }
         }
     }
 
