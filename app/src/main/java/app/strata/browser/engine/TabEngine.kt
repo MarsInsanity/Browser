@@ -1590,6 +1590,11 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 ?: app.history.siteSettings(space.storageId, urlHost)["desktop"]
             site?.let { return it == "on" }
         }
+        return defaultDesktop(space, host)
+    }
+
+    /** What a site without a choice of its own gets in [host]'s window: the Space's setting, else the app's. */
+    private fun defaultDesktop(space: Space?, host: WindowHost?): Boolean {
         space?.settings?.desktopMode?.let { return it }
         return when (app.settings.current.desktopMode) {
             DesktopMode.ALWAYS -> true
@@ -1639,8 +1644,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = s.webView ?: return
         s.desktop = !s.desktop
         val space = spaceOf(tabId)
-        val host = desktopSiteKey(s.url)
-        if (space != null && host != null) app.history.setSiteSetting(space.storageId, host, "desktop", if (s.desktop) "on" else "off")
+        val site = desktopSiteKey(s.url)
+        if (space != null && site != null) {
+            // Back at what the site gets anyway: nothing is kept, and it follows the window size again.
+            val choice = if (s.desktop == defaultDesktop(space, hostFor(s))) null else if (s.desktop) "on" else "off"
+            app.history.setSiteSetting(space.storageId, site, "desktop", choice)
+            // An older choice, kept for the exact host, would count again.
+            Urls.host(s.url)?.takeIf { it != site }?.let { app.history.setSiteSetting(space.storageId, it, "desktop", null) }
+        }
         applyIdentity(wv, s, hostFor(s))
         if (Urls.isHttp(s.url)) reloadForMode(s, wv, s.desktop, automatic = false) else reloadDocument(s, wv)
     }
