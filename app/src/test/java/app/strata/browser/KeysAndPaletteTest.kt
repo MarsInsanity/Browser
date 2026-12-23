@@ -558,7 +558,7 @@ class KeysAndPaletteWindowTest {
         // The palette over a Peek: the address opens in the tab under it, which then shows.
         compose.runOnUiThread { c.open("https://typed.test/", OpenIn.CURRENT) }
         assertNull(c.peek)
-        assertEquals("https://typed.test/", app.store.current.tab(a)!!.url)
+        assertEquals("https://typed.test/", app.engine.session(a).url)
         // Opened as a tab, the Peek's own page isn't thrown away.
         peek()
         val peeked = c.peek!!.session.tabId
