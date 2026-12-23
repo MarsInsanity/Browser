@@ -2058,7 +2058,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val visible = s.hostWindowId != null
             saveState(s.tabId, view)
             destroyWebView(s)
-            s.error = PageError.Crashed(outOfMemory = !detail.didCrash())
+            // A hidden page Android took back for memory just loads again when it is shown, like any unloaded tab.
+            if (visible || detail.didCrash()) s.error = PageError.Crashed(outOfMemory = !detail.didCrash())
             // A page killed for memory comes back once on its own; a page that crashes waits for Reload.
             val now = SystemClock.uptimeMillis()
             val recent = now - s.lastCrashAt < 60_000
