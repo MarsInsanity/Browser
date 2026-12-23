@@ -53,8 +53,7 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         }
     }
 
-    /** Waits for the writes queued so far (tests). */
-    @androidx.annotation.VisibleForTesting
+    /** Waits for the writes queued so far; not on the main thread (except in tests). */
     fun awaitWrites() { writer.submit {}.get() }
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -237,7 +236,7 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
             db.execSQL("UPDATE history SET last_visit=MAX(last_visit, ?), title=CASE WHEN title='' THEN ? ELSE title END WHERE id=?", arrayOf<Any>(time, title, id))
             if (guid != null) db.execSQL("UPDATE history SET sync_guid=? WHERE id=?", arrayOf<Any>(guid, id))
         } else {
-            db.insert("history", null, ContentValues().apply {
+            db.insertOrThrow("history", null, ContentValues().apply { // not insert(), which hides that it failed
                 put("storage_id", storageId); put("url", url); put("title", title); put("last_visit", time); put("synced", 1)
                 if (guid != null) put("sync_guid", guid)
             })

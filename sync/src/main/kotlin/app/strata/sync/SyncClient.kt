@@ -103,12 +103,24 @@ private class SyncPass(
 
     private val myId: String? get() = s.account.deviceId
 
+    /**
+     * The download cursors this pass started with. What the pass downloads reaches the app only in its [SyncResult]:
+     * one that ends early puts them back, or everything downloaded until then would never come again.
+     */
+    private val cursorsBefore = HashMap<String, String?>()
+
+    private fun restoreCursors() = s.updateState { st ->
+        st.copy(engines = st.engines.mapValues { (name, e) -> if (name in cursorsBefore) e.copy(lastSync = cursorsBefore[name]) else e })
+    }
+
     suspend fun run(): SyncResult = try {
         runInner()
     } catch (e: SyncException) {
+        restoreCursors()
         if (e is SyncException.Backoff) s.updateState { it.copy(backoffUntilMs = maxOf(it.backoffUntilMs, e.untilMs)) }
         throw e.withAccount(s.account)
     } catch (e: java.io.IOException) {
+        restoreCursors()
         throw SyncException.Network("Network error: ${e.message ?: e.javaClass.simpleName}", e, s.account)
     }
 
@@ -130,6 +142,8 @@ private class SyncPass(
         val meta = loadMetaGlobal()
         loadKeys()
         planEngines(meta)
+        // Clients and tabs are read in full by every pass, whatever their cursor.
+        s.account.sync.engines.forEach { (name, e) -> if (name != "clients" && name != "tabs") cursorsBefore[name] = e.lastSync }
 
         // §7.2 step 6.
         ensureDevice()
@@ -323,6 +337,8 @@ private class SyncPass(
         s.updateState { st ->
             st.copy(engines = st.engines.mapValues { (k, v) -> if (name == null || k == name) v.copy(lastSync = null) else v })
         }
+        // The command is about to be taken off our record on the server: it holds even if this pass ends early.
+        cursorsBefore.keys.filter { name == null || it == name }.forEach { cursorsBefore[it] = null }
         if (name == null || name == "tabs") s.updateState { it.copy(lastTabsDigest = null) }
     }
 

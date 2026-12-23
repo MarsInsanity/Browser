@@ -346,15 +346,21 @@ class SyncController(private val app: StrataApp) {
             )
             val sync = SyncClient(http, auth, SyncOptions(ignoreBackoff = manual))
             val result = sync.sync(acct, local)
-            if (!persistIfCurrent(gen, result.account)) return true // signed out (or in again) during the pass: drop it
+            if (generation.get() != gen) return true // signed out (or in again) during the pass: drop it
             if (result.engineStatus["tabs"] == EngineStatus.SYNCED) sentTabs = local.openTabs
             _clients.value = result.remoteClients.filter { !it.isStale }
             if (result.engineStatus["spaces"] != EngineStatus.UNCHANGED) result.zenSpaces?.let { keepZenSpaces(it) }
             if (result.engineStatus["bookmarks"] != EngineStatus.UNCHANGED) result.bookmarks?.let { keepBookmarks(it) }
             historySpace?.let { sp ->
+                val failed = app.history.failedWrites
                 applyHistory(sp.storageId, result, unsynced.map { (item, _) -> item })
+                app.history.awaitWrites()
+                // Not saved (the storage is full): keep the account as it was, so the next pass downloads it again.
+                check(app.history.failedWrites == failed) { "the downloaded history could not be saved" }
                 if (newHistorySpace && result.engineStatus["history"] == EngineStatus.SYNCED) updatePrefs { it.copy(historyDownloadedTo = sp.id) }
             }
+            // Last: its cursors say that everything above is saved, so a pass cut off before this comes again.
+            if (!persistIfCurrent(gen, result.account)) return true
             for (cmd in result.clientCommands) {
                 if (cmd.command == "logout") { signOut(); return true } // disconnected from another device
             }
