@@ -635,6 +635,24 @@ class WindowController(val app: StrataApp, val windowId: String) {
         if (hadKeyboard) focusPage()
     }
 
+    /**
+     * "Go back" on a notice in the Peek (a blocked page, or a site that only works over HTTP): to the page
+     * the Peek was on. A Peek that opened straight at that address has none and closes.
+     */
+    fun leavePeekNotice() {
+        val p = peek ?: return
+        val failed = when (val e = p.session.error) {
+            is app.strata.browser.engine.PageError.Blocked -> e.url
+            is app.strata.browser.engine.PageError.Insecure -> e.url
+            else -> null
+        }
+        val page = p.session.webView
+        val shown = page?.copyBackForwardList()?.currentItem?.url
+        // The failed address itself, opened over https:// or not, isn't a page to go back to.
+        val onlyFailed = shown == null || (!page.canGoBack() && shown.substringAfter("://") == failed?.substringAfter("://"))
+        if (onlyFailed) closePeek() else engine.leaveBlocked(p.session.tabId)
+    }
+
     fun promotePeek(spaceId: String? = null) {
         val p = peek ?: return
         val hadKeyboard = p.session.webView?.let(pageHasKeyboard) == true
@@ -706,6 +724,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
      * goes, unarchived, and its opener is shown again.
      */
     fun onPageClosedItself(tabId: String) {
+        if (peek?.session?.tabId == tabId) { closePeek(); return }
         val tab = store.current.tab(tabId)
         // Custom Tab pages leave its stack; pins and saved tabs go back to their home page.
         if (tab == null || tab.hidden || tab.kind != TabKind.TEMP) { app.closeTab(tabId); return }

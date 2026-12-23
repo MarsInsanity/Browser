@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.strata.browser.engine.ContextInfo
+import app.strata.browser.engine.PageError
 import app.strata.browser.engine.TabSession
 import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
@@ -69,6 +70,7 @@ import app.strata.browser.ui.components.ChromeButton
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.absorbTaps
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.page.ErrorOverlay
 import app.strata.browser.ui.sidebar.MenuEntry
 import app.strata.browser.ui.theme.LocalSpaceColors
 import app.strata.browser.ui.theme.windowChromeInsets
@@ -102,10 +104,24 @@ fun PeekOverlay(c: WindowController) {
                     androidx.compose.runtime.key(peek.session.tabId) {
                         AndroidView(
                             factory = { ctx -> FrameLayout(ctx) },
-                            update = { frame -> c.engine.attach(peek.session.tabId, frame, host) },
+                            update = { frame ->
+                                // Re-runs when the page crashes, is unloaded or reloads (both are read here), as
+                                // PageSlot's does. Not once the Peek closed or became a tab: its page is gone, or
+                                // the tab's slot has it.
+                                val owner = peek.session.hostWindowId
+                                val crashed = peek.session.error is PageError.Crashed
+                                if (!crashed && c.peek?.session === peek.session && (owner == null || owner == c.windowId)) {
+                                    c.engine.attach(peek.session.tabId, frame, host)
+                                }
+                            },
                             onRelease = { frame -> c.engine.detach(peek.session.tabId, frame) },
                             modifier = Modifier.fillMaxSize(),
                         )
+                    }
+                    // Blocked, only works over HTTP, unreachable or crashed: said here too, with the same choices.
+                    peek.session.error?.let {
+                        val id = peek.session.tabId
+                        ErrorOverlay(it, onRetry = { c.engine.reload(id) }, onBack = { c.leavePeekNotice() }, onContinue = { c.engine.continueBlocked(id) })
                     }
                     if (peek.session.loading) {
                         Box(Modifier.align(Alignment.TopStart).fillMaxWidth(peek.session.progress / 100f).height(3.dp).background(colors.accent))
