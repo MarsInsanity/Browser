@@ -140,6 +140,9 @@ private fun EmptyState(title: String, body: String) {
     }
 }
 
+/** A list's rows and the search they answer. */
+private class Found<T>(val query: String = "", val rows: List<T> = emptyList())
+
 @Composable
 private fun ArchiveList(c: WindowController, query: String) {
     val space = c.currentSpace()
@@ -186,13 +189,17 @@ private fun HistoryList(c: WindowController, query: String) {
     val space = c.currentSpace()
     var confirmClear by remember { mutableStateOf(false) }
     val version by c.app.history.historyVersion.collectAsState()
-    val items by produceState(emptyList<HistoryItem>(), space.storageId, query, version) {
+    // The rows come with the search they answer. When the field is cleared, that search's rows are still here for
+    // a frame, ranked by visits rather than by date: with headings, a day came up twice and crashed the list.
+    val found by produceState(Found<HistoryItem>(), space.storageId, query, version) {
         delay(if (query.isBlank()) 0 else 120)
-        value = withContext(Dispatchers.IO) { c.app.history.recent(space.storageId, 300, query = query.ifBlank { null }) }
+        value = Found(query, withContext(Dispatchers.IO) { c.app.history.recent(space.storageId, 300, query = query.ifBlank { null }) })
     }
+    val items = found.rows
+    val dated = found.query.isBlank()
     if (space.isPrivate) { EmptyState("Private Browsing", "History isn't saved in private browsing."); return }
     if (items.isEmpty()) {
-        EmptyState(if (query.isBlank()) "No History" else "No matches", if (query.isBlank()) "Completed visits from this Space appear here and remain separate from every other Space." else "No history in this Space matches “$query”.")
+        EmptyState(if (dated) "No History" else "No matches", if (dated) "Completed visits from this Space appear here and remain separate from every other Space." else "No history in this Space matches “${found.query}”.")
         return
     }
     LazyColumn(Modifier.fillMaxSize()) {
@@ -200,7 +207,7 @@ private fun HistoryList(c: WindowController, query: String) {
         var last: String? = null
         for (item in items) {
             val section = headings.of(item.lastVisit)
-            if (section.id != last && query.isBlank()) {
+            if (section.id != last && dated) {
                 last = section.id
                 item(key = "h:${section.id}") { TimeHeader(section) }
             }
