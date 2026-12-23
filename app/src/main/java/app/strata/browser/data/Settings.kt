@@ -69,6 +69,9 @@ data class AppSettings(
     /** Media keeps playing when its page is hidden (other tab or Space, app in the background). */
     val backgroundPlayback: Boolean = true,
     val linkStatus: Boolean = true,
+    /** Reader's text size (px) and font: serif or sans-serif. */
+    val readerFontSize: Int = 19,
+    val readerSerif: Boolean = true,
     val remoteDebugging: Boolean = false,
     /** Report the current Chrome stable version even when the installed WebView lags behind. */
     val followChromeStable: Boolean = true,
