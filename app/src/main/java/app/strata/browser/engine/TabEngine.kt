@@ -467,8 +467,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             // The first page waits (briefly) for the blocker: a page that loads before it is ready
             // gets no network blocking and no scriptlets, and a single-page app like YouTube
             // never loads another document to pick them up.
+            s.firstLoadPending = true
             whenBlockerReady(levelFor(s.tabId, url)) {
                 if (s.webView !== wv) return@whenBlockerReady
+                s.firstLoadPending = false
                 // Restoring navigates right away: register the scriptlets first.
                 prepareScriptlets(s, url)
                 s.pageUrlForBlocking = url
@@ -492,7 +494,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     // up to date. If the app died in use, go on to the page it showed last.
                     val newer = app.store.current.tab(s.tabId)?.url
                         ?.takeIf { fromDisk && Urls.isHttp(it) && !sameAddress(it, restored.currentItem?.url) }
-                    val next = (navigateTo ?: pending ?: newer)?.takeIf { it != Urls.NEW_TAB }
+                    val next = (pending ?: navigateTo ?: newer)?.takeIf { it != Urls.NEW_TAB }
                     if (next != null) load(s, next, host)
                     else restored.currentItem?.let { item ->
                         item.title?.takeIf { it.isNotBlank() }?.let { s.title = it }
@@ -509,13 +511,16 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         return wv
     }
 
+    /** Whether a first page can load. Tests stand in for a blocker still loading its lists: the JVM has none to wait for. */
+    internal var blockerReady: (BlockingLevel) -> Boolean = { app.blocker.isReady(it) }
+
     private fun whenBlockerReady(level: BlockingLevel, block: () -> Unit) {
-        if (app.blocker.isReady(level)) return block()
+        if (blockerReady(level)) return block()
         app.blocker.prepare(level)
         val deadline = SystemClock.uptimeMillis() + BLOCKER_WAIT_MS
         main.postDelayed(object : Runnable {
             override fun run() {
-                if (app.blocker.isReady(level) || SystemClock.uptimeMillis() >= deadline) block()
+                if (blockerReady(level) || SystemClock.uptimeMillis() >= deadline) block()
                 else main.postDelayed(this, 40)
             }
         }, 40)
@@ -1248,7 +1253,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     private fun load(s: TabSession, url: String, host: WindowHost?, referrer: String? = null) {
         val wv = s.webView
-        if (wv == null) {
+        // Unloaded, or its first page is still waiting for the blocker and would replace this one.
+        if (wv == null || (s.firstLoadPending && !url.startsWith("javascript:"))) {
             s.url = url
             s.pendingUrl = url
             app.store.updateTab(s.tabId) { it.copy(url = url) }
@@ -1380,6 +1386,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         if (s.webView == null) {
             s.error = null
             s.url = url
+            s.pendingUrl = null
             app.store.updateTab(tabId) { it.copy(url = url) }
             create(s, host ?: s.hostWindowId?.let { hosts[it] } ?: hosts.values.lastOrNull(), navigateTo = url)
         } else {
@@ -1684,6 +1691,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun destroyWebView(s: TabSession) {
         val wv = s.webView ?: return
         s.webView = null
+        s.firstLoadPending = false
         s.hostWindowId = null
         s.loading = false
         s.progress = 0

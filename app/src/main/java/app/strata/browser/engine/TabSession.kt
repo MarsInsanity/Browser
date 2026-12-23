@@ -83,6 +83,8 @@ class TabSession(val tabId: String) {
     var devTools by mutableStateOf(false)
     /** An address given while the tab had no page: goes ahead of the restored history when the page is created. */
     var pendingUrl: String? = null
+    /** The tab's first page still waits for the blocker: an address given now is loaded in its place. Main thread. */
+    internal var firstLoadPending = false
     var error by mutableStateOf<PageError?>(null)
     private var pendingPrompt by mutableStateOf<PagePrompt?>(null)
     /**
