@@ -22,13 +22,15 @@ fetch() { # id url
 }
 
 GH=https://raw.githubusercontent.com
+# uBO's own lists come from uAssetsCDN, where every "!#include" is filled in: the source files in
+# uAssets are mostly an index of other files, which adblock-rust doesn't follow.
 fetch easylist          "$GH/easylist/easylist/gh-pages/easylist.txt"
 fetch easyprivacy       "$GH/easylist/easylist/gh-pages/easyprivacy.txt"
-fetch ubo-filters       "$GH/uBlockOrigin/uAssets/master/filters/filters.txt"
-fetch ubo-privacy       "$GH/uBlockOrigin/uAssets/master/filters/privacy.txt"
-fetch ubo-quick-fixes   "$GH/uBlockOrigin/uAssets/master/filters/quick-fixes.txt"
-fetch ubo-unbreak       "$GH/uBlockOrigin/uAssets/master/filters/unbreak.txt"
-fetch ubo-badware       "$GH/uBlockOrigin/uAssets/master/filters/badware.txt"
+fetch ubo-filters       "$GH/uBlockOrigin/uAssetsCDN/main/filters/filters.min.txt"
+fetch ubo-privacy       "$GH/uBlockOrigin/uAssetsCDN/main/filters/privacy.min.txt"
+fetch ubo-quick-fixes   "$GH/uBlockOrigin/uAssetsCDN/main/filters/quick-fixes.min.txt"
+fetch ubo-unbreak       "$GH/uBlockOrigin/uAssetsCDN/main/filters/unbreak.min.txt"
+fetch ubo-badware       "$GH/uBlockOrigin/uAssetsCDN/main/filters/badware.min.txt"
 fetch ubo-cookies       "$GH/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt"
 fetch brave-unbreak     "$GH/brave/adblock-lists/master/brave-unbreak.txt"
 
@@ -54,7 +56,12 @@ git -C "$UBO" pull --ff-only -q --no-recurse-submodules || {
   clone_ubo
   git -C "$UBO" sparse-checkout set --no-cone /src/js/resources/ /src/web_accessible_resources/ "/src/js/*.js"
 }
-curl -fsSL --retry 3 -o "$WORK/brave-resources.json" "$GH/brave/adblock-resources/master/dist/resources.json" || true
+curl -fsSL --retry 3 --max-time 120 -o "$WORK/brave-resources.json.tmp" "$GH/brave/adblock-resources/master/dist/resources.json" &&
+  mv "$WORK/brave-resources.json.tmp" "$WORK/brave-resources.json" || {
+  # Brave's lists use a few scriptlets only it has. A local rebuild goes on with the last good copy.
+  echo "warning: could not fetch Brave's resources" >&2
+  [ -z "${CI:-}" ] || exit 1
+}
 (cd "$ROOT/scripts" && [ -d node_modules/acorn ] || npm ci --no-audit --no-fund --silent)
 node "$ROOT/scripts/build-ubo-resources.mjs" "$UBO" "$OUT/resources.json" "$WORK/brave-resources.json"
 date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/VERSION"

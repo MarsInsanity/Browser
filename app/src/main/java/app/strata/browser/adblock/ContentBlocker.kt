@@ -91,7 +91,26 @@ class ContentBlocker(private val context: Context, private val settings: Setting
         _ready.update { it + level }
     }
 
+    /**
+     * Until 0.1.76 uBO's lists were downloaded as their source files, which are mostly an index
+     * (`!#include …`) of rules that never loaded. Those copies would go on standing in for the
+     * complete ones in the APK until the next update, so they are dropped once.
+     */
+    private fun dropIndexLists() {
+        if (prefs.getBoolean(FULL_LISTS, false)) return
+        for (list in FilterLists.all) {
+            if (!list.bundled || !list.url.endsWith(".min.txt")) continue
+            runCatching {
+                val file = File(listDir, "${list.id}.txt")
+                File(listDir, "${list.id}.etag").delete()
+                if (file.isFile && file.useLines { lines -> lines.any { it.startsWith("!#include ") } }) file.delete()
+            }
+        }
+        prefs.edit().putBoolean(FULL_LISTS, true).apply()
+    }
+
     private fun loadOrBuild(level: BlockingLevel): Long {
+        dropIndexLists()
         val key = cacheKey(level)
         val cache = File(cacheDir, "${level.name.lowercase()}.dat")
         val keyFile = File(cacheDir, "${level.name.lowercase()}.key")
@@ -243,6 +262,7 @@ class ContentBlocker(private val context: Context, private val settings: Setting
 
     companion object {
         private const val TAG = "ContentBlocker"
+        private const val FULL_LISTS = "full_ubo_lists"
         const val TRUSTED_MARKER = "!#strata-trusted"
     }
 }

@@ -211,4 +211,23 @@ class NativeBlockingTest {
         assertTrue(!File(app.filesDir, "adblock/balanced.dat.tmp").exists())
         dat.deleteRecursively()
     }
+
+    @Test
+    fun aDownloadedIndexOfUbosListGivesWayToTheCompleteOneInTheApp() {
+        // What 0.1.76 and older downloaded for "uBlock filters": a short list that names the others.
+        val index = File(app.blocker.listDir, "ubo-filters.txt").apply { writeText("! Title: uBlock filters\n||index-rule.test^\n!#include filters-2024.txt\n") }
+        val etag = File(app.blocker.listDir, "ubo-filters.etag").apply { writeText("\"old\"") }
+        val other = File(app.blocker.listDir, "easylist.txt").apply { writeText("||downloaded.test^") }
+        call("install", BlockingLevel.BALANCED, call("loadOrBuild", BlockingLevel.BALANCED) as Long)
+        assertTrue("the index is gone", !index.exists())
+        assertTrue("so the next update downloads the list", !etag.exists())
+        assertTrue("a complete download stays", other.exists())
+        fun script(host: String) = app.blocker.scriptlets(BlockingLevel.BALANCED, "https://$host/home")
+        assertEquals("B", app.blocker.match(BlockingLevel.BALANCED, "https://downloaded.test/x.js", "https://news.test/", AdblockNative.TYPE_SCRIPT))
+        assertTrue("X's promoted posts are handled again", "promotedMetadata" in script("x.com"))
+        // Only once: a list that is updated later is never looked at again.
+        index.writeText("!#include filters-2024.txt\n||index-rule.test^")
+        call("install", BlockingLevel.BALANCED, call("loadOrBuild", BlockingLevel.BALANCED) as Long)
+        assertTrue(index.exists())
+    }
 }

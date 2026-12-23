@@ -20,18 +20,20 @@ data class FilterList(
 
 object FilterLists {
     private const val GH = "https://raw.githubusercontent.com"
+    // uBO's own lists come from uAssetsCDN, where every `!#include` is filled in: the source files in
+    // uAssets are mostly an index of other files, which adblock-rust doesn't follow.
     private val both = setOf(BlockingLevel.BALANCED, BlockingLevel.STRICT)
     private val strict = setOf(BlockingLevel.STRICT)
 
     val all: List<FilterList> = listOf(
         FilterList("easylist", "EasyList", "$GH/easylist/easylist/gh-pages/easylist.txt", "The primary ad blocking list", levels = both, bundled = true),
         FilterList("easyprivacy", "EasyPrivacy", "$GH/easylist/easylist/gh-pages/easyprivacy.txt", "Blocks trackers and analytics", levels = both, bundled = true, category = "Privacy"),
-        FilterList("ubo-filters", "uBlock filters", "$GH/uBlockOrigin/uAssets/master/filters/filters.txt", "uBlock Origin's own ad and video fixes", trusted = true, levels = both, bundled = true),
-        FilterList("ubo-quick-fixes", "uBlock quick fixes", "$GH/uBlockOrigin/uAssets/master/filters/quick-fixes.txt", "Fast-moving fixes for popular sites", trusted = true, levels = both, bundled = true),
-        FilterList("ubo-unbreak", "uBlock unbreak", "$GH/uBlockOrigin/uAssets/master/filters/unbreak.txt", "Exceptions that keep sites working", trusted = true, levels = both, bundled = true),
+        FilterList("ubo-filters", "uBlock filters", "$GH/uBlockOrigin/uAssetsCDN/main/filters/filters.min.txt", "uBlock Origin's own ad and video fixes", trusted = true, levels = both, bundled = true),
+        FilterList("ubo-quick-fixes", "uBlock quick fixes", "$GH/uBlockOrigin/uAssetsCDN/main/filters/quick-fixes.min.txt", "Fast-moving fixes for popular sites", trusted = true, levels = both, bundled = true),
+        FilterList("ubo-unbreak", "uBlock unbreak", "$GH/uBlockOrigin/uAssetsCDN/main/filters/unbreak.min.txt", "Exceptions that keep sites working", trusted = true, levels = both, bundled = true),
         FilterList("brave-unbreak", "Brave unbreak", "$GH/brave/adblock-lists/master/brave-unbreak.txt", "Brave's compatibility exceptions", levels = both, bundled = true),
-        FilterList("ubo-privacy", "uBlock privacy", "$GH/uBlockOrigin/uAssets/master/filters/privacy.txt", "Extra tracker and fingerprinting protection", trusted = true, levels = both, bundled = true, category = "Privacy"),
-        FilterList("ubo-badware", "uBlock badware risks", "$GH/uBlockOrigin/uAssets/master/filters/badware.txt", "Scam, malware and fake download sites", trusted = true, levels = both, bundled = true, category = "Security"),
+        FilterList("ubo-privacy", "uBlock privacy", "$GH/uBlockOrigin/uAssetsCDN/main/filters/privacy.min.txt", "Extra tracker and fingerprinting protection", trusted = true, levels = both, bundled = true, category = "Privacy"),
+        FilterList("ubo-badware", "uBlock badware risks", "$GH/uBlockOrigin/uAssetsCDN/main/filters/badware.min.txt", "Scam, malware and fake download sites", trusted = true, levels = both, bundled = true, category = "Security"),
         FilterList("ubo-cookies", "Cookie notices", "$GH/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt", "Hides cookie banners and consent popups", trusted = true, levels = strict, bundled = true, category = "Annoyances"),
         FilterList("peter-lowe", "Peter Lowe's list", "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext", "Ad and tracking servers", levels = strict, category = "Privacy"),
         FilterList("ubo-annoyances", "uBlock annoyances", "$GH/uBlockOrigin/uAssets/master/filters/annoyances-others.txt", "Newsletter popups, chat widgets and other nags", trusted = true, category = "Annoyances"),

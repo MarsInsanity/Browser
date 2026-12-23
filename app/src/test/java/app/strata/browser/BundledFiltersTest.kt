@@ -30,7 +30,12 @@ class BundledFiltersTest {
         assertTrue(bundled.isNotEmpty())
         val problems = bundled.mapNotNull { list ->
             val bytes = asset("${list.id}.txt") ?: return@mapNotNull "${list.id}.txt is missing"
-            if (bytes.size < 10_000) "${list.id}.txt has only ${bytes.size} bytes" else null
+            when {
+                bytes.size < 10_000 -> "${list.id}.txt has only ${bytes.size} bytes"
+                // Nothing follows an include: a list that has one is an index, and its rules are missing.
+                bytes.decodeToString().lineSequence().any { it.startsWith("!#include") } -> "${list.id}.txt is only an index of other lists"
+                else -> null
+            }
         }
         if (problems.isNotEmpty()) fail("Bundled filter lists (run ./scripts/fetch-filters.sh): ${problems.joinToString()}")
     }
@@ -43,6 +48,7 @@ class BundledFiltersTest {
         val fnScriptlets = resources.count { it["kind"]?.jsonObject?.get("mime")?.toString() == "\"fn/javascript\"" }
         assertTrue("only $scriptlets scriptlets", scriptlets >= 100)
         assertTrue("only $fnScriptlets fn/javascript scriptlets", fnScriptlets >= 30)
+        assertTrue("Brave's scriptlets are missing", resources.any { it["name"]?.toString() == "\"brave-video-bg-play.js\"" })
         assertTrue("only ${resources.size - scriptlets} redirect resources", resources.size - scriptlets >= 20)
     }
 }

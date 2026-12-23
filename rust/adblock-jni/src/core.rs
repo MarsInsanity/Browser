@@ -26,7 +26,7 @@ pub fn build_engine<I: IntoIterator<Item = String>>(lists: I) -> Engine {
             permissions: PermissionMask::from_bits(if trusted { 0b1 } else { 0 }),
             ..ParseOptions::default()
         };
-        set.add_filter_list(protect_procedural_args(text), opts);
+        set.add_filter_list(protect_procedural_args(apply_conditions(text)), opts);
     }
     Engine::new_with_filter_set(set)
 }
@@ -38,6 +38,73 @@ pub fn url_cosmetic_resources(engine: &Engine, url: &str) -> UrlSpecificResource
     res.hide_selectors = res.hide_selectors.into_iter().map(|s| restore_procedural_args(s, false)).collect();
     res.procedural_actions = res.procedural_actions.into_iter().map(|s| restore_procedural_args(s, true)).collect();
     res
+}
+
+/// Leaves out the parts of a list written for other blockers. uBO's lists wrap such rules in
+/// `!#if <condition>` … `!#else` … `!#endif`, which adblock-rust reads as comments, so both sides
+/// used to load. Conditions are read as uBO reads them (static-filtering-parser.js): one it can't
+/// judge keeps both sides.
+fn apply_conditions(text: String) -> String {
+    if !text.contains("!#if") {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    // One entry per open block: whether its current side applies (none: can't tell).
+    let mut open: Vec<Option<bool>> = Vec::new();
+    for line in text.split_inclusive('\n') {
+        let (directive, rest) = match line.strip_prefix("!#") {
+            Some(d) => d.split_at(d.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(d.len())),
+            None => ("", ""),
+        };
+        match directive {
+            "if" => open.push(condition(rest)),
+            "else" => {
+                if let Some(side) = open.last_mut() {
+                    *side = side.map(|applies| !applies);
+                }
+            }
+            "endif" => {
+                open.pop();
+            }
+            _ if open.contains(&Some(false)) => {}
+            _ => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// A `!#if` condition: tokens joined by `&&` and `||`, read from left to right.
+fn condition(expr: &str) -> Option<bool> {
+    let expr = expr.trim();
+    let expr = expr.strip_prefix('(').and_then(|e| e.strip_suffix(')')).unwrap_or(expr);
+    let mut words = expr.split_whitespace();
+    let mut result = condition_token(words.next()?)?;
+    while let Some(op) = words.next() {
+        let value = condition_token(words.next()?)?;
+        result = match op {
+            "&&" => result && value,
+            "||" => result || value,
+            _ => return None,
+        };
+    }
+    Some(result)
+}
+
+/// What Strata is: uBO on Chromium, without the extension-only abilities (`cap_…`).
+fn condition_token(token: &str) -> Option<bool> {
+    let (not, name) = match token.strip_prefix('!') {
+        Some(name) => (true, name),
+        None => (false, token),
+    };
+    let holds = match name {
+        "ext_ublock" | "env_chromium" | "adguard_ext_chromium" | "adguard_ext_opera" => true,
+        // A tablet gets both the mobile and the desktop pages these rules are for.
+        "env_mobile" => return None,
+        "false" => false,
+        _ if ["ext_", "env_", "cap_", "adguard"].iter().any(|p| name.starts_with(p)) => false,
+        _ => return None,
+    };
+    Some(holds != not)
 }
 
 // adblock-rust (0.13.6) rebuilds a procedural operator's argument token by token through
@@ -360,6 +427,55 @@ $removeparam=utm_source
         ) {
             Verdict::Rewrite(u) => assert_eq!(u, "https://site.test/page?id=1"),
             other => panic!("expected rewrite, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rules_written_for_other_blockers_are_left_out() {
+        let e = build_engine(vec!["\
+||always.test^
+!#if env_firefox
+||firefox.test^
+!#else
+||not-firefox.test^
+!#endif
+!#if !cap_html_filtering
+||no-html-filtering.test^
+!#if ext_ubol
+||lite.test^
+!#endif
+||still-inside.test^
+!#else
+||html-filtering.test^
+!#if env_chromium
+||nested-in-a-dropped-part.test^
+!#endif
+!#endif
+!#if env_mobile
+||mobile.test^
+!#else
+||desktop.test^
+!#endif
+!#if env_chromium && !env_mv3
+||chromium.test^
+!#endif
+!#if (env_safari || cap_something_new)
+||safari.test^
+!#endif
+!#if a_condition_nobody_knows
+||unknown.test^
+!#endif
+||after.test^
+"
+        .to_string()]);
+        let blocked = |host: &str| {
+            match_request(&e, &format!("https://{host}/x.js"), "https://news.test/", "script") == Verdict::Block
+        };
+        for host in ["always.test", "not-firefox.test", "no-html-filtering.test", "still-inside.test", "mobile.test", "desktop.test", "chromium.test", "unknown.test", "after.test"] {
+            assert!(blocked(host), "{host} should be blocked");
+        }
+        for host in ["firefox.test", "lite.test", "html-filtering.test", "nested-in-a-dropped-part.test", "safari.test"] {
+            assert!(!blocked(host), "{host} is for another blocker");
         }
     }
 
