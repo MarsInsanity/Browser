@@ -272,7 +272,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         // The committed entry: getUrl() already names an address the user typed while it loads.
         val entry = runCatching { wv.copyBackForwardList().currentItem }.getOrNull() ?: return
         val shown = entry.url ?: return
-        if (shown == s.url || !Urls.isHttp(shown)) return
+        if (!Urls.isHttp(shown)) return
+        val stored = app.store.current.tab(s.tabId)?.url
+        if (shown == s.url && (stored == null || stored == shown)) return
         s.url = shown
         (entry.title?.takeIf { it.isNotBlank() } ?: wv.title?.takeIf { it.isNotBlank() })?.let { s.title = it }
         s.favicon = app.favicons.memory(shown) ?: s.favicon
@@ -1920,7 +1922,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.certificate = view.certificate
             s.blocked = s.blockedCounter.get()
             view.title?.takeIf { it.isNotBlank() }?.let { s.title = it }
-            app.store.updateTab(s.tabId) { it.copy(url = url, title = s.title) }
+            // Not [url]: a load that never opened a page (stopped, a 204, handed to an app) ends here too.
+            app.store.updateTab(s.tabId) { it.copy(title = s.title) }
             syncFromPage(s, view)
         }
 

@@ -496,7 +496,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             OpenIn.CURRENT -> {
                 val tab = store.current.tab(current)
                 if (tab == null || tab.spaceId != space.id) openNew(url, space, select = true)
-                else engine.load(tab.id, url, activity).also { store.updateTab(tab.id) { it.copy(url = url) } }
+                else engine.load(tab.id, url, activity)
             }
             OpenIn.NEW_TAB -> openNew(url, space, select = true)
             OpenIn.BACKGROUND -> openNew(url, space, select = false)
