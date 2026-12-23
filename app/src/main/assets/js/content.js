@@ -83,20 +83,28 @@
   // Pages often print a document that never gets a tap: one in a hidden frame (print.js,
   // react-to-print) or written into a blank pop-up. The window that was used lends it a print().
   const lent = new WeakMap(); // window -> { native, ours }
+  // Code playgrounds and sketches define a print() of their own, for their output.
+  const pagesOwn = (f) => !/\[native code\]/.test(Function.prototype.toString.call(f));
   const lendPrint = (w) => {
     const was = lent.get(w);
-    if (typeof w.print !== 'function' || (was && was.ours === w.print)) return;
+    if (typeof w.print !== 'function' || (was && was.ours === w.print) || pagesOwn(w.print)) return;
     const native = w.print;
     const ours = new Proxy(native, { apply: () => { try { B.printPage(printout(w.document), w.document.baseURI, w.document.title); } catch (e) {} } });
     w.print = ours;
     lent.set(w, { native, ours });
   };
-  // For the script that is running, and for good only if [keep] says so: the empty frame a bot check
-  // makes to look at untouched built-ins, or a blank pop-up on its way to another page, keeps its own.
+  // While the script that is running goes on, print() is ours only once [keep] says so, and so it stays
+  // afterwards: the empty frame a bot check makes to look at untouched built-ins, or a blank pop-up on its
+  // way to another page, shows its own throughout.
   const lendWhile = (w, keep) => {
     lendPrint(w);
+    const l = lent.get(w);
+    if (!l || w.print !== l.ours) return;
+    const now = () => (keep(w.document) ? l.ours : l.native);
+    const settle = (value) => Object.defineProperty(w, 'print', { value, writable: true, enumerable: true, configurable: true });
+    Object.defineProperty(w, 'print', { get: now, set: settle, enumerable: true, configurable: true });
     Promise.resolve().then(() => {
-      try { const l = lent.get(w); if (!keep(w.document) && w.print === l.ours) w.print = l.native; } catch (e) {}
+      try { if (Object.getOwnPropertyDescriptor(w, 'print').get === now) settle(now()); } catch (e) {}
     });
   };
   const written = (d) => d.URL !== 'about:blank'; // document.write() gives a blank document its writer's address
@@ -119,7 +127,11 @@
   onUse.push(() => {
     if (!isTop) lendPrint(window);
     else if (typeof window.print === 'function') {
-      window.print = new Proxy(window.print, { apply: () => { try { B.print(); } catch (e) {} } });
+      // The page's own print(text) goes on; one that takes nothing most likely wraps the browser's.
+      window.print = new Proxy(window.print, { apply: (t, self, args) => {
+        if (args.length && pagesOwn(t)) return Reflect.apply(t, self, args);
+        try { B.print(); } catch (e) {}
+      } });
     }
     hideGlobal('__BRIDGE__used', true);
     const frame = /^i?frame$/;
@@ -1093,7 +1105,13 @@
   let zoom = 1;
   let zoomSheet = null;
   const cssZoom = (z) => {
-    if (!zoomSheet) { if (z === 1) return; zoomSheet = hideSheet(); }
+    if (!zoomSheet) {
+      if (z === 1) return;
+      zoomSheet = hideSheet();
+      // A page can drop it after it has loaded as well, and with blocking off nothing else looks.
+      new MutationObserver(adopt).observe(document, { childList: true, subtree: true });
+      window.addEventListener('resize', adopt);
+    }
     zoomSheet.set(z === 1 ? [] : ['html{zoom:' + z + '!important}']);
   };
   const metas = new Map(); // the page's viewport metas we changed -> { own: its content, ours: what we wrote }
@@ -1122,17 +1140,29 @@
     return { content: out.join(','), width };
   };
   const write = (m, content) => { if (m.content !== content) m.content = content; }; // writing wakes the observer below
+  // The viewport of a page without a meta.
+  const plainViewport = () => 'width=' + Math.max(980, windowWidth);
+  // A page that names no scale opened showing its whole width, even one wider than the viewport: back to
+  // that, as taking our scale away doesn't move the page's.
+  const restore = (m, own) => {
+    write(m, own);
+    if (/initial-scale\s*=/i.test(own)) return;
+    const de = document.documentElement;
+    const fit = windowWidth / Math.max(de.scrollWidth, de.clientWidth, 1);
+    write(m, (own ? own + ',' : '') + 'initial-scale=' + Math.min(fit, 1));
+    write(m, own);
+  };
   const restoreMetas = () => {
     metaZoom = false;
-    for (const [m, was] of metas) if (m.content === was.ours) write(m, was.own);
+    for (const [m, was] of metas) if (m.content === was.ours) restore(m, was.own);
     metas.clear();
-    if (addedMeta) write(addedMeta, viewportFor('', 1).content);
+    if (addedMeta) restore(addedMeta, plainViewport());
   };
   // [changed]: the zoom or the window's size did, not just the document (measuring costs a layout).
   const placeZoom = (changed) => {
     const page = Array.from(document.querySelectorAll('meta[name="viewport" i]')).filter((m) => m !== addedMeta);
     if (!metaZoom) {
-      if (addedMeta && !page.length) write(addedMeta, viewportFor('', 1).content);
+      if (addedMeta && !page.length) { viewportFor('', 1); write(addedMeta, plainViewport()); } // (measures the window)
       return;
     }
     let meta = page[page.length - 1]; // the last one counts

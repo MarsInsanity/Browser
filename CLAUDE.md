@@ -90,7 +90,8 @@ Version = `0.1.<run number>`.
   purge every unowned `space-*` profile. Clearing a site's data covers its whole registrable domain, and the
   notice must say so.
 - Page settings an open tab can follow belong in `TabEngine.applyPageSettings`. Bridge answers that depend on
-  saved site settings are given only for the tab's own site (`JsBridge.ownPage`).
+  saved site settings are given only for the tab's own site, or the one it is opening (`JsBridge.ownPage`): a page
+  its service worker answers never reaches `shouldInterceptRequest`.
 - The window activities take every configuration change themselves (`configChanges`): a rebuilt window reloads
   its page and loses typed text. Keep the 8 entries the same, and `SettingsActivity` close to them.
 - Page WebViews live in a `PageContainer` (`ui/page`): while the page area keeps resizing (sidebar or
@@ -239,7 +240,8 @@ Version = `0.1.<run number>`.
   sideways overscroll in that gesture (`onOverScrolled` with clampedX), as pull to refresh does vertically.
 - Page zoom: above 100% through the page's viewport meta tag, below 100% (and where the meta tag has no effect)
   as CSS zoom from a constructed style sheet. View pixels to page pixels must divide by `visualViewport.scale`
-  too.
+  too. Back at 100%, a page wider than its window must show its whole width again: taking our scale out of the
+  tag doesn't do that by itself (`restore`).
 - Printing: the page's own print() prints the tab; a frame or a written pop-up hands its document over as HTML
   (`printPage`), printed from an off-screen, scriptless WebView (`TabEngine.openForPrinting`). `picker.js` must
   not use innerHTML or a style element (Trusted Types, strict style policies).
@@ -256,8 +258,9 @@ Version = `0.1.<run number>`.
   `function () { [native code] }`, without its name. So `content.js` wraps natives (print, open, click,
   createObjectURL, revokeObjectURL, media `play`, `document.hidden`) only after the first real input or audible
   playback, and never on a challenge page or in a captcha frame. It lends print() to same-origin frames and
-  blank pop-ups the same way, but an empty about:blank frame keeps its natives (it gets print() only while the
-  running script lasts): Cloudflare makes one to look at untouched built-ins. Service workers always send
+  blank pop-ups the same way, but an empty about:blank frame shows its natives throughout (print() is ours there
+  only once something is written into it): Cloudflare makes one to look at untouched built-ins. A page's own
+  print(text) is left alone. Service workers always send
   WebView's own user agent (no API changes it): a site that challenges the same tab again within 5 minutes of a
   solve gets WebView's own identity (`SITE_IDENTITY`=`webview`, per base domain and Space,
   `UserAgents.apply(native = true)`), and Site Controls switches it either way. Only the challenged tab reloads;
