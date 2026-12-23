@@ -47,8 +47,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -179,6 +182,15 @@ fun DownloadBadge(count: Int, modifier: Modifier = Modifier) {
         modifier.size(16.dp).clip(CircleShape).background(colors.accent).clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
-        Text(if (count > 9) "9+" else "$count", color = colors.onAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        // Sized in dp with a line of its own height, as the Tabs button's count: the theme's 24sp line pushed
+        // the number down past the badge's edge, more so at a large font size.
+        val digits = with(LocalDensity.current) { 9.dp.toSp() }
+        Text(
+            if (count > 9) "9+" else "$count", color = colors.onAccent, maxLines = 1, softWrap = false,
+            style = TextStyle(
+                fontSize = digits, lineHeight = digits, fontWeight = FontWeight.Bold,
+                lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
+            ),
+        )
     }
 }

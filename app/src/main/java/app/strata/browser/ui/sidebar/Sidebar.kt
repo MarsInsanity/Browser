@@ -1231,7 +1231,8 @@ private fun BottomChrome(c: WindowController) {
                     (if (c.utility != null) on else Modifier).downloadTarget(c, "archive"),
                     tint = if (c.utility != null) colors.onAccent else LocalContentColor.current, size = button,
                 )
-                app.strata.browser.ui.overlays.DownloadBadge(fresh, Modifier.offset(x = 3.dp, y = (-3).dp))
+                // Up to the capsule's edge, which clips.
+                app.strata.browser.ui.overlays.DownloadBadge(fresh, Modifier.offset(x = 3.dp, y = (-2).dp))
             }
             ChromeButton(Icons.Rounded.Settings, "Settings", { c.activity?.openSettings() }, size = button)
         }
