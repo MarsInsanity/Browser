@@ -137,6 +137,12 @@ object Urls {
         return displayHost(url)
     }
 
+    /** The same page, whatever the scheme, "www." or a slash at the end. */
+    fun sameAddress(a: String, b: String): Boolean {
+        fun afterHost(url: String) = url.substringAfter("://").dropWhile { it != ':' && it != '/' }.trimEnd('/')
+        return displayHost(a) == displayHost(b) && afterHost(a) == afterHost(b)
+    }
+
     fun isHttp(url: String?): Boolean =
         url != null && (url.startsWith("http://") || url.startsWith("https://"))
 

@@ -226,19 +226,25 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     // A tab titled exactly what was typed comes before those that only contain it (a stable sort keeps
     // the rest in sidebar order), so a run of partial matches can't push it out of the rows.
     val exact = { t: Tab -> t.displayTitle.trim().equals(q, ignoreCase = true) }
+    val fixed = Urls.fixup(q, c.searchTemplate(space))
+    val showsAddress = { t: Tab -> looksLikeUrl && Urls.sameAddress(t.url, fixed) }
     val openTabs = s.tabs.filter { t ->
         val sp = s.space(t.spaceId)
         if (t.hidden) return@filter false
         // Never a locked Space's tabs (their titles and addresses are what the lock hides).
         sp != null && (!sp.isPrivate || sp.id == space.id) && !c.app.isLocked(sp, s) &&
-            (t.displayTitle.lowercase().contains(lower) || t.url.lowercase().contains(lower))
+            (t.displayTitle.lowercase().contains(lower) || t.url.lowercase().contains(lower) || showsAddress(t))
     }.sortedByDescending(exact)
-    val inSpace = openTabs.filter { it.spaceId == space.id }
-    val tabMatch = inSpace.firstOrNull(exact)
-        ?: inSpace.firstOrNull { Urls.displayHost(it.url).startsWith(lower) || it.displayTitle.lowercase().startsWith(lower) }
-    if (tabMatch != null && q.length >= 2) top += PaletteItem.SwitchTab(tabMatch, null)
+    // Never the tab already on screen: Return on the name of its site "switched" to it, so nothing happened.
+    val inSpace = openTabs.filter { it.spaceId == space.id && it.id != focused }
+    val tabMatch = if (q.length < 2) null else inSpace.firstOrNull(exact) ?: inSpace.firstOrNull(showsAddress) ?: inSpace.firstOrNull { t ->
+        val host = Urls.displayHost(t.url)
+        // A whole address opens: a tab on another page of that site is listed below. Part of a name goes to its tab.
+        if (looksLikeUrl) host.startsWith(lower) && host != lower
+        else host.startsWith(lower) || t.displayTitle.lowercase().startsWith(lower)
+    }
+    if (tabMatch != null) top += PaletteItem.SwitchTab(tabMatch, null)
     // Intent row: open the address, or search.
-    val fixed = Urls.fixup(q, c.searchTemplate(space))
     if (looksLikeUrl) top += PaletteItem.Open(fixed, Urls.displayUrl(fixed).ifBlank { q }, "Open address")
     top += PaletteItem.Search(q, engineName)
     sections += PaletteSection(null, top)
