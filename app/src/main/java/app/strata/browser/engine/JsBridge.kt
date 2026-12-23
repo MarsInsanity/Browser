@@ -37,6 +37,7 @@ class JsBridge(
         fun onContextMenuRequest(session: TabSession, link: String?, linkText: String?, image: String?, selection: String?, editable: Boolean) {}
         fun onLinkAction(session: TabSession, action: String, url: String) {}
         fun onPrintRequest(session: TabSession) {}
+        fun onPrintDocument(session: TabSession, html: String, baseUrl: String?, title: String) {}
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -167,11 +168,26 @@ class JsBridge(
      */
     @JavascriptInterface
     fun print() {
-        val wv = session.webView ?: return
-        val at = wv.lastInputAt
-        if (at == 0L || at == printedForInputAt || android.os.SystemClock.uptimeMillis() - at > 5000) return
+        if (mayPrint()) main.post { events.onPrintRequest(session) }
+    }
+
+    /**
+     * print() of a frame, or of a document the page wrote into a pop-up (content.js, printout): that
+     * document as HTML, to be printed on its own. Under the same limit as [print].
+     */
+    @JavascriptInterface
+    fun printPage(html: String?, baseUrl: String?, title: String?) {
+        if (html == null || !mayPrint()) return
+        // Any page can call this: the document counts as the site's own only at an address of the tab's site.
+        val base = baseUrl?.takeIf { it.length <= MAX_URL && Urls.isHttp(it) && Urls.originOf(it) == Urls.originOf(session.pageUrlForBlocking) }
+        main.post { events.onPrintDocument(session, html, base, title.orEmpty().take(200)) }
+    }
+
+    private fun mayPrint(): Boolean {
+        val at = (session.webView ?: return false).lastInputAt
+        if (at == 0L || at == printedForInputAt || android.os.SystemClock.uptimeMillis() - at > 5000) return false
         printedForInputAt = at
-        main.post { events.onPrintRequest(session) }
+        return true
     }
 
     @Volatile private var linkedForInputAt = 0L

@@ -1166,6 +1166,28 @@ class WindowController(val app: StrataApp, val windowId: String) {
         pm.print(name, wv.createPrintDocumentAdapter(name), PrintAttributes.Builder().build())
     }
 
+    /** Prints a document a page handed over (a frame's, or one it wrote into a pop-up) instead of the tab. */
+    fun printDocument(tabId: String, html: String, baseUrl: String?, title: String) {
+        val act = activity ?: return
+        val name = title.ifBlank { engine.session(tabId).title }.ifBlank { "Page" }
+        engine.openForPrinting(tabId, act, html, baseUrl) { wv ->
+            val page = wv.createPrintDocumentAdapter(name)
+            // The document lives until the print dialog is done with it.
+            val adapter = object : android.print.PrintDocumentAdapter() {
+                override fun onStart() = page.onStart()
+                override fun onLayout(
+                    old: PrintAttributes?, new: PrintAttributes?, cancel: android.os.CancellationSignal?, callback: LayoutResultCallback?, extras: android.os.Bundle?,
+                ) = page.onLayout(old, new, cancel, callback, extras)
+                override fun onWrite(
+                    pages: Array<out android.print.PageRange>?, to: android.os.ParcelFileDescriptor?, cancel: android.os.CancellationSignal?, callback: WriteResultCallback?,
+                ) = page.onWrite(pages, to, cancel, callback)
+                override fun onFinish() { page.onFinish(); wv.destroy() }
+            }
+            val pm = act.getSystemService(Context.PRINT_SERVICE) as PrintManager
+            runCatching { pm.print(name, adapter, PrintAttributes.Builder().build()) }.onFailure { wv.destroy() } // the window closed meanwhile
+        }
+    }
+
     fun saveWebArchive() {
         val s = focusedSession() ?: return
         val wv = s.webView ?: return

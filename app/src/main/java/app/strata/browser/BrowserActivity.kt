@@ -665,6 +665,9 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun print(session: TabSession) = controller.print(session.tabId)
 
+    override fun printDocument(session: TabSession, html: String, baseUrl: String?, title: String) =
+        controller.printDocument(session.tabId, html, baseUrl, title)
+
     override fun onPageClosedItself(tabId: String): Boolean {
         controller.onPageClosedItself(tabId)
         return true

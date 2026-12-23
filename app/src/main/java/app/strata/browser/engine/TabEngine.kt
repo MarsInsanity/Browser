@@ -85,6 +85,8 @@ interface WindowHost {
     fun openLinkFromPage(session: TabSession, url: String, background: Boolean)
     /** A page asked to print itself (its own Print button). */
     fun print(session: TabSession) {}
+    /** A page's Print button that prints a document of its own: a frame, or one written into a pop-up. */
+    fun printDocument(session: TabSession, html: String, baseUrl: String?, title: String) {}
     /** An in-app browser view (Custom Tab) in another app's task. */
     val isCustomTab: Boolean get() = false
     /** A page closed itself (window.close). Returns false when the window doesn't handle it. */
@@ -755,6 +757,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
         override fun onPrintRequest(session: TabSession) {
             hostFor(session)?.print(session)
+        }
+
+        override fun onPrintDocument(session: TabSession, html: String, baseUrl: String?, title: String) {
+            if (html.length > MAX_PRINT_CHARS) {
+                android.widget.Toast.makeText(app, "This document is too large to print from the page", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            hostFor(session)?.printDocument(session, html, baseUrl, title)
         }
 
         override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {
@@ -2352,6 +2362,48 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.evaluateJavascript(script, null)
     }
 
+    /**
+     * A document a page handed over for printing (content.js, printout), in a WebView of its own that is
+     * never shown: in the tab's Space and identity, with the tab's blocking, scripts off. [onReady] gets it
+     * once, when it has loaded with its images (or after a while without them), and destroys it when done.
+     */
+    fun openForPrinting(tabId: String, context: Context, html: String, baseUrl: String?, onReady: (WebView) -> Unit): WebView {
+        val s = session(tabId)
+        val space = spaceOf(tabId)
+        val wv = WebView(context)
+        if (space != null) Profiles.apply(wv, space)
+        wv.settings.javaScriptEnabled = false
+        wv.settings.allowContentAccess = false
+        if (space?.isPrivate == true) wv.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet())
+        }
+        UserAgents.apply(wv, s.desktop, s.phoneIdentity, s.compatIdentity, native = s.nativeIdentity && !s.compatIdentity)
+        var waiting = true
+        val ready = Runnable { if (waiting) { waiting = false; onReady(wv) } }
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                if (request.isForMainFrame) null else try { intercept(s, request) } catch (t: Throwable) { null }
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+
+            override fun onPageFinished(view: WebView, url: String) {
+                main.removeCallbacks(ready)
+                ready.run()
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
+                main.removeCallbacks(ready)
+                waiting = false
+                view.destroy()
+                return true
+            }
+        }
+        main.postDelayed(ready, PRINT_LOAD_MS)
+        wv.loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null)
+        return wv
+    }
+
     fun runReader(tabId: String, callback: (String?) -> Unit) {
         val wv = sessions[tabId]?.webView ?: return callback(null)
         val readability = app.assets.open("js/Readability.js").bufferedReader().use { it.readText() }
@@ -2462,6 +2514,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         private const val BLOCKED_BADGE_DELAY_MS = 250L
         /** A subresource whose request doesn't tell XHR/fetch from script (see verdictFor). */
         private const val TYPE_AMBIGUOUS = -1
+        /** WebView refuses more than 20 MB of base64 in loadDataWithBaseURL. */
+        private const val MAX_PRINT_CHARS = 14_000_000
+        private const val PRINT_LOAD_MS = 10_000L
         /** Stands in for a blocked page that was requested anyway (the Blocked notice covers it). */
         private val BLOCKED_PAGE = "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><title>Blocked</title>".toByteArray()
 

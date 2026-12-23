@@ -26,13 +26,13 @@
   //   window.chrome, as WebView doesn't.
   const UA = navigator.userAgent;
   const chromeIdentity = /\bChrome\/\d/.test(UA) && !/; wv\)/.test(UA) && !/\bFirefox\//.test(UA);
-  const captchaFrame = /(^|\.)(challenges\.cloudflare\.com|hcaptcha\.com|recaptcha\.net|arkoselabs\.com|funcaptcha\.com|captcha-delivery\.com)$/.test(location.hostname) ||
-    (/^(www\.)?google\.com$/.test(location.hostname) && location.pathname.startsWith('/recaptcha/'));
-  const challengePage = () => {
-    if (captchaFrame) return true;
+  const captchaFrame = (at) => /(^|\.)(challenges\.cloudflare\.com|hcaptcha\.com|recaptcha\.net|arkoselabs\.com|funcaptcha\.com|captcha-delivery\.com)$/.test(at.hostname) ||
+    (/^(www\.)?google\.com$/.test(at.hostname) && at.pathname.startsWith('/recaptcha/'));
+  const challengePage = (w = window) => {
+    if (captchaFrame(w.location)) return true;
     try {
-      if (typeof window._cf_chl_opt !== 'undefined') return true;
-      return !!document.querySelector('script[src*="/cdn-cgi/challenge-platform/"][src*="/orchestrate/"]');
+      if (typeof w._cf_chl_opt !== 'undefined') return true;
+      return !!w.document.querySelector('script[src*="/cdn-cgi/challenge-platform/"][src*="/orchestrate/"]');
     } catch (e) { return false; }
   };
   const onUse = [];
@@ -78,12 +78,116 @@
 
   // ---- window.print ----------------------------------------------------------------------------
   // WebView ignores scripted printing, so pages' own Print buttons (tickets, invoices, boarding
-  // passes) open the browser's print dialog instead.
+  // passes) open the browser's print dialog instead. The tab prints as it is; a frame's document hands
+  // itself over, to be printed on its own.
+  // Pages often print a document that never gets a tap: one in a hidden frame (print.js,
+  // react-to-print) or written into a blank pop-up. The window that was used lends it a print().
+  const lent = new WeakMap(); // window -> { native, ours }
+  const lendPrint = (w) => {
+    const was = lent.get(w);
+    if (typeof w.print !== 'function' || (was && was.ours === w.print)) return;
+    const native = w.print;
+    const ours = new Proxy(native, { apply: () => { try { B.printPage(printout(w.document), w.document.baseURI, w.document.title); } catch (e) {} } });
+    w.print = ours;
+    lent.set(w, { native, ours });
+  };
+  // For the script that is running, and for good only if [keep] says so: the empty frame a bot check
+  // makes to look at untouched built-ins, or a blank pop-up on its way to another page, keeps its own.
+  const lendWhile = (w, keep) => {
+    lendPrint(w);
+    Promise.resolve().then(() => {
+      try { const l = lent.get(w); if (!keep(w.document) && w.print === l.ours) w.print = l.native; } catch (e) {}
+    });
+  };
+  const written = (d) => d.URL !== 'about:blank'; // document.write() gives a blank document its writer's address
+  const filled = (d) => written(d) || !!(d.body && d.body.childElementCount);
+  const lendToFrame = (f, loaded) => {
+    try { // another origin's window throws
+      const w = f.contentWindow;
+      if (challengePage(w) || w.document.querySelector('script[src*="/cdn-cgi/challenge-platform/"]')) return;
+      if (filled(w.document)) lendPrint(w); else if (loaded) lendWhile(w, filled);
+    } catch (e) {}
+  };
+  const lendToPopup = (w) => {
+    try {
+      const d = w.document;
+      if (written(d)) return;
+      lendWhile(w, written);
+      new MutationObserver(() => { try { if (w.document === d && written(d)) lendPrint(w); } catch (e) {} }).observe(d, { childList: true });
+    } catch (e) {}
+  };
   onUse.push(() => {
-    if (typeof window.print === 'function') {
+    if (!isTop) lendPrint(window);
+    else if (typeof window.print === 'function') {
       window.print = new Proxy(window.print, { apply: () => { try { B.print(); } catch (e) {} } });
     }
+    hideGlobal('__BRIDGE__used', true);
+    const frame = /^i?frame$/;
+    document.querySelectorAll('iframe, frame').forEach((f) => lendToFrame(f, false));
+    document.addEventListener('load', (e) => { if (e.target && frame.test(e.target.localName)) lendToFrame(e.target, true); }, true);
+    window.open = new Proxy(window.open, {
+      apply: (t, self, args) => {
+        const w = Reflect.apply(t, self, args);
+        if (w && /^(about:blank)?$/i.test(args[0] === undefined ? '' : String(args[0]))) lendToPopup(w);
+        return w;
+      },
+    });
   });
+  // A frame that prints itself while it loads does so before the page above it hears of its load.
+  if (!isTop) {
+    let parentUsed = false;
+    try { parentUsed = !!window.parent['__BRIDGE__used']; } catch (e) {}
+    if (parentUsed && location.href === 'about:srcdoc') lendPrint(window);
+    else if (parentUsed && /^https?:/i.test(location.href)) document.addEventListener('DOMContentLoaded', () => { if (!challengePage()) lendPrint(window); }, true);
+  }
+  // A document as it looks now, as HTML. It is printed with scripts off, so what only lives in memory
+  // (canvases, blob images, form fields, constructed style sheets) is written out, and <noscript> goes.
+  function printout(d) {
+    const still = document.implementation.createHTMLDocument('');
+    const copy = still.importNode(d.documentElement, true);
+    const live = 'canvas, img, input, textarea, select, style';
+    const copies = copy.querySelectorAll(live);
+    const rules = (sheet) => Array.from(sheet.cssRules, (r) => r.cssText).join('\n');
+    const picture = (el, w, h) => {
+      const c = d.createElement('canvas');
+      c.width = w; c.height = h;
+      c.getContext('2d').drawImage(el, 0, 0);
+      return c.toDataURL();
+    };
+    d.documentElement.querySelectorAll(live).forEach((el, i) => {
+      const to = copies[i];
+      try {
+        if (el.localName === 'canvas') {
+          const img = still.createElement('img');
+          for (const a of el.attributes) img.setAttribute(a.name, a.value);
+          img.src = el.toDataURL();
+          to.replaceWith(img);
+        } else if (el.localName === 'img') {
+          to.removeAttribute('loading');
+          if (/^blob:/.test(el.currentSrc)) { to.removeAttribute('srcset'); to.src = picture(el, el.naturalWidth, el.naturalHeight); }
+        } else if (el.localName === 'textarea') {
+          to.textContent = el.value;
+        } else if (el.localName === 'select') {
+          Array.from(to.options).forEach((o, n) => o.toggleAttribute('selected', el.options[n].selected));
+        } else if (el.localName === 'style') {
+          if (el.sheet && !el.textContent.trim()) to.textContent = rules(el.sheet);
+        } else if (el.type === 'checkbox' || el.type === 'radio') {
+          to.toggleAttribute('checked', el.checked);
+        } else if (el.type !== 'password' && el.type !== 'file') {
+          to.setAttribute('value', el.value);
+        }
+      } catch (e) {}
+    });
+    copy.querySelectorAll('script, noscript, base, meta[http-equiv]').forEach((n) => n.remove());
+    const head = copy.querySelector('head') || copy;
+    const base = still.createElement('base');
+    base.href = d.baseURI;
+    head.prepend(base);
+    for (const sheet of d.adoptedStyleSheets || []) {
+      try { const st = still.createElement('style'); st.textContent = rules(sheet); head.append(st); } catch (e) {}
+    }
+    return (d.doctype ? '<!DOCTYPE html>' : '') + copy.outerHTML;
+  }
 
   // The elements an event went through, innermost first. For one from inside a web component
   // e.target is only the component itself. Empty once the event is over.
