@@ -640,14 +640,16 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             // A new tab opened just for a download would stay empty: it goes, and the download is its opener's.
             val from = handOffFreshPopup(s) ?: s
-            val start = {
+            val save: () -> Unit = {
                 if (url.startsWith("blob:")) {
                     downloadBlob(from, url, contentDisposition, mimetype)
                 } else {
-                    val sp = spaceOf(s.tabId)
+                    // (A pop-up opened for the download is gone by the time a prompt is answered.)
+                    val sp = spaceOf(from.tabId)
                     app.downloads.start(url, userAgent, contentDisposition, mimetype, cookies, from.url, sp?.storageId, from.tabId, bridgeOf(from.webView)?.downloadNameFor(url))
                 }
             }
+            val start = { withDownloadPermission(hostFor(from), save) }
             // Automatic downloads: a page's first download goes through, and so do tapped ones; a page
             // starting more by itself (download loops, .apk spam) asks first.
             val site = Urls.host(from.url)
@@ -693,6 +695,18 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         // Not from inside the WebView's own callback.
         main.post { if (hostFor(s)?.onPageClosedItself(s.tabId) != true) app.closeTab(s.tabId) }
         return session(openerId)
+    }
+
+    /**
+     * Android 9 and older let an app save to the shared Downloads folder only with the storage permission: asked for
+     * with the first download. Newer versions need none (and would refuse it).
+     */
+    fun withDownloadPermission(host: WindowHost?, save: () -> Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= 29 || host == null) return save()
+        host.requestAndroidPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)) { ok ->
+            if (ok) save()
+            else android.widget.Toast.makeText(app, "Strata needs storage access to save downloads", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     private val blobIo by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }

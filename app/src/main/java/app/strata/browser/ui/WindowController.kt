@@ -1166,7 +1166,9 @@ class WindowController(val app: StrataApp, val windowId: String) {
         pm.print(name, wv.createPrintDocumentAdapter(name), PrintAttributes.Builder().build())
     }
 
-    fun saveWebArchive() {
+    fun saveWebArchive() = engine.withDownloadPermission(activity) { writeWebArchive() }
+
+    private fun writeWebArchive() {
         val s = focusedSession() ?: return
         val wv = s.webView ?: return
         val storageId = (store.current.space(store.current.tab(s.tabId)?.spaceId) ?: currentSpace()).storageId

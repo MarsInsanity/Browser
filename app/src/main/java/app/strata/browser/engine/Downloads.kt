@@ -111,8 +111,15 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
             // Without a Space the record would show in every one, private tabs' files too.
             if (storageId != null) db.recordDownload(-ContentUris.parseId(uri), uri.toString(), fileName, mime, storageId)
         } else {
-            val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
-            File(dir, fileName).writeBytes(bytes)
+            @Suppress("DEPRECATION")
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }
+            val (stem, ending) = File(fileName).let { it.nameWithoutExtension to it.extension.let { e -> if (e.isEmpty()) "" else ".$e" } }
+            val file = generateSequence(0) { it + 1 }.map { n -> File(dir, if (n == 0) fileName else "$stem ($n)$ending") }.first { !it.exists() }
+            file.writeBytes(bytes)
+            // DownloadManager lists it then, here and in the Downloads app.
+            @Suppress("DEPRECATION")
+            val id = dm.addCompletedDownload(file.name, file.name, true, mime, file.path, bytes.size.toLong().coerceAtLeast(1), false)
+            if (storageId != null) db.recordDownload(id, "", file.name, mime, storageId)
         }
         announce(fileName, mime, tabId, "Saved $fileName to Downloads")
         true
