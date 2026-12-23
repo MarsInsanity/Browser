@@ -470,6 +470,31 @@ class SidebarGestureTest {
         compose.onAllNodesWithContentDescription("New Tab").onFirst().assertExists()
     }
 
+    @Test
+    fun aDownloadSeenArrivingInTheOpenListLeavesNoBadge() {
+        val c = window("Page")
+        compose.setContent { BrowserScreen(c) }
+        compose.runOnUiThread { c.utility = Utility.DOWNLOADS }
+        compose.waitForIdle()
+        fun download() {
+            compose.mainClock.autoAdvance = false
+            compose.runOnUiThread { c.onDownloadStarted(Downloads.Started("report.pdf", "application/pdf", null)) }
+            repeat(7) { compose.mainClock.advanceTimeBy(64); compose.waitForIdle() }
+            assertEquals(1, c.downloadFlights.size)
+            compose.mainClock.advanceTimeBy(1500)
+            compose.mainClock.autoAdvance = true
+            compose.waitForIdle()
+            assertEquals("landed", 0, c.downloadFlights.size)
+        }
+        download()
+        assertEquals(0, c.newDownloads)
+        // With the list closed it counts, as before.
+        compose.runOnUiThread { c.utility = null }
+        compose.waitForIdle()
+        download()
+        assertEquals(1, c.newDownloads)
+    }
+
     // ---- Compact layout ----------------------------------------------------------------------
 
     @Test

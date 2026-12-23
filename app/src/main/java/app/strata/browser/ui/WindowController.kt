@@ -175,7 +175,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
     /** The file reached its button: the badge counts it and the button bumps. */
     fun downloadLanded(flight: DownloadFlight) {
         downloadFlights.remove(flight)
-        newDownloads++
+        // Seen arriving in the open list: nothing left to point at.
+        if (!(utility == Utility.DOWNLOADS && sidebarShown)) newDownloads++
         downloadLandings++
     }
     var studioSpaceId by mutableStateOf<String?>(null)
