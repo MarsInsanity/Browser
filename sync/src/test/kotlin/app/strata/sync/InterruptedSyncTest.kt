@@ -101,4 +101,25 @@ class InterruptedSyncTest {
         assertNotNull("downloaded again, as asked", next.bookmarks)
         assertEquals("only what was asked for", EngineStatus.UNCHANGED, next.engineStatus["spaces"])
     }
+
+    @Test fun theHistoryLimitIsForAFirstDownloadOnly() = runBlocking {
+        val day = 24 * 3600 * 1000L
+        val limit = { now - 30 * day }
+        val first = client.sync(fake.account(), local(since = limit()))
+        // Off for 40 days. Zen changed and deleted pages meanwhile, some of it more than 30 days ago.
+        val left = fake.clockMs
+        zenVisits("hist3aaaaaaa", "https://soon-after.example/", left + 5 * day)
+        fake.putRecord("history", """{"id":"hist1aaaaaaa","deleted":true}""", left + 5 * day)
+        zenVisits("hist4aaaaaaa", "https://yesterday.example/", left + 39 * day)
+        now += 40 * day
+        fake.clockMs = left + 40 * day
+        val back = client.sync(first.account, local(since = limit()))
+        assertEquals(setOf("https://soon-after.example/", "https://yesterday.example/"), back.remoteHistory.map { it.url }.toSet())
+        assertEquals(listOf("hist1aaaaaaa"), back.deletedHistoryIds)
+
+        // Mozilla moved the account to another server: a first download again, so only the last 30 days.
+        now += 60_000
+        val moved = back.account.copy(tokenServerToken = null, sync = back.account.sync.copy(apiEndpoint = "https://old-node.example/1.5/42"))
+        assertEquals(listOf("https://yesterday.example/"), client.sync(moved, local(since = limit())).remoteHistory.map { it.url })
+    }
 }

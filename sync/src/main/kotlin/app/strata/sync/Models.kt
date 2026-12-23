@@ -161,7 +161,7 @@ data class LocalData(
     val openTabs: List<LocalTab>,
     /** Visits to upload; on success their [LocalVisit.localId]s are returned in [SyncResult.uploadedHistoryIds]. */
     val historyToUpload: List<LocalVisit>,
-    /** Only download remote history records modified after this time (ms). */
+    /** A first history download (or one from the start again) takes only records modified after this time (ms). */
     val historySince: Long?,
     /** Engines to run: "clients", "tabs", "history", "bookmarks", "spaces", "passwords". "tabs" implies "clients". */
     val engines: Set<String>,

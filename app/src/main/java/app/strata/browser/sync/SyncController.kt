@@ -270,10 +270,21 @@ class SyncController(private val app: StrataApp) {
     /**
      * The account to keep when [fresh] replaces [old]. Same Mozilla account: keep our old record id, so the
      * first pass deletes the clients and tabs records written under it (and hides them meanwhile) instead of
-     * listing this tablet's own old record as another device for a week.
+     * listing this tablet's own old record as another device for a week. Keep where our downloads were, too: from the
+     * start again, they would bring back the history cleared here. (After a password reset, with a new sync key, the
+     * server holds new data.) What only the old sign-in's device sent, and the server's keys, are done afresh.
      */
-    internal fun replacing(old: FxaAccount?, fresh: FxaAccount): FxaAccount =
-        if (old != null && old.uid == fresh.uid && fresh.clientId == null) fresh.copy(clientId = old.clientId ?: old.deviceId) else fresh
+    internal fun replacing(old: FxaAccount?, fresh: FxaAccount): FxaAccount {
+        if (old == null || old.uid != fresh.uid) return fresh
+        return fresh.copy(
+            clientId = fresh.clientId ?: old.clientId ?: old.deviceId,
+            sync = old.sync.copy(
+                metaGlobalModified = null, metaGlobalPayload = null, cryptoKeysModified = null, cryptoKeys = null,
+                engines = if (old.syncKey.kid == fresh.syncKey.kid) old.sync.engines else emptyMap(),
+                lastClientsUploadMs = 0, lastTabsUploadMs = 0, lastTabsDigest = null, backoffUntilMs = 0,
+            ),
+        )
+    }
 
     /**
      * Finishes a sign-in in the app's scope, so closing the sheet (or its window) while "Connecting…" can't
@@ -345,7 +356,7 @@ class SyncController(private val app: StrataApp) {
                 deviceName = deviceName,
                 openTabs = localTabs(),
                 historyToUpload = unsynced.map { (item, visits) -> LocalVisit(item.id, item.url, item.title, visits, item.syncGuid) },
-                historySince = if (acct.sync.lastSyncedAtMs == 0L || newHistorySpace) System.currentTimeMillis() - 30L * 86_400_000 else null,
+                historySince = System.currentTimeMillis() - 30L * 86_400_000,
                 // No history Space (it was deleted): leave history alone until one is picked in Settings.
                 engines = _prefs.value.engines.let { if (historySpace == null) it - "history" else it },
                 clientInfo = ClientInfo(appPackage = app.packageName, device = Build.MODEL, version = BuildConfig.VERSION_NAME),

@@ -468,7 +468,8 @@ private class SyncPass(
         if (serverTs != null) {
             val since = local.historySince?.let { ServerTs.fromMs(it) }
             val again = local.forceFullDownload || "history" in local.forceDownload
-            val newer = ServerTs.max(if (again) null else s.account.sync.engines["history"]?.lastSync, since)
+            // Where the last download ended, however long ago: deletions and pages from then on are all wanted.
+            val newer = s.account.sync.engines["history"]?.lastSync.takeIf { !again } ?: since
             historyDownloadedTo = serverTs
             if (newer == null || ServerTs.isNewer(serverTs, newer)) {
                 val fetch = s.getCollection("history", newer = newer, sort = "newest", limit = options.maxHistoryDownload)
