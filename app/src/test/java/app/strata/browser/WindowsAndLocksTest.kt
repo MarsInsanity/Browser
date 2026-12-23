@@ -42,6 +42,7 @@ import app.strata.browser.ui.settings.Page
 import app.strata.browser.ui.settings.SettingsRoot
 import app.strata.browser.ui.theme.SystemPalette
 import app.strata.browser.util.AppIcons
+import app.strata.browser.util.Urls
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -439,6 +440,13 @@ class WindowsAndLocksTest {
         c.switchSpace(home().id)
         main.newIntent(Intent(Intent.ACTION_PROCESS_TEXT).putExtra(Intent.EXTRA_PROCESS_TEXT, "x.test/selected"))
         assertEquals(work.id, app.store.current.tab(c.focusedTabId())!!.spaceId)
+        // Words with a dot are searched, as in the address field.
+        for (words in listOf("node.js", "3.14", "package.json")) for ((action, extra) in listOf(
+            Intent.ACTION_PROCESS_TEXT to Intent.EXTRA_PROCESS_TEXT, Intent.ACTION_SEND to Intent.EXTRA_TEXT, Intent.ACTION_WEB_SEARCH to "query",
+        )) {
+            main.newIntent(Intent(action).putExtra(extra, words))
+            assertEquals("$action $words", Urls.searchUrl(words, c.searchTemplate(c.currentSpace())), app.store.current.tab(c.focusedTabId())!!.url)
+        }
         // Never into the private or locked Space the window was left in.
         for (hidden in listOf(app.privateSpace(), lockedSpace())) for (intent in listOf(
             Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "https://other.test/"),

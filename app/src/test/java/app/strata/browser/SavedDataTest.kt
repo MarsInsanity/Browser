@@ -690,10 +690,22 @@ class SavedDataTest {
         app.sync.openReceived(listOf(sent("https://secret2.test/", "Secret two", private = true), sent("https://open.test/", "Open page", private = false)))
         assertTrue(app.store.current.space(tab("https://secret2.test/").spaceId)!!.isPrivate)
         assertFalse(app.store.current.space(tab("https://open.test/").spaceId)!!.isPrivate)
-        val both = nm.allNotifications.single()
-        assertEquals(listOf("2 tabs received from Zen", "Open page"), text(both))
-        assertEquals(tab("https://open.test/").id, shadowOf(both.contentIntent).savedIntent.getStringExtra(BrowserActivity.EXTRA_TAB))
+        assertEquals(setOf(listOf("Tab received from Zen", "Open page"), listOf("Private tab received from Zen", null)), nm.allNotifications.map(::text).toSet())
+        fun opens(title: String) = shadowOf(nm.allNotifications.single { text(it).first() == title }.contentIntent).savedIntent
+        assertEquals(tab("https://open.test/").id, opens("Tab received from Zen").getStringExtra(BrowserActivity.EXTRA_TAB))
+        assertNull(opens("Tab received from Zen").getStringExtra(BrowserActivity.EXTRA_PRIVATE_URL))
+        assertEquals(tab("https://secret2.test/").id, opens("Private tab received from Zen").getStringExtra(BrowserActivity.EXTRA_TAB))
         assertEquals("nothing about private tabs is kept", setOf(tab("https://open.test/").id), app.sync.unseenReceivedTabs())
+
+        // Android ended Strata before it was looked at, and private tabs are never saved: the notification still opens it.
+        val open = opens("Private tab received from Zen")
+        app.store.removeTabs(setOf(tab("https://secret2.test/").id))
+        val main = org.robolectric.Robolectric.buildActivity(BrowserActivity::class.java).create()
+        main.newIntent(open)
+        val c = main.get().controller
+        assertTrue(c.isPrivate())
+        assertEquals("https://secret2.test/", app.store.current.tab(c.focusedTabId())!!.url)
+        assertEquals("opened once", tab("https://secret2.test/").id, c.focusedTabId())
     }
 
     @Test

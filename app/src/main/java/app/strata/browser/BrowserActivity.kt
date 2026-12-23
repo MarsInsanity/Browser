@@ -504,6 +504,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
                 val shownIn = app.engine.openWindowShowing(id, except = windowId)
                 if (shownIn != null) switchToWindow(shownIn)
                 else app.store.current.tab(id)?.let { t -> controller.closeOverlays(); controller.switchSpace(t.spaceId); controller.select(id) }
+                    ?: intent.getStringExtra(EXTRA_PRIVATE_URL)?.takeIf { Urls.isHttp(it) }?.let { openPrivately(it) }
             }
             // Web addresses only, as the intent filters say: an app's own content:// page or a file:// one
             // has no business in a tab (with the page bridge and a Space's cookies).
@@ -535,9 +536,17 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         controller.openNew(url, space, select = true)
     }
 
+    /** A tab sent from a private window that went with the process before it was opened (private tabs are never saved). */
+    private fun openPrivately(url: String) {
+        controller.closeOverlays()
+        if (!controller.isPrivate()) controller.togglePrivate(openStartPage = false)
+        controller.openNew(url, app.privateSpace(), select = true)
+    }
+
     /** Text from another app: shared, selected or searched for. */
     private fun openExternalText(text: String) {
-        val address = Urls.address(text)?.takeIf { a -> Urls.isHttp(a) && a.none { it.isWhitespace() } }
+        // Words with a dot (node.js, 3.14) are searched, as in the address field.
+        val address = text.takeIf { Urls.isAddress(it) }?.let { Urls.address(it) }?.takeIf { a -> Urls.isHttp(a) && a.none { it.isWhitespace() } }
         if (address != null) { openExternalLink(address); return }
         controller.closeOverlays()
         // A search doesn't belong in the private or locked Space the window was left in, as a link doesn't.
@@ -903,6 +912,8 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         /** The data of a window's intent: its id again (see [namedWindow]). */
         private const val WINDOW_SCHEME = "strata-window"
         const val EXTRA_TAB = "app.strata.browser.TAB"
+        /** The address of a tab sent from a private window, for when that tab is gone. */
+        const val EXTRA_PRIVATE_URL = "app.strata.browser.PRIVATE_URL"
         const val EXTRA_BLANK = "app.strata.browser.BLANK"
         const val EXTRA_PRIVATE = "app.strata.browser.PRIVATE_WINDOW"
         const val EXTRA_NEW = "app.strata.browser.NEW_WINDOW_OPENED"

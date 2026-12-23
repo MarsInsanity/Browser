@@ -476,21 +476,24 @@ class SyncController(private val app: StrataApp) {
         val (fromPrivate, normal) = tabs.filter { Urls.isHttp(it.url) }.partition { it.entries.lastOrNull()?.private == true }
         val ids = normal.map { t -> app.store.openTab(space.id, t.url, TabKind.TEMP, title = t.title, nextToOpener = false).id }
         val privateIds = fromPrivate.map { t -> app.store.openTab(app.privateSpace().id, t.url, TabKind.TEMP, title = t.title, nextToOpener = false).id }
+        if (ids.isEmpty() && privateIds.isEmpty()) return
         val from = tabs.mapNotNull { it.senderName }.distinct().singleOrNull() ?: "another device"
-        val what = if (normal.isEmpty() && fromPrivate.isNotEmpty()) "private tab" else "tab"
-        val text = if (tabs.size == 1) "${what.replaceFirstChar { it.uppercase() }} received from $from" else "${tabs.size} ${what}s received from $from"
+        fun received(what: String, count: Int) = if (count == 1) "${what.replaceFirstChar { it.uppercase() }} received from $from" else "$count ${what}s received from $from"
         if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             // Nobody saw them arrive (the background job): keep them for when Strata is opened again.
             prefsFile.edit().putStringSet(UNSEEN_RECEIVED, unseenReceivedTabs() + ids).apply()
             // A toast from the background goes unseen: say it in a notification, which shows the tab when tapped.
-            if (notifyReceived(text, normal.firstOrNull()?.let { it.title.ifBlank { it.url } }, ids.firstOrNull() ?: privateIds.firstOrNull())) return
+            // One for each private tab: they are never saved, so once Android has ended Strata only its notification
+            // still knows the address.
+            var shown = ids.isEmpty() || notifyReceived(received("tab", normal.size), normal.first().let { it.title.ifBlank { it.url } }, ids.first())
+            fromPrivate.zip(privateIds).forEach { (t, id) -> shown = notifyReceived(received("private tab", 1), null, id, privateUrl = t.url) && shown }
+            if (shown) return
         }
-        Toast.makeText(app, text, Toast.LENGTH_LONG).show()
+        Toast.makeText(app, received(if (normal.isEmpty()) "private tab" else "tab", ids.size + privateIds.size), Toast.LENGTH_LONG).show()
     }
 
     /** [page]: what the page is, none for a private tab. False when notifications are off (or not allowed): the caller shows a toast instead. */
-    private fun notifyReceived(text: String, page: String?, tab: String?): Boolean {
-        if (tab == null) return false
+    private fun notifyReceived(text: String, page: String?, tab: String, privateUrl: String? = null): Boolean {
         if (!NotificationManagerCompat.from(app).areNotificationsEnabled()) return false
         val nm = app.getSystemService(NotificationManager::class.java) ?: return false
         if (Build.VERSION.SDK_INT >= 26) {
@@ -498,6 +501,7 @@ class SyncController(private val app: StrataApp) {
         }
         val show = Intent(app, BrowserActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .setAction(BrowserActivity.ACTION_SHOW_TAB).putExtra(BrowserActivity.EXTRA_TAB, tab)
+        if (privateUrl != null) show.putExtra(BrowserActivity.EXTRA_PRIVATE_URL, privateUrl)
         val open = PendingIntent.getActivity(app, tab.hashCode(), show, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(app, RECEIVED_CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
