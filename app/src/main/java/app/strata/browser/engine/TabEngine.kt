@@ -187,7 +187,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     /** Classes of the activities hosting windows right now. */
     fun hostClassNames(): Set<String> = hosts.values.map { it.javaClass.name }.toSet()
 
+    /** Called again whenever a window comes to the front: the last one is the window used last. */
     fun registerHost(host: WindowHost) {
+        hosts.remove(host.windowId)
         hosts[host.windowId] = host
     }
 
@@ -213,7 +215,12 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
     }
 
-    private fun hostFor(s: TabSession): WindowHost? = s.hostWindowId?.let { hosts[it] } ?: hosts.values.lastOrNull()
+    /** The window a tab is shown in; for one not on screen, the window it was opened or last shown in, else the one used last. */
+    private fun hostFor(s: TabSession): WindowHost? {
+        s.hostWindowId?.let { hosts[it] }?.let { return it }
+        val context = (s.webView?.context as? MutableContextWrapper)?.baseContext
+        return hosts.values.lastOrNull { it.activityContext === context } ?: hosts.values.lastOrNull()
+    }
 
     private fun spaceOf(tabId: String): Space? {
         val st = app.store.current
