@@ -45,12 +45,21 @@ class JsBridge(
     /** One nonce per blob download in flight ("download all" starts several at once); each is used once. */
     val blobNonces: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    /**
+     * [address] if it is on the tab's own site, else the tab's page: pages can ask about any site, and an
+     * answer that depends on what is saved for it would tell them the user goes there.
+     */
+    private fun ownPage(address: String?): String {
+        val page = session.pageUrlForBlocking
+        return address?.take(MAX_URL)?.takeIf { Urls.isHttp(it) && Urls.host(it) == Urls.host(page) } ?: page
+    }
+
     /** Cosmetic resources for a frame at [url], at the blocking level of the top-level page [top]. */
     @JavascriptInterface
     fun cosmetic(url: String?, top: String?): String? {
         // Pages call this too, with any strings: the rules depend only on the start of an address.
         val frame = url?.take(MAX_URL) ?: return null
-        val level = levelFor(top?.takeIf { it.startsWith("http") }?.take(MAX_URL) ?: session.pageUrlForBlocking.ifEmpty { frame })
+        val level = levelFor(ownPage(top).ifEmpty { frame })
         if (level == BlockingLevel.OFF) return null
         return blocker.cosmetic(level, frame)
     }
@@ -116,8 +125,13 @@ class JsBridge(
         main.post { session.hoverUrl = value }
     }
 
+    /** The zoom last answered (0: never asked). The tab checks it against its page once that has started. */
+    @Volatile var zoomGiven = 0
+        private set
+
     @JavascriptInterface
-    fun zoom(url: String?): Int = zoomFor(url ?: session.pageUrlForBlocking)
+    fun zoom(url: String?): Int =
+        zoomFor(if (url != null && !Urls.isHttp(url)) url else ownPage(url)).also { zoomGiven = it }
 
     /** Whether media may keep playing while the page is hidden (see content.js). */
     @JavascriptInterface

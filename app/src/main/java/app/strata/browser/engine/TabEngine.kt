@@ -1438,7 +1438,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     internal fun siteZoom(s: TabSession, url: String?): Int {
         val default = app.settings.current.defaultZoom
         if (!Urls.isHttp(url)) return if (url == s.url) s.zoom else default
-        val host = Urls.host(url) ?: return default
+        val host = Urls.host(url)?.takeIf { it.length <= 253 } ?: return default
         val storage = spaceOf(s.tabId)?.storageId ?: return default
         return app.history.siteSettings(storage, host)[SITE_ZOOM]?.toIntOrNull()?.coerceIn(25, 500) ?: default
     }
@@ -1918,6 +1918,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 val code = app.blocker.scriptlets(s.levelCache, url)
                 if (code.isNotEmpty() && bridge != null) view.evaluateJavascript(runOnce(code, bridge.name), null)
             }
+            // After a redirect the page may have asked before the tab knew its address, and got another zoom.
+            if ((bridgeOf(view)?.zoomGiven ?: 0) !in setOf(0, s.zoom)) applyZoom(s, s.zoom)
             app.store.updateTab(s.tabId) { it.copy(url = url) }
         }
 
