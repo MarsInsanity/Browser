@@ -1498,11 +1498,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     /** Reloads a page in the mode just applied. [automatic]: the user didn't ask (never resends a form). */
     private fun reloadForMode(s: TabSession, wv: BrowserWebView, desktop: Boolean, automatic: Boolean) {
         val current = wv.url ?: return
-        // Mobile sites often live on their own host (en.m.wikipedia.org, m.youtube.com): go back
-        // to the address that was opened, or drop the mobile label, so desktop really is desktop.
         val original = runCatching { wv.copyBackForwardList().currentItem?.originalUrl }.getOrNull()
-        var target = original?.takeIf { Urls.isHttp(it) && Urls.sameSite(it, current) } ?: current
-        if (desktop) target = desktopAddress(target)
+        val target = if (desktop) desktopVersion(current, original) else current
         if (target != current) load(s, target) else {
             s.automaticReload = automatic
             reloadDocument(s, wv)
@@ -2413,6 +2410,25 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
         /** Whether [a] and [b] are the same page, whichever way they are written. */
         internal fun sameAddress(a: String?, b: String?): Boolean = a == b || addressKey(a) == addressKey(b)
+
+        private val MOBILE_LABEL = Regex("(^|\\.)(m|mobile|touch|mobi|wap)\\.")
+
+        /**
+         * Where the page at [current] has its desktop version. Mobile sites often live on their own
+         * host (en.m.wikipedia.org, m.youtube.com): back to the host the page was opened on
+         * ([original], the address before any redirects), or without the mobile label. Any other
+         * page stays at its own address: the one it was opened with can be a one-time link (add to
+         * cart, sign out, an OAuth callback), or name another place in an app that keeps its own.
+         */
+        internal fun desktopVersion(current: String, original: String?): String {
+            val plain = desktopAddress(current)
+            val now = Uri.parse(current)
+            val from = original?.takeIf { Urls.isHttp(it) && Urls.sameSite(it, current) }?.let { Uri.parse(it) } ?: return plain
+            if (!MOBILE_LABEL.containsMatchIn(now.host.orEmpty()) || MOBILE_LABEL.containsMatchIn(from.host.orEmpty())) return plain
+            // A less common label: only for the very page that was opened, its other pages may exist on this host alone.
+            if (plain == current && (from.encodedPath != now.encodedPath || from.encodedQuery != now.encodedQuery)) return plain
+            return now.buildUpon().scheme(from.scheme).encodedAuthority(from.encodedAuthority).build().toString()
+        }
 
         /**
          * A scriptlet bundle that runs at most once per frame. A cross-origin frame whose origin also
