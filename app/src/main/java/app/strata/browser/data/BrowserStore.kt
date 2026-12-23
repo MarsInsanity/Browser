@@ -6,8 +6,11 @@ import app.strata.browser.model.arranged
 import app.strata.browser.model.SplitNode
 import app.strata.browser.model.SplitTree
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.AtomicFile
 import android.util.Log
+import android.widget.Toast
 import app.strata.browser.model.BlockingLevel
 import app.strata.browser.model.Folder
 import app.strata.browser.model.SessionState
@@ -33,6 +36,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Single source of truth for Spaces, tabs, folders, Split View groups and windows.
@@ -46,6 +50,9 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
     private val file = AtomicFile(File(context.filesDir, "session.json"))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var saveJob: Job? = null
+    private var saveRetry: Job? = null
+    private var saveFailed = false
+    internal var saveRetryMs = 30_000L
 
     private val _state = MutableStateFlow(load())
     val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -125,14 +132,26 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
 
     @Synchronized
     private fun writeNow() {
+        saveRetry?.cancel()
         val persistable = persistable(_state.value)
-        val out = file.startWrite()
+        var out: FileOutputStream? = null
         try {
+            out = file.startWrite()
             out.write(json.encodeToString(SessionState.serializer(), persistable).encodeToByteArray())
             file.finishWrite(out)
+            saveFailed = false
         } catch (t: Throwable) {
+            // Most likely the storage is full (even creating the file fails then): the last good file stays.
             file.failWrite(out)
             Log.e(TAG, "Session save failed", t)
+            if (!saveFailed) Handler(Looper.getMainLooper()).post {
+                Toast.makeText(context, "Couldn't save your tabs. Check that this device has free storage.", Toast.LENGTH_LONG).show()
+            }
+            saveFailed = true
+            saveRetry = scope.launch {
+                delay(saveRetryMs)
+                writeNow()
+            }
         }
     }
 

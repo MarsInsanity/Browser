@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.util.Log
 import app.strata.browser.model.Tab
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +35,23 @@ data class SitePermission(val host: String, val key: String, val value: String)
  */
 class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null, 4) {
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "strata-db").apply { priority = Thread.MIN_PRIORITY } }
+
+    /** How many writes failed so far (the storage is full, a damaged database). */
+    @Volatile var failedWrites = 0
+        private set
+
+    /**
+     * Queues a change. One that fails is logged and dropped: thrown on this thread it would close the app, over
+     * one history row, at every page while the storage is full.
+     */
+    private fun write(block: () -> Unit) = writer.execute {
+        try {
+            block()
+        } catch (e: RuntimeException) { // SQLiteException, or IllegalStateException once a damaged database was closed
+            failedWrites++
+            Log.w("HistoryDb", "Write failed", e)
+        }
+    }
 
     /** Waits for the writes queued so far (tests). */
     @androidx.annotation.VisibleForTesting
@@ -95,7 +113,7 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
 
     fun recordVisit(storageId: String, url: String, title: String, transition: Int = 1) {
         if (url.startsWith("about:") || url.startsWith("data:") || url.startsWith("javascript:")) return
-        writer.execute {
+        write {
             val db = writableDatabase
             val now = System.currentTimeMillis()
             db.beginTransaction()
@@ -125,7 +143,7 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
 
     fun updateTitle(storageId: String, url: String, title: String) {
         if (title.isBlank()) return
-        writer.execute {
+        write {
             writableDatabase.execSQL("UPDATE history SET title=? WHERE storage_id=? AND url=?", arrayOf(title, storageId, url))
         }
     }
@@ -153,20 +171,20 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         }
     }
 
-    fun deleteHistory(storageId: String, id: Long) = writer.execute {
+    fun deleteHistory(storageId: String, id: Long) = write {
         writableDatabase.delete("visits", "history_id=?", arrayOf(id.toString()))
         writableDatabase.delete("history", "storage_id=? AND id=?", arrayOf(storageId, id.toString()))
         _historyVersion.value++
     }
 
-    fun clearHistory(storageId: String, sinceMs: Long = 0) = writer.execute {
+    fun clearHistory(storageId: String, sinceMs: Long = 0) = write {
         val db = writableDatabase
         db.execSQL("DELETE FROM visits WHERE history_id IN (SELECT id FROM history WHERE storage_id=? AND last_visit>=?)", arrayOf<Any>(storageId, sinceMs))
         db.delete("history", "storage_id=? AND last_visit>=?", arrayOf(storageId, sinceMs.toString()))
         _historyVersion.value++
     }
 
-    fun clearHistoryOlderThan(storageId: String, beforeMs: Long) = writer.execute {
+    fun clearHistoryOlderThan(storageId: String, beforeMs: Long) = write {
         val db = writableDatabase
         db.execSQL("DELETE FROM visits WHERE history_id IN (SELECT id FROM history WHERE storage_id=? AND last_visit<?)", arrayOf<Any>(storageId, beforeMs))
         db.delete("history", "storage_id=? AND last_visit<?", arrayOf(storageId, beforeMs.toString()))
@@ -194,8 +212,8 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
      * Marks uploaded rows (id → visit count when they were read) as synced. A row visited again since it was read
      * stays unsynced, so that visit goes up in the next pass instead of being lost.
      */
-    fun markSynced(uploaded: Map<Long, Int>) = writer.execute {
-        if (uploaded.isEmpty()) return@execute
+    fun markSynced(uploaded: Map<Long, Int>) = write {
+        if (uploaded.isEmpty()) return@write
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -210,7 +228,7 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
      * Merges a remote visit (from Firefox Sync) without marking it for re-upload. [guid] is the record's GUID: kept,
      * so this page's visits from here go into that record rather than a second one for the same page.
      */
-    fun mergeRemoteVisit(storageId: String, url: String, title: String, time: Long, guid: String? = null) = writer.execute {
+    fun mergeRemoteVisit(storageId: String, url: String, title: String, time: Long, guid: String? = null) = write {
         val db = writableDatabase
         val id: Long = db.rawQuery("SELECT id FROM history WHERE storage_id=? AND url=?", arrayOf(storageId, url)).use { c ->
             if (c.moveToFirst()) c.getLong(0) else -1L
@@ -232,8 +250,8 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
      * then go, and the page with them unless it was visited here since. Rows with no GUID kept are matched by
      * [guidForUrl], the GUID they were uploaded under.
      */
-    fun applySyncDeletions(storageId: String, deletedAtMs: Map<String, Long>, guidForUrl: (String) -> String) = writer.execute {
-        if (deletedAtMs.isEmpty()) return@execute
+    fun applySyncDeletions(storageId: String, deletedAtMs: Map<String, Long>, guidForUrl: (String) -> String) = write {
+        if (deletedAtMs.isEmpty()) return@write
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -261,7 +279,7 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
 
     fun archiveTab(tab: Tab, storageId: String) {
         if (tab.url.startsWith("about:") && tab.title.isBlank()) return
-        writer.execute {
+        write {
             writableDatabase.insertWithOnConflict("archive", null, ContentValues().apply {
                 put("id", tab.id); put("storage_id", storageId); put("space_id", tab.spaceId); put("url", tab.url)
                 put("title", tab.displayTitle); put("closed_at", System.currentTimeMillis())
@@ -310,17 +328,17 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         }
     }
 
-    fun removeArchived(id: String) = writer.execute {
+    fun removeArchived(id: String) = write {
         writableDatabase.delete("archive", "id=?", arrayOf(id))
         _archiveVersion.value++
     }
 
-    fun pruneArchive(olderThanMs: Long) = writer.execute {
+    fun pruneArchive(olderThanMs: Long) = write {
         writableDatabase.delete("archive", "closed_at<?", arrayOf((System.currentTimeMillis() - olderThanMs).toString()))
         _archiveVersion.value++
     }
 
-    fun clearArchive(spaceId: String?) = writer.execute {
+    fun clearArchive(spaceId: String?) = write {
         if (spaceId == null) writableDatabase.delete("archive", null, null)
         else writableDatabase.delete("archive", "space_id=?", arrayOf(spaceId))
         _archiveVersion.value++
@@ -363,7 +381,7 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
         // Site Controls' blocking switch, the switch itself) must already see the new value.
         val current = siteSettings(storageId, host)
         siteCache["$storageId|$host"] = if (value == null) current - key else current + (key to value)
-        writer.execute {
+        write {
             if (value == null) {
                 writableDatabase.delete("site_settings", "storage_id=? AND host=? AND key=?", arrayOf(storageId, host, key))
             } else {
@@ -384,7 +402,7 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
     fun clearSiteSettings(storageId: String, host: String) {
         if (isPrivateStorage(storageId)) { privateSites.remove("$storageId|$host"); return }
         siteCache["$storageId|$host"] = emptyMap()
-        writer.execute { writableDatabase.delete("site_settings", "storage_id=? AND host=?", arrayOf(storageId, host)) }
+        write { writableDatabase.delete("site_settings", "storage_id=? AND host=?", arrayOf(storageId, host)) }
     }
 
     // ---- Downloads ------------------------------------------------------------------------
@@ -394,7 +412,7 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
 
     fun recordDownload(id: Long, url: String, fileName: String, mime: String?, storageId: String?) {
         if (storageId != null && isPrivateStorage(storageId)) { privateDownloads[id] = storageId; return }
-        writer.execute {
+        write {
             writableDatabase.insertWithOnConflict("downloads", null, ContentValues().apply {
                 put("id", id); put("url", url); put("file_name", fileName); put("mime", mime)
                 put("created_at", System.currentTimeMillis()); put("storage_id", storageId)
@@ -418,13 +436,13 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
 
     fun removeDownload(id: Long) {
         privateDownloads.remove(id)
-        writer.execute { writableDatabase.delete("downloads", "id=?", arrayOf(id.toString())) }
+        write { writableDatabase.delete("downloads", "id=?", arrayOf(id.toString())) }
     }
 
     fun wipeStorage(storageId: String) {
         privateSites.keys.removeIf { it.startsWith("$storageId|") }
         privateDownloads.values.removeIf { it == storageId }
-        writer.execute { wipeStorageNow(storageId) }
+        write { wipeStorageNow(storageId) }
     }
 
     private fun wipeStorageNow(storageId: String) {
