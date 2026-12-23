@@ -1376,10 +1376,7 @@ fun FolderMenu(c: WindowController, folder: Folder, expanded: Boolean, onDismiss
             // To the top level of the other section: a nested folder's parent stays behind.
             c.store.placeFolder(folder.id, saved = !folder.saved, parentId = null, anchorId = null, after = false)
         })
-        MenuEntry("Archive Tabs", Icons.Rounded.Archive, onClick = act {
-            val all = c.store.descendantFolders(folder.id) + folder.id
-            c.store.current.tabs.filter { it.folderId in all }.forEach { c.delete(it.id) }
-        })
+        MenuEntry("Archive Tabs", Icons.Rounded.Archive, onClick = act { c.archiveFolder(folder.id) })
         HorizontalDivider()
         MenuEntry("Delete Folder…", Icons.Rounded.Delete, danger = true, onClick = { confirmDelete = true })
     }
