@@ -18,6 +18,9 @@ object Shortcuts {
     /** Split View keys share Ctrl+Shift+←/→ with word selection in text fields: only taken in a split. */
     private fun inSplit(c: WindowController): Boolean = c.store.current.let { s -> s.split(s.tab(c.selectedTabId())?.splitGroupId) != null }
 
+    /** The same keys while text is being edited (a field, or the page's own) select by word, in a split too. */
+    private fun canMoveCard(c: WindowController): Boolean = inSplit(c) && c.activity?.window?.currentFocus?.onCheckIsTextEditor() != true
+
     /**
      * Keys that act on the page (find, zoom, reload, print) wait while Reader, Peek, Studio or All
      * Windows covers it: Ctrl+F used to focus a find field hidden under the Reader, searching the
@@ -81,8 +84,8 @@ object Shortcuts {
         Binding("Next Space", KeyEvent.KEYCODE_DPAD_RIGHT, alt = true) { it.cycleSpace(1) },
         Binding("Focus Previous Split Card", KeyEvent.KEYCODE_DPAD_LEFT, shift = true, alt = true, active = ::inSplit) { it.focusSplitCard(-1) },
         Binding("Focus Next Split Card", KeyEvent.KEYCODE_DPAD_RIGHT, shift = true, alt = true, active = ::inSplit) { it.focusSplitCard(1) },
-        Binding("Move Split Card Left", KeyEvent.KEYCODE_DPAD_LEFT, shift = true, active = ::inSplit) { it.moveSplitCard(-1) },
-        Binding("Move Split Card Right", KeyEvent.KEYCODE_DPAD_RIGHT, shift = true, active = ::inSplit) { it.moveSplitCard(1) },
+        Binding("Move Split Card Left", KeyEvent.KEYCODE_DPAD_LEFT, shift = true, active = ::canMoveCard) { it.moveSplitCard(-1) },
+        Binding("Move Split Card Right", KeyEvent.KEYCODE_DPAD_RIGHT, shift = true, active = ::canMoveCard) { it.moveSplitCard(1) },
         Binding("Separate All Tabs", KeyEvent.KEYCODE_U, alt = true) { it.separateSplit() },
         Binding("Find in Page", KeyEvent.KEYCODE_F, active = ::pageShown) { it.openFind() },
         // As in Chrome: the next or previous match, opening the find bar if it's closed.

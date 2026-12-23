@@ -3,6 +3,8 @@ package app.strata.browser
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.view.KeyEvent
+import android.view.ViewGroup
+import android.widget.EditText
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -346,6 +348,33 @@ class KeysAndPaletteWindowTest {
         // With the palette over the page, the keys are the browser's again.
         compose.runOnUiThread { c.select(page); assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_S, ctrl = true))) }
         assertTrue(sidebar())
+    }
+
+    @Test
+    fun selectingWordsInATextFieldLeavesTheSplitAlone() {
+        val a = open("https://a.test/", "A")
+        val b = open("https://b.test/", "B")
+        compose.runOnUiThread { c.splitWith(a, b) }
+        compose.waitForIdle()
+        fun order() = app.store.current.split(app.store.current.tab(a)?.splitGroupId)!!.tabIds
+        val before = order()
+        lateinit var edit: EditText
+        compose.runOnUiThread {
+            edit = EditText(compose.activity)
+            compose.activity.addContentView(edit, ViewGroup.LayoutParams(200, 100))
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            assertTrue(edit.requestFocus())
+            assertFalse(Shortcuts.handle(c, key(KeyEvent.KEYCODE_DPAD_LEFT, ctrl = true, shift = true)))
+            assertFalse(Shortcuts.handle(c, key(KeyEvent.KEYCODE_DPAD_RIGHT, ctrl = true, shift = true)))
+        }
+        assertEquals(before, order())
+        compose.runOnUiThread {
+            (edit.parent as ViewGroup).removeView(edit)
+            assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_DPAD_LEFT, ctrl = true, shift = true)))
+        }
+        assertEquals(before.reversed(), order())
     }
 
     @Test
