@@ -44,6 +44,7 @@ import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.theme.LocalSpaceColors
 import app.strata.browser.util.Urls
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -79,7 +80,33 @@ class TabSwipe(private val scope: CoroutineScope) {
     var pageShows by mutableStateOf<String?>(null)
     var addressShows by mutableStateOf<String?>(null)
 
+    /** The swipe being settled, the tab it goes to until the page shows it, and what clears [handoff] after a catch-up. */
+    private var settling: Job? = null
+    private var landing: Tab? = null
+    private var covering: Job? = null
+
+    /**
+     * The next swipe began before the last one had settled: its tab is selected now, and this swipe goes
+     * on from there. Its picture covers the page until the page area has heard of it.
+     */
+    private fun catchUp(c: WindowController) {
+        settling?.cancel()
+        settling = null
+        covering?.cancel()
+        handoff = null
+        val tab = landing ?: return
+        landing = null
+        if (c.selectedTabId() != tab.id) c.select(tab.id)
+        handoff = c.engine.snapshot(tab.id)
+        covering = scope.launch {
+            handoffAlpha.snapTo(1f)
+            withTimeoutOrNull(SETTLE_TIMEOUT_MS) { snapshotFlow { pageShows == tab.id }.first { it } }
+            handoff = null
+        }
+    }
+
     fun drag(c: WindowController, dx: Float) {
+        if (settling != null) catchUp(c)
         val next = c.neighbourTab(if (dx < 0) 1 else -1)
         target = next
         scope.launch { offset.snapTo(if (next != null) dx else dx * 0.25f) }
@@ -91,14 +118,17 @@ class TabSwipe(private val scope: CoroutineScope) {
         val next = target
         val flick = abs(velocity) > 1000f && sign(velocity) == sign(off) && abs(off) > pageWidth * 0.06f
         val commit = next != null && (abs(off) > pageWidth * 0.5f || flick)
-        scope.launch {
+        landing = next.takeIf { commit }
+        settling = scope.launch {
             if (commit && next != null) {
                 offset.animateTo(-dir * pageWidth, tween(220, easing = FastOutSlowInEasing))
+                covering?.cancel()
                 handoff = c.engine.snapshot(next.id)
                 handoffAlpha.snapTo(1f)
                 c.select(next.id)
                 withTimeoutOrNull(SETTLE_TIMEOUT_MS) { snapshotFlow { pageShows == next.id && addressShows == next.id }.first { it } }
                 // One frame: the neighbour goes and the page and address (now the new tab's) come back.
+                landing = null
                 target = null
                 offset.snapTo(0f)
                 if (handoff != null) {
@@ -107,7 +137,7 @@ class TabSwipe(private val scope: CoroutineScope) {
                 }
                 handoff = null
             } else {
-                if (next == null && abs(off) > pageWidth * 0.04f) launch {
+                if (next == null && abs(off) > pageWidth * 0.04f) scope.launch {
                     shake.snapTo(0f)
                     shake.animateTo(0f, keyframes { durationMillis = 320; 14f at 50; -11f at 120; 7f at 190; -3f at 260 })
                 }

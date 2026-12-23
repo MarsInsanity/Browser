@@ -462,6 +462,28 @@ class SidebarGestureTest {
         assertFalse(c.tabViewer)
     }
 
+    @Test
+    fun twoQuickSwipesOnTheAddressBarMoveTwoTabs() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = window("One", "Two", "Three", "Four")
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val capsule = bounds("Page actions").let { Offset(it.right + 150f, it.center.y) }
+        fun flick() = compose.onRoot().performTouchInput {
+            down(capsule)
+            repeat(6) { moveBy(Offset(-24f, 0f), delayMillis = 12) }
+            up()
+        }
+        compose.mainClock.autoAdvance = false
+        flick()
+        repeat(6) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals("still sliding", tab("One").id, c.selectedTabId())
+        flick()
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals("Three", app.store.current.tab(c.selectedTabId())?.title)
+    }
+
     // ---- The address field and direction -----------------------------------------------------
 
     private fun pixels(points: List<Offset>): List<Int> {
