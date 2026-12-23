@@ -7,9 +7,11 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import androidx.webkit.Profile
 import androidx.webkit.ProfileStore
+import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.strata.browser.model.Space
+import app.strata.browser.util.Urls
 
 /**
  * Maps a Space's storage id to an isolated WebView profile (cookies, local storage, cache,
@@ -85,11 +87,42 @@ object Profiles {
         }
     }
 
+    /** Everything sites stored in [space]'s profile: sign-ins, storage, service workers and caches (main thread). */
     fun clearData(space: Space) {
         runCatching {
-            cookieManager(space).removeAllCookies(null)
-            webStorage(space).deleteAllData()
+            if (canDeleteAll) WebStorageCompat.deleteBrowsingData(webStorage(space)) {}
+            else {
+                // An older WebView: its service workers and caches can't be reached.
+                cookieManager(space).removeAllCookies(null)
+                webStorage(space).deleteAllData()
+            }
         }
+    }
+
+    private val canDeleteAll: Boolean get() = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA) }.getOrDefault(false)
+
+    /**
+     * Clears everything the whole site of [url] stored (example.com and all its subdomains), then calls [done]
+     * with the site's name. False when this WebView can't: [expireCookies] is what's left then.
+     */
+    fun clearSite(space: Space, url: String, done: (site: String) -> Unit): Boolean = canDeleteAll && runCatching {
+        // WebView names the site as it starts, before the callback.
+        var site = Urls.host(url).orEmpty()
+        site = WebStorageCompat.deleteBrowsingDataForSite(webStorage(space), url) { done(site) }
+    }.isSuccess
+
+    /** Expires the cookies sent to the page at [url], on an older WebView. */
+    fun expireCookies(cookies: CookieManager, url: String) {
+        val host = Urls.host(url) ?: return
+        // Without them Chromium refuses the line for a __Secure-, __Host- or __Http- cookie, and the cookie stays.
+        val secure = if (url.startsWith("https:")) "; Secure; HttpOnly" else ""
+        cookies.getCookie(url)?.split(';')?.map { it.substringBefore('=').trim() }?.forEach { name ->
+            for (domain in listOfNotNull(host, ".$host", Urls.baseDomain(host)?.let { ".$it" })) {
+                cookies.setCookie(url, "$name=; Max-Age=0; Domain=$domain; Path=/$secure")
+            }
+            cookies.setCookie(url, "$name=; Max-Age=0; Path=/$secure")
+        }
+        cookies.flush()
     }
 
     const val DEFAULT_SPACE_STORAGE = "__default__"
