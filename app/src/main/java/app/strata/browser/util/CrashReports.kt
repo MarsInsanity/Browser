@@ -61,25 +61,42 @@ object CrashReports {
     private fun systemReports(context: Context, after: Long, own: List<Long>): List<Report> {
         if (Build.VERSION.SDK_INT < 30) return emptyList()
         val am = context.getSystemService(ActivityManager::class.java) ?: return emptyList()
-        val exits = runCatching { am.getHistoricalProcessExitReasons(context.packageName, 0, 16) }.getOrNull().orEmpty()
+        val exits = runCatching { am.getHistoricalProcessExitReasons(context.packageName, 0, 32) }.getOrNull().orEmpty()
         return exits.filter { it.timestamp > after && it.processName == context.packageName }.mapNotNull { e ->
-            val kind = when (e.reason) {
-                ApplicationExitInfo.REASON_CRASH_NATIVE -> "Native crash"
-                ApplicationExitInfo.REASON_ANR -> "Not responding"
-                ApplicationExitInfo.REASON_LOW_MEMORY -> "Closed for memory"
-                // Strata's own report has the stack trace; Android's record only adds the message.
-                ApplicationExitInfo.REASON_CRASH -> if (own.any { kotlin.math.abs(it - e.timestamp) < 15_000 }) null else "Crash"
-                else -> null
-            } ?: return@mapNotNull null
+            // Strata's own report has the stack trace; Android's record only adds the message.
+            if (e.reason == ApplicationExitInfo.REASON_CRASH && own.any { kotlin.math.abs(it - e.timestamp) < 15_000 }) return@mapNotNull null
+            val kind = kindOf(e.reason, e.importance) ?: return@mapNotNull null
             val details = buildString {
                 append(header(context))
                 append("Reason: $kind")
+                if (e.reason == ApplicationExitInfo.REASON_SIGNALED) append(" (signal ${e.status})")
                 e.description?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
-                append(" · ").append(if (e.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) "in the foreground" else "in the background")
+                append(" · ").append(if (e.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) "in the foreground" else "in the background")
                 append(" · ${e.pss / 1024} MB in use\n")
                 traceOf(e)?.let { append("\n").append(it) }
             }
             Report(e.timestamp, kind, details.take(MAX_TEXT))
+        }
+    }
+
+    /**
+     * What to call a recorded death, or none when it isn't worth listing: the user or an update
+     * closed the app, or Android ended it in the background, which is routine. While Strata was on
+     * screen or playing, being killed looks like a crash that left no report (a WebView update ends
+     * every app showing a page; some devices report memory kills only as a signal).
+     */
+    internal fun kindOf(reason: Int, importance: Int): String? {
+        val inUse = importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+        return when (reason) {
+            ApplicationExitInfo.REASON_CRASH_NATIVE -> "Native crash"
+            ApplicationExitInfo.REASON_ANR -> "Not responding"
+            ApplicationExitInfo.REASON_LOW_MEMORY -> "Closed for memory"
+            ApplicationExitInfo.REASON_CRASH -> "Crash"
+            ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "Couldn't start"
+            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "Closed for using too much"
+            ApplicationExitInfo.REASON_SIGNALED -> if (inUse) "Closed by the system" else null
+            ApplicationExitInfo.REASON_DEPENDENCY_DIED -> if (inUse) "Closed by a WebView or system update" else null
+            else -> null
         }
     }
 
