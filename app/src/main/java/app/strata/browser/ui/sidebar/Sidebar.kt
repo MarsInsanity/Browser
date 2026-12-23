@@ -1137,7 +1137,7 @@ private fun NowPlaying(c: WindowController, state: SessionState) {
             Modifier.fillMaxWidth().testTag("media-bars"),
             pageSpacing = 8.dp,
             key = { tabs.getOrNull(it)?.id ?: "gone-$it" },
-        ) { page -> tabs.getOrNull(page)?.let { MediaBar(c, it) } }
+        ) { page -> tabs.getOrNull(page)?.let { MediaBar(c, it, state) } }
         if (tabs.size > 1) {
             val current = pager.currentPage.coerceIn(0, tabs.size - 1)
             val label = "Media ${current + 1} of ${tabs.size}"
@@ -1163,9 +1163,16 @@ private fun NowPlaying(c: WindowController, state: SessionState) {
 private const val MAX_MEDIA_DOTS = 8
 
 @Composable
-private fun MediaBar(c: WindowController, tab: Tab) {
+private fun MediaBar(c: WindowController, tab: Tab, state: SessionState) {
     val colors = LocalSpaceColors.current
     val session = c.engine.session(tab.id)
+    // The bar and its controls stay for what can be heard, without saying what it is.
+    val space = state.space(tab.spaceId)
+    val hidden = when {
+        !c.hidesPagesOf(space, state) -> null
+        space?.isPrivate == true -> "Private tab"
+        else -> "Locked tab"
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -1175,14 +1182,16 @@ private fun MediaBar(c: WindowController, tab: Tab) {
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Favicon(tab.url, session.favicon, 22.dp, colors.accent, Modifier.browserClickable({
+        val show = Modifier.browserClickable({
             if (tab.spaceId != c.currentSpace().id) c.switchSpace(tab.spaceId)
             c.select(tab.id)
-        }, label = "Show ${tab.displayTitle}"))
+        }, label = "Show ${hidden ?: tab.displayTitle}")
+        if (hidden == null) Favicon(tab.url, session.favicon, 22.dp, colors.accent, show)
+        else Icon(if (space?.isPrivate == true) Icons.Rounded.VisibilityOff else Icons.Rounded.Lock, null, show.size(22.dp), tint = colors.contentSecondary)
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
-            Text(session.media.title.ifBlank { session.title.ifBlank { tab.displayTitle } }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(Urls.displayHost(session.url.ifEmpty { tab.url }), fontSize = 11.sp, color = colors.contentSecondary, maxLines = 1)
+            Text(hidden ?: session.media.title.ifBlank { session.title.ifBlank { tab.displayTitle } }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (hidden != null) space?.name.orEmpty() else Urls.displayHost(session.url.ifEmpty { tab.url }), fontSize = 11.sp, color = colors.contentSecondary, maxLines = 1)
         }
         ChromeButton(if (session.media.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (session.media.playing) "Pause" else "Play", { c.engine.mediaCommand(tab.id, "toggle") }, size = 34.dp)
         ChromeButton(if (session.audioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, if (session.audioMuted) "Unmute" else "Mute", { c.engine.setMuted(tab.id, !session.audioMuted) }, size = 34.dp)

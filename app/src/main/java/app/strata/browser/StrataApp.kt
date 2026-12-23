@@ -1,6 +1,8 @@
 package app.strata.browser
 
 import android.app.Application
+import android.app.UiModeManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.webkit.WebView
@@ -12,6 +14,7 @@ import app.strata.browser.adblock.FilterUpdateWorker
 import app.strata.browser.data.BrowserStore
 import app.strata.browser.data.HistoryDb
 import app.strata.browser.data.Settings
+import app.strata.browser.data.ThemeMode
 import app.strata.browser.engine.Downloads
 import app.strata.browser.engine.Favicons
 import app.strata.browser.engine.Profiles
@@ -104,6 +107,7 @@ open class StrataApp : Application() {
         instance = this
         app.strata.browser.ui.theme.SystemPalette.refresh(this)
         settings = Settings(this)
+        applyThemeMode()
         history = HistoryDb(this)
         store = BrowserStore(this, history)
         blocker = ContentBlocker(this, settings)
@@ -165,11 +169,25 @@ open class StrataApp : Application() {
             }
         }, CAPTURE_CLEANUP).apply { priority = Thread.MIN_PRIORITY }.start()
         // Custom Tabs don't survive the process: their pages and windows go (a recreated Custom
-        // Tab reopens its link).
+        // Tab opens the addresses it was on again, from its saved state).
         store.current.tabs.filter { it.hidden }.map { it.id }.toSet().takeIf { it.isNotEmpty() }?.let { store.removeTabs(it) }
         store.current.windows.filter { it.customTab }.forEach { store.removeWindow(it.id) }
         scheduleMaintenance()
         sync.scheduleBackground() // or removes it, when signed out
+    }
+
+    /**
+     * Passes Settings > Appearance on to the system (Android 12+): pages take their color scheme, and Dark
+     * pages whether to darken, from the app's night mode. The system remembers it, so System is set too.
+     */
+    fun applyThemeMode() {
+        if (Build.VERSION.SDK_INT < 31) return
+        val mode = when (settings.current.themeMode) {
+            ThemeMode.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+            ThemeMode.LIGHT -> UiModeManager.MODE_NIGHT_NO
+            ThemeMode.DARK -> UiModeManager.MODE_NIGHT_YES
+        }
+        runCatching { getSystemService(UiModeManager::class.java).setApplicationNightMode(mode) }
     }
 
     /** One-time cleanups of earlier defaults. */

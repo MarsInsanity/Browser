@@ -72,6 +72,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -279,8 +280,8 @@ private fun SliderSetting(title: String, value: Float, range: ClosedFloatingPoin
 }
 
 @Composable
-private fun ActionItem(title: String, subtitle: String? = null, danger: Boolean = false, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().heightIn(min = 50.dp).browserClickable(onClick, keyboard = true).padding(horizontal = 16.dp, vertical = 12.dp)) {
+private fun ActionItem(title: String, subtitle: String? = null, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().heightIn(min = 50.dp).then(if (enabled) Modifier.browserClickable(onClick, keyboard = true) else Modifier.alpha(0.5f)).padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(title, fontSize = 15.sp, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
         subtitle?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
@@ -307,7 +308,7 @@ private fun PageContent(app: StrataApp, page: Page) {
             Page.SYNC -> SyncSettings(app)
             Page.PRIVACY -> Privacy(app, s, session, ::set)
             Page.BLOCKING -> Blocking(app, s, session, ::set)
-            Page.ADVANCED -> Advanced(app, s, ::set)
+            Page.ADVANCED -> Advanced(app, s, session, ::set)
             Page.ABOUT -> About(app)
         }
     }
@@ -347,7 +348,7 @@ private fun General(app: StrataApp, s: AppSettings, session: SessionState, set: 
         Toggle("Start on new tab", !s.restoreSession, "When the app starts, windows open on the Start Page instead of the last tab") { v -> set { it.copy(restoreSession = !v) } }
     }
     Section("Theme") {
-        Choice("Appearance", listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark"), s.themeMode) { v -> set { it.copy(themeMode = v) } }
+        Choice("Appearance", listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark"), s.themeMode) { v -> set { it.copy(themeMode = v) }; app.applyThemeMode() }
         Divider()
         val icons = AppIcons
         if (icons.available.size > 1) {
@@ -358,9 +359,10 @@ private fun General(app: StrataApp, s: AppSettings, session: SessionState, set: 
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { confirm = null },
                     title = { Text("Use the ${choice.label} icon?") },
-                    text = { Text("Your launcher swaps the icon in a few seconds. Some launchers move it to the end of your home screen, so you may need to put it back where it was.") },
+                    text = { Text("Strata's main window closes: open it again from the new icon, your tabs are kept. Your launcher swaps the icon in a few seconds. Some launchers move it to the end of your home screen, so you may need to put it back where it was.") },
                     confirmButton = {
                         androidx.compose.material3.TextButton(onClick = {
+                            app.store.flush()
                             icons.set(context, choice)
                             icon = icons.current(context)
                             confirm = null
@@ -659,10 +661,14 @@ private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: 
     }
     Section("Private browsing") {
         val secure = remember { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true }
+        // Switching the lock off would show the tabs it hides now; Settings can't ask for the device lock.
+        val hiding = s.lockPrivate && session.spaces.any { it.isPrivate && app.isLocked(it, session) && session.tabsIn(it.id).isNotEmpty() }
         Toggle(
             "Lock private browsing", s.lockPrivate,
-            if (secure) "Your fingerprint, face or screen lock is needed to see private tabs again after leaving Strata"
+            if (hiding) "Your private tabs are locked. Unlock private browsing in a browser window first"
+            else if (secure) "Your fingerprint, face or screen lock is needed to see private tabs again after leaving Strata"
             else "Set up a screen lock in Android's settings first: without one there is nothing to unlock with",
+            enabled = !hiding,
         ) { v -> set { it.copy(lockPrivate = v) } }
     }
     Section("Protection") {
@@ -757,8 +763,10 @@ private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set:
         }
     }
     Section("Sites with blocking off") {
-        if (off.isEmpty()) Text("None", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        for ((sp, host) in off) {
+        // Not the sites of a locked Space.
+        val shown = off.filter { (sp, _) -> !app.isLocked(sp, session) }
+        if (shown.isEmpty()) Text("None", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        for ((sp, host) in shown) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(host)
@@ -774,7 +782,7 @@ private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set:
 }
 
 @Composable
-private fun Advanced(app: StrataApp, s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) {
+private fun Advanced(app: StrataApp, s: AppSettings, session: SessionState, set: ((AppSettings) -> AppSettings) -> Unit) {
     val context = LocalContext.current
     val json = remember { Json { prettyPrint = true; encodeDefaults = false; ignoreUnknownKeys = true } }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -840,7 +848,14 @@ private fun Advanced(app: StrataApp, s: AppSettings, set: ((AppSettings) -> AppS
         ) { set { it.copy(gettingStartedShown = false) } }
     }
     Section("Import and export") {
-        ActionItem("Export Spaces and Tabs…", "Saves Spaces, pins, saved tabs, folders and open tabs as JSON") { exporter.launch("strata-spaces.json") }
+        // The file would hold a locked Space's tabs. Decided here: picking the file's place locks the Spaces again.
+        val locked = session.spaces.any { !it.isPrivate && app.isLocked(it, session) }
+        ActionItem(
+            "Export Spaces and Tabs…",
+            if (locked) "Unlock your locked Spaces first, in a browser window: the file holds their tabs"
+            else "Saves Spaces, pins, saved tabs, folders and open tabs as JSON",
+            enabled = !locked,
+        ) { exporter.launch("strata-spaces.json") }
         Divider()
         ActionItem("Import Spaces and Tabs…") { importer.launch(arrayOf("application/json")) }
     }

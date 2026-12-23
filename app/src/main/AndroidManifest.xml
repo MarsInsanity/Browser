@@ -70,9 +70,11 @@
         android:theme="@style/Theme.Strata"
         tools:targetApi="36">
 
+        <!-- configChanges of the windows: a window that is rebuilt reloads its pages and drops what was typed in
+             them, so they take every change themselves (a new wallpaper's Material You colors are assetsPaths). -->
         <activity
             android:name=".BrowserActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale|fontWeightAdjustment|colorMode|assetsPaths|grammaticalGender"
             android:exported="true"
             android:launchMode="singleTop"
             android:resizeableActivity="true"
@@ -161,7 +163,7 @@
 
         <activity
             android:name=".WindowActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale|fontWeightAdjustment|colorMode|assetsPaths|grammaticalGender"
             android:exported="false"
             android:launchMode="singleTop"
             android:resizeableActivity="true"
@@ -175,7 +177,7 @@
 
         <activity
             android:name=".WindowActivity2"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale|fontWeightAdjustment|colorMode|assetsPaths|grammaticalGender"
             android:exported="false"
             android:launchMode="singleTop"
             android:resizeableActivity="true"
@@ -189,7 +191,7 @@
 
         <activity
             android:name=".WindowActivity3"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale|fontWeightAdjustment|colorMode|assetsPaths|grammaticalGender"
             android:exported="false"
             android:launchMode="singleTop"
             android:resizeableActivity="true"
@@ -203,7 +205,7 @@
 
         <activity
             android:name=".WindowActivity4"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale|fontWeightAdjustment|colorMode|assetsPaths|grammaticalGender"
             android:exported="false"
             android:launchMode="singleTop"
             android:resizeableActivity="true"
@@ -217,7 +219,7 @@
 
         <activity
             android:name=".WindowActivity5"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale|fontWeightAdjustment|colorMode|assetsPaths|grammaticalGender"
             android:exported="false"
             android:launchMode="singleTop"
             android:resizeableActivity="true"
@@ -231,7 +233,7 @@
 
         <activity
             android:name=".WindowActivity6"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale|fontWeightAdjustment|colorMode|assetsPaths|grammaticalGender"
             android:exported="false"
             android:launchMode="singleTop"
             android:resizeableActivity="true"
@@ -245,7 +247,7 @@
 
         <activity
             android:name=".CustomTabActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale|fontWeightAdjustment|colorMode|assetsPaths|grammaticalGender"
             android:exported="false"
             android:resizeableActivity="true"
             android:supportsPictureInPicture="true"
