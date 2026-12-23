@@ -63,9 +63,9 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
             null
         }
         if (!url.startsWith("http")) return null
-        val mime = mimeType?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
-            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(MimeTypeMap.getFileExtensionFromUrl(url))
-        val name = URLUtil.guessFileName(url, contentDisposition, mime)
+        val given = specific(mimeType)
+        val name = URLUtil.guessFileName(url, contentDisposition, given ?: typeOfExtension(MimeTypeMap.getFileExtensionFromUrl(url)).takeIf { !namesFile(contentDisposition) })
+        val mime = given ?: typeFor(null, name)
         return try {
             val req = DownloadManager.Request(Uri.parse(url)).apply {
                 setTitle(name)
@@ -148,9 +148,10 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
                 val iMime = c.getColumnIndex(DownloadManager.COLUMN_MEDIA_TYPE)
                 val iTime = c.getColumnIndex(DownloadManager.COLUMN_LAST_MODIFIED_TIMESTAMP)
                 while (c.moveToNext()) {
+                    val title = c.getString(iTitle) ?: ""
                     out += DownloadItem(
-                        c.getLong(iId), c.getString(iTitle) ?: "", c.getString(iUri) ?: "", c.getInt(iStatus),
-                        c.getLong(iDone), c.getLong(iTotal), c.getString(iLocal), c.getString(iMime), c.getLong(iTime),
+                        c.getLong(iId), title, c.getString(iUri) ?: "", c.getInt(iStatus),
+                        c.getLong(iDone), c.getLong(iTotal), c.getString(iLocal), typeFor(c.getString(iMime), title), c.getLong(iTime),
                     )
                 }
             }
@@ -164,4 +165,23 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
     }
 
     fun uriFor(id: Long): Uri? = runCatching { dm.getUriForDownloadedFile(id) }.getOrNull()
+
+    companion object {
+        /** What servers send for "a file to save", whatever it is: Android finds no app for these. */
+        private val ANY_FILE = setOf(
+            "application/octet-stream", "binary/octet-stream", "application/force-download", "application/x-force-download",
+            "application/x-download", "application/download",
+        )
+
+        /** [mime] when it says what the file is. */
+        private fun specific(mime: String?): String? = mime?.substringBefore(';')?.trim()?.takeIf { it.isNotEmpty() && it.lowercase() !in ANY_FILE }
+
+        private fun typeOfExtension(extension: String): String? = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.lowercase())
+
+        /** A file's type: what the server said, or what [name] says when the server didn't. */
+        internal fun typeFor(mime: String?, name: String): String? = specific(mime) ?: typeOfExtension(name.substringAfterLast('.', "")) ?: mime
+
+        /** The server names the file (Content-Disposition: attachment; filename="…"). */
+        private fun namesFile(disposition: String?): Boolean = disposition != null && Regex("filename\\*?\\s*=", RegexOption.IGNORE_CASE).containsMatchIn(disposition)
+    }
 }
