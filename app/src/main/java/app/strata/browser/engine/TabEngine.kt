@@ -266,8 +266,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      */
     private fun syncFromPage(s: TabSession, wv: WebView) {
         if (s.webView !== wv) return
-        s.canGoBack = wv.canGoBack()
-        s.canGoForward = wv.canGoForward()
+        updateBackForward(s, wv)
         if (s.loading || s.error != null) return
         // The committed entry: getUrl() already names an address the user typed while it loads.
         val entry = runCatching { wv.copyBackForwardList().currentItem }.getOrNull() ?: return
@@ -885,10 +884,41 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun blocksDocument(s: TabSession, url: String, verdict: String?): Boolean =
         verdict != null && (verdict[0] == 'B' || verdict[0] == 'R') && Urls.host(url) != s.allowedDocumentHost
 
+    /**
+     * The notice stands in for an address that never opened (a bad certificate, a redirect back to
+     * http, a blocked link): the page the user was on is still there, underneath. A refused
+     * connection does open something, WebView's error page.
+     */
+    private fun coversPage(s: TabSession): Boolean {
+        val wv = s.webView ?: return false
+        val shown = runCatching { wv.copyBackForwardList().currentItem?.url }.getOrNull()?.takeIf { Urls.isHttp(it) } ?: return false
+        if (sameAddress(shown, s.failedMainUrl)) return false
+        return when (val e = s.error) {
+            is PageError.Insecure -> true
+            is PageError.Blocked -> !sameAddress(shown, e.url)
+            else -> false
+        }
+    }
+
+    private fun showNotice(s: TabSession, notice: PageError) {
+        s.error = notice
+        s.webView?.let { updateBackForward(s, it) }
+    }
+
+    /** Back from a notice over a page that is still there shows that page again. False: there is none. */
+    private fun dismissNotice(s: TabSession): Boolean {
+        val wv = s.webView ?: return false
+        if (!coversPage(s)) return false
+        s.error = null
+        syncFromPage(s, wv)
+        return true
+    }
+
     /** "Go back" on a blocked page: to the page before it, or just away from the notice when it never loaded. */
     /** "Go back" on a blocked page, or on a site that only works over HTTP (PageError.Insecure). */
     fun leaveBlocked(tabId: String) {
         val s = sessions[tabId] ?: return
+        if (dismissNotice(s)) return
         when (val e = s.error) {
             is PageError.Blocked -> {
                 s.error = null
@@ -897,7 +927,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             }
             is PageError.Insecure -> {
                 s.error = null
-                if (s.webView?.canGoBack() == true) { goBack(tabId); return }
+                if (s.webView != null && canGoBack(tabId)) { goBack(tabId); return }
                 // Opened straight at it, nothing to go back to: a temporary tab becomes a new tab.
                 val tab = app.store.current.tab(tabId) ?: return
                 if (tab.kind != TabKind.TEMP) return
@@ -1226,7 +1256,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val level = levelFor(s.tabId, wanted)
         val verdict = documentVerdict(level, wanted)
         if (blocksDocument(s, wanted, verdict)) {
-            s.error = PageError.Blocked(wanted)
+            showNotice(s, PageError.Blocked(wanted))
             return
         }
         // Links from other apps, Custom Tabs, shares, new and background tabs, Peek and typed
@@ -1303,9 +1333,22 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun extraHeaders(): Map<String, String> =
         if (app.settings.current.doNotTrack) mapOf("DNT" to "1", "Sec-GPC" to "1") else emptyMap()
 
+    /** Back has somewhere to go in this tab: the page under a notice, or an earlier one. */
+    fun canGoBack(tabId: String): Boolean {
+        val s = sessions[tabId] ?: return false
+        val wv = s.webView ?: return s.canGoBack
+        return coversPage(s) || wv.canGoBack()
+    }
+
+    private fun updateBackForward(s: TabSession, wv: WebView) {
+        s.canGoBack = coversPage(s) || wv.canGoBack()
+        s.canGoForward = wv.canGoForward()
+    }
+
     // Chromium skips entries added without a user gesture (client-side redirectors such as t.co), so
     // the page Back or Forward shows can be a few entries away: register the next few.
     fun goBack(tabId: String) {
+        if (sessions[tabId]?.let { dismissNotice(it) } == true) return
         val wv = sessions[tabId]?.webView ?: return
         val list = wv.copyBackForwardList()
         prepareHistory(session(tabId), list, (list.currentIndex - 1 downTo maxOf(0, list.currentIndex - HISTORY_STEP_ENTRIES)))
@@ -1692,7 +1735,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         override fun canSwipeNavigate(back: Boolean): Boolean {
             val wv = s.webView ?: return false
             // On a link-opened tab's first page, swiping back returns to the tab that opened it.
-            return if (back) wv.canGoBack() || hostFor(s)?.returnsToOpener(s) == true else wv.canGoForward()
+            return if (back) canGoBack(s.tabId) || hostFor(s)?.returnsToOpener(s) == true else wv.canGoForward()
         }
 
         override fun onSwipeProgress(progress: Float) {
@@ -1803,7 +1846,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     val v = documentVerdict(level, url)
                     if (blocksDocument(s, url, v)) {
                         countBlocked(s)
-                        s.error = PageError.Blocked(url)
+                        showNotice(s, PageError.Blocked(url))
                         return true
                     }
                     // The address to open: without tracking parameters (once per address in a navigation,
@@ -1820,7 +1863,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     if (upgrade != null && request.isRedirect && plainHost in s.upgradedInChain) {
                         // Its https:// page sent us back to http://: the site has no working HTTPS. Ask
                         // before opening the http:// page (HTTPS-First).
-                        s.error = PageError.Insecure(target)
+                        showNotice(s, PageError.Insecure(target))
                         s.loading = false
                         return true
                     }
@@ -1901,6 +1944,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             // The old document's media is gone with it: release the page and update the notification.
             if (media.has) bridgeEvents.onMediaChanged(s, media)
             s.automaticReload = false
+            s.failedMainUrl = null
             s.levelCache = levelFor(s.tabId, url)
             s.loading = true
             s.find = null
@@ -1920,8 +1964,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             restoreDevTools(s)
             s.loading = false
             s.progress = 100
-            s.canGoBack = view.canGoBack()
-            s.canGoForward = view.canGoForward()
+            updateBackForward(s, view)
             s.certificate = view.certificate
             s.blocked = s.blockedCounter.get()
             view.title?.takeIf { it.isNotBlank() }?.let { s.title = it }
@@ -1935,8 +1978,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.upgradedFrom = null
             s.url = url
             s.pageUrlForBlocking = url
-            s.canGoBack = view.canGoBack()
-            s.canGoForward = view.canGoForward()
+            updateBackForward(s, view)
             app.store.updateTab(s.tabId) { it.copy(url = url) }
             val space = spaceOf(s.tabId)
             val blocked = (s.error as? PageError.Blocked)?.url == url
@@ -1952,6 +1994,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             if (!request.isForMainFrame) return
             val code = if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_RESOURCE_ERROR_GET_CODE)) error.errorCode else 0
             if (code == ERROR_UNSUPPORTED_SCHEME) return
+            s.failedMainUrl = request.url.toString()
             if (offerHttp(request.url.toString(), code)) return
             s.error = PageError.Network(code, error.description?.toString() ?: "", request.url.toString())
             s.loading = false
@@ -1968,7 +2011,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             if (code != Int.MIN_VALUE && code !in setOf(0, ERROR_CONNECT, ERROR_FAILED_SSL_HANDSHAKE, ERROR_TIMEOUT, ERROR_UNKNOWN)) return false
             s.upgradedFrom = null
             main.post {
-                s.error = PageError.Insecure(original)
+                showNotice(s, PageError.Insecure(original))
                 s.loading = false
             }
             return true

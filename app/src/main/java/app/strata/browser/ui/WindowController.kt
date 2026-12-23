@@ -1034,9 +1034,23 @@ class WindowController(val app: StrataApp, val windowId: String) {
      */
     fun back(tabId: String? = focusedTabId()) {
         val id = tabId ?: return
-        val s = engine.peekSession(id)
-        if (s?.webView?.canGoBack() == true || (s?.webView == null && s?.canGoBack == true)) { engine.goBack(id); return }
+        if (engine.canGoBack(id)) { engine.goBack(id); return }
         backToOpener(id)
+    }
+
+    /**
+     * "Go back" on a notice over the page (blocked, no working HTTPS): to the page the tab was on.
+     * When the tab never showed one: to the tab that opened it, or out of the Custom Tab, as Back.
+     */
+    fun leaveNotice(tabId: String) {
+        if (!engine.canGoBack(tabId)) {
+            if (customTab != null) {
+                if (customTabStack.size > 1) closeCustomTabPage(tabId) else activity?.finish()
+                return
+            }
+            if (backToOpener(tabId)) return
+        }
+        engine.leaveBlocked(tabId)
     }
 
     /** The tab is an open tab a link opened, and the tab that opened it is still there. */
@@ -1109,7 +1123,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             compact && tabViewer -> { tabViewer = false; return true }
         }
         val s = focusedSession() ?: return false
-        if (s.webView?.canGoBack() == true) { engine.goBack(s.tabId); return true }
+        if (s.webView != null && engine.canGoBack(s.tabId)) { engine.goBack(s.tabId); return true }
         if (customTab != null) {
             if (customTabStack.size > 1) { closeCustomTabPage(customTabStack.last()); return true }
             return false // the Custom Tab closes
