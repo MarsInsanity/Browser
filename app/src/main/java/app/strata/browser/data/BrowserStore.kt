@@ -32,7 +32,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -49,7 +49,10 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private val file = AtomicFile(File(context.filesDir, "session.json"))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val saveLock = Any()
     private var saveJob: Job? = null
+    /** When the first change not written yet was made (ms, any clock that only goes forward); null when all are. */
+    private var unsavedSince: Long? = null
     private var saveRetry: Job? = null
     private var saveFailed = false
     internal var saveRetryMs = 30_000L
@@ -100,20 +103,26 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
     }
 
     fun update(transform: (SessionState) -> SessionState) {
-        _state.update(transform)
-        scheduleSave()
+        val before = _state.getAndUpdate(transform)
+        if (_state.value !== before) scheduleSave()
     }
 
+    /** Saves once changes stop for 400 ms, but within 2 s of the first: a page can change its title without end. */
     private fun scheduleSave() {
-        saveJob?.cancel()
-        saveJob = scope.launch {
-            delay(400)
-            writeNow()
+        synchronized(saveLock) {
+            val now = System.nanoTime() / 1_000_000
+            val left = (unsavedSince ?: now.also { unsavedSince = it }) + 2_000 - now
+            if (left <= 0) return // the save that is due writes this change too
+            saveJob?.cancel()
+            saveJob = scope.launch {
+                delay(minOf(400, left))
+                writeNow()
+            }
         }
     }
 
     fun flush() {
-        saveJob?.cancel()
+        synchronized(saveLock) { saveJob?.cancel() }
         scope.launch { writeNow() }
     }
 
@@ -174,6 +183,7 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
     @Synchronized
     private fun writeNow() {
         saveRetry?.cancel()
+        synchronized(saveLock) { unsavedSince = null } // before the state is read: a change from here on is saved again
         val persistable = persistable(_state.value)
         var out: FileOutputStream? = null
         try {
