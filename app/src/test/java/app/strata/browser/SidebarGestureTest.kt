@@ -155,6 +155,35 @@ class SidebarGestureTest {
         assertEquals(0.72f, pushed.sizes[1] + pushed.sizes[2], 0.001f)
     }
 
+    @Test
+    fun aPaneGripActsOnTheArrangementOnScreen() {
+        val c = window("Left page", "Right page")
+        val group = app.store.createSplit(listOf(tab("Left page").id, tab("Right page").id))!!
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        fun grips() = compose.onAllNodesWithContentDescription("Move pane").fetchSemanticsNodes().map { it.boundsInRoot }
+        fun drag(from: Offset, to: Offset) {
+            compose.onRoot().performMouseInput {
+                moveTo(from); press()
+                repeat(10) { moveBy((to - from) / 10f) }
+                release()
+            }
+            compose.waitForIdle()
+        }
+        // The left pane onto the right one's middle: they swap, and it is now the second pane.
+        var g = grips()
+        drag(g[0].center, Offset(g[1].center.x, 420f))
+        assertEquals(group.tabIds.reversed(), app.store.current.split(group.id)!!.tabIds)
+        // Stacked, then the same grip again: a swap, still stacked.
+        compose.runOnUiThread { app.store.setSplitLayout(group.id, SplitLayout.ROWS) }
+        compose.waitForIdle()
+        g = grips()
+        drag(g[1].center, Offset(g[0].center.x, g[0].center.y + (g[1].top - g[0].top) / 2f))
+        val now = app.store.current.split(group.id)!!
+        assertEquals(group.tabIds, now.tabIds)
+        assertEquals("the layout chosen in between stays", SplitLayout.ROWS, now.layout)
+    }
+
     // ---- Holds, clicks and drags -------------------------------------------------------------
 
     @Test

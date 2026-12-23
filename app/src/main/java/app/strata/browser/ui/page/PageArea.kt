@@ -252,6 +252,8 @@ fun SplitView(c: WindowController, group: SplitGroup, modifier: Modifier = Modif
         val arranged = SplitTree.arrange(treeState.value, PaneRect(0f, 0f, width, height), gap)
         val latestGroup by androidx.compose.runtime.rememberUpdatedState(group)
         val latestArranged by androidx.compose.runtime.rememberUpdatedState(arranged)
+        // A grip's gesture outlives an arrangement (a preset, a divider moved), and this state with it.
+        val latestTree by androidx.compose.runtime.rememberUpdatedState(treeState)
         // Dragging a pane by its grip: which one, and where the pointer is (split coordinates). The pane
         // stays put, dimmed; a card with its title follows the pointer, so the drop zone stays in view.
         val draggedState = remember(group.id) { mutableStateOf<String?>(null) }
@@ -290,9 +292,9 @@ fun SplitView(c: WindowController, group: SplitGroup, modifier: Modifier = Modif
                                         onDragEnd = {
                                             val d = splitDrop(id, pointerState.value, latestArranged, strip)
                                             if (d != null) {
-                                                val tree = if (d.side == null) SplitTree.swap(treeState.value, id, d.target)
-                                                else SplitTree.dock(treeState.value, id, d.target, d.side)
-                                                treeState.value = tree
+                                                val tree = if (d.side == null) SplitTree.swap(latestTree.value, id, d.target)
+                                                else SplitTree.dock(latestTree.value, id, d.target, d.side)
+                                                latestTree.value = tree
                                                 c.store.setSplitTree(latestGroup.id, tree)
                                             }
                                             draggedState.value = null
