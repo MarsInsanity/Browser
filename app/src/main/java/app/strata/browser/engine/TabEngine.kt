@@ -518,15 +518,35 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }, 40)
     }
 
+    /** The settings pages follow that a tab can change without loading again (see [refreshPageSettings]). */
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun applyPageSettings(wv: BrowserWebView, isPrivate: Boolean, cookies: CookieManager) {
+        val prefs = app.settings.current
+        wv.settings.javaScriptEnabled = prefs.javascript
+        wv.settings.mediaPlaybackRequiresUserGesture = !prefs.autoplay
+        wv.settings.safeBrowsingEnabled = prefs.safeBrowsing
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            runCatching { WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, prefs.forceDarkPages) }
+        }
+        cookies.setAcceptThirdPartyCookies(wv, prefs.thirdPartyCookies && !isPrivate)
+        wv.swipeEnabled = prefs.trackpadSwipeNavigation
+    }
+
+    /** One of them changed in Settings: tabs already open follow, instead of only ones opened later. */
+    fun refreshPageSettings() {
+        for (s in sessions.values.toList()) {
+            val wv = s.webView ?: continue
+            val space = spaceOf(s.tabId) ?: continue
+            applyPageSettings(wv, space.isPrivate, Profiles.cookieManager(space))
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface", "RequiresFeature")
     private fun configure(wv: BrowserWebView, s: TabSession, space: Space?, host: WindowHost?) {
         UserAgents.init(app) // never apply the identity before the versions are known
-        val prefs = app.settings.current
         val isPrivate = space?.isPrivate == true
         with(wv.settings) {
-            javaScriptEnabled = prefs.javascript
             domStorageEnabled = true
-            mediaPlaybackRequiresUserGesture = !prefs.autoplay
             loadWithOverviewMode = true
             useWideViewPort = true
             setSupportZoom(true)
@@ -541,7 +561,6 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             setGeolocationEnabled(true)
             textZoom = 100
-            safeBrowsingEnabled = prefs.safeBrowsing
             cacheMode = if (isPrivate) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
         }
         // Sign-in forms are filled by the system autofill service (Bitwarden, …); passkeys go through
@@ -549,9 +568,6 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
             runCatching { WebSettingsCompat.setWebAuthenticationSupport(wv.settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER) }
-        }
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            runCatching { WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, prefs.forceDarkPages) }
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) {
             runCatching { WebSettingsCompat.setBackForwardCacheEnabled(wv.settings, true) }
@@ -577,7 +593,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
         val cookies = space?.let { Profiles.cookieManager(it) } ?: CookieManager.getInstance()
         cookies.setAcceptCookie(true)
-        cookies.setAcceptThirdPartyCookies(wv, prefs.thirdPartyCookies && !isPrivate)
+        applyPageSettings(wv, isPrivate, cookies)
 
         s.desktop = desktopFor(s, host)
         s.nativeIdentity = Urls.isHttp(s.url) && wantsNativeIdentity(s, s.url)
@@ -587,7 +603,6 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.isFocusableInTouchMode = true
         wv.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         wv.setBackgroundColor(android.graphics.Color.WHITE)
-        wv.swipeEnabled = prefs.trackpadSwipeNavigation
         wv.incognito = isPrivate
 
         val bridge = JsBridge(s, app.blocker, levelFor = { url -> levelFor(s.tabId, url) }, zoomFor = { url -> siteZoom(s, url) }, events = bridgeEvents,

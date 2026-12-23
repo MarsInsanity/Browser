@@ -24,6 +24,13 @@ import app.strata.browser.model.newId
 import app.strata.browser.sync.SyncController
 import app.strata.browser.ui.theme.Palettes
 import app.strata.browser.util.Urls
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 open class StrataApp : Application() {
     lateinit var settings: Settings
@@ -127,6 +134,12 @@ open class StrataApp : Application() {
             }
         }
         ProcessLifecycleOwner.get().lifecycle.addObserver(processObserver)
+
+        // Pages already open follow the settings that change how pages behave.
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+            settings.state.map { listOf(it.javascript, it.autoplay, it.safeBrowsing, it.forceDarkPages, it.thirdPartyCookies, it.trackpadSwipeNavigation) }
+                .distinctUntilChanged().drop(1).collect { engine.refreshPageSettings() }
+        }
 
         migrateDefaults()
         main.post {
