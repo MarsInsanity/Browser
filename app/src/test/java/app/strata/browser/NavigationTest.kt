@@ -18,6 +18,7 @@ import app.strata.browser.engine.ContextInfo
 import app.strata.browser.engine.JsBridge
 import app.strata.browser.engine.MediaState
 import app.strata.browser.engine.PageError
+import app.strata.browser.engine.PagePrompt
 import app.strata.browser.engine.TabEngine
 import app.strata.browser.engine.TabSession
 import app.strata.browser.engine.WindowHost
@@ -584,5 +585,109 @@ class NavigationTest {
         assertTrue(session(draft).nativeIdentity)
         assertFalse(session(playing).nativeIdentity)
         close(host, tab, draft, playing)
+    }
+
+    // ---- A notice over a page ---------------------------------------------------------------
+
+    /** The https:// address goes out, and nobody answers for 8 s. */
+    private fun WebView.waitsInVainFor(url: String) {
+        client.shouldInterceptRequest(this, request(url))
+        ShadowLooper.idleMainLooper(9, TimeUnit.SECONDS)
+    }
+
+    @Test
+    fun reloadOnTheHttpQuestionAsksForThatAddressAgain() {
+        val host = TestHost("asked-window").also { app.engine.registerHost(it) }
+        // In a new tab: nothing ever opened, so there is nothing underneath to reload.
+        val fresh = app.store.openTab(space.id, "http://slow.example/", TabKind.TEMP)
+        app.engine.attach(fresh.id, FrameLayout(app), host)
+        idlePastBlockerWait()
+        page(fresh).waitsInVainFor("https://slow.example/")
+        assertEquals("http://slow.example/", question(session(fresh)))
+        page(fresh).loadUrl("about:blank") // to see the next request
+        app.engine.reload(fresh.id)
+        assertEquals("https://slow.example/", shadowOf(page(fresh)).lastLoadedUrl)
+        page(fresh).waitsInVainFor("https://slow.example/")
+        assertEquals("still no answer: the same question", "http://slow.example/", question(session(fresh)))
+
+        // Over a page: the address asked about, not the page underneath.
+        val tab = open(host, "https://a.example/")
+        page(tab).client.shouldOverrideUrlLoading(page(tab), request("http://old.example/"))
+        page(tab).hasABadCertificate("https://old.example/")
+        assertEquals("http://old.example/", question(session(tab)))
+        app.engine.reload(tab.id)
+        assertEquals("https://old.example/", shadowOf(page(tab)).lastLoadedUrl)
+        assertEquals(0, shadowOf(page(tab)).reloadInvocations)
+        close(host, fresh, tab)
+    }
+
+    /** A page of a site shown as mobile, and a link from it to an http:// site shown as desktop. */
+    private fun betweenChoices(id: String, then: (Tab, BrowserWebView, () -> Unit) -> Unit) {
+        val host = TestHost(id).also { app.engine.registerHost(it) }
+        app.history.setSiteSetting(space.storageId, "phone.example", "desktop", "off")
+        val tab = app.store.openTab(space.id, "https://phone.example/", TabKind.TEMP)
+        val frame = FrameLayout(app)
+        app.engine.attach(tab.id, frame, host)
+        idlePastBlockerWait()
+        val wv = page(tab)
+        wv.opens("https://phone.example/")
+        assertFalse(session(tab).desktop)
+        wv.client.shouldOverrideUrlLoading(wv, request("http://old.example/"))
+        assertTrue(session(tab).desktop)
+        // PageSlot runs its update again whenever the session's error changes.
+        then(tab, wv) { app.engine.attach(tab.id, frame, host); ShadowLooper.idleMainLooper() }
+        close(host, tab)
+    }
+
+    @Test
+    fun theHttpQuestionStaysOverASiteWithAnotherDesktopChoice() = betweenChoices("choices-window") { tab, wv, redraw ->
+        wv.waitsInVainFor("https://old.example/")
+        redraw()
+        assertEquals("the page underneath isn't reloaded, which took the question away", 0, shadowOf(wv).reloadInvocations)
+        assertEquals("http://old.example/", question(session(tab)))
+        // Nor by resizing the window.
+        app.engine.refreshDesktopModes(object : TestHost("choices-window") { override val isCompact = true })
+        assertEquals(0, shadowOf(wv).reloadInvocations)
+        // Go back: the page is there, as the site it is.
+        app.engine.leaveBlocked(tab.id)
+        redraw()
+        assertNull(session(tab).error)
+        assertEquals("https://phone.example/", wv.shown)
+        assertFalse(session(tab).desktop)
+        assertEquals(0, shadowOf(wv).reloadInvocations)
+    }
+
+    @Test
+    fun continuingToAnHttpSiteWithAnotherDesktopChoiceOpensIt() = betweenChoices("continue-window") { tab, wv, redraw ->
+        wv.waitsInVainFor("https://old.example/")
+        app.engine.continueBlocked(tab.id)
+        redraw()
+        assertEquals("http://old.example/", shadowOf(wv).lastLoadedUrl)
+        assertEquals("nothing cuts that off", 0, shadowOf(wv).reloadInvocations)
+        assertTrue(session(tab).desktop)
+    }
+
+    @Test
+    fun goingBackFromAnHttpSiteThatRefusedIsNotCutOff() = betweenChoices("refused-window") { tab, wv, redraw ->
+        wv.fails("https://old.example/")
+        redraw()
+        app.engine.leaveBlocked(tab.id)
+        assertEquals(1, shadowOf(wv).goBackInvocations)
+        // The step back takes a moment on a device: the failed page is still the current entry.
+        shadowOf(wv).pushEntryToHistory("https://old.example/")
+        redraw()
+        assertEquals("the failed page isn't loaded again instead", 0, shadowOf(wv).reloadInvocations)
+        assertFalse(session(tab).desktop)
+    }
+
+    @Test
+    fun aHiddenPagesAlertGoesWhenThePageDoes() {
+        val host = TestHost("alert-window").also { app.engine.registerHost(it) }
+        val tab = open(host, "https://a.example/")
+        val s = session(tab)
+        s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.ALERT, "a.example", "Hi", null) { _, _ -> s.prompt = null }
+        page(tab).opens("https://b.example/")
+        assertNull("a.example says nothing over b.example", s.prompt)
+        close(host, tab)
     }
 }

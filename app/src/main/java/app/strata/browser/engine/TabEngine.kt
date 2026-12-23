@@ -270,6 +270,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
         val existing = s.webView
         val wv = existing ?: create(s, host)
+        val moved = wv.parent !== container || s.hostWindowId != host.windowId
         if (wv.parent !== container) {
             (wv.parent as? ViewGroup)?.removeView(wv)
             wv.setBaseContext(host.activityContext)
@@ -283,7 +284,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         markUsed(tabId)
         // Shown again: the address field shows what this page shows (see syncFromPage).
         if (existing != null) syncFromPage(s, wv)
-        updateDesktopMode(s, host)
+        // PageSlot also calls this when a notice comes or goes over a page that is already here. Its mode
+        // is the site's that was asked for: matching it to the page underneath would reload that one.
+        if (moved) updateDesktopMode(s, host)
         enforceLimit()
     }
 
@@ -459,7 +462,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun hiddenTabs(): List<String> = loadedOrder.filter { id ->
         val s = sessions[id] ?: return@filter false
         val tab = app.store.current.tab(id)
-        s.hostWindowId == null && !playsAudibly(s) && s.fullscreenView == null && tab?.keepLoaded != true && tab != null
+        !isShown(s) && !playsAudibly(s) && s.fullscreenView == null && tab?.keepLoaded != true && tab != null
     }.sortedBy { sessions[it]?.edited == true }
 
     /** Short of memory: up to [count] of [hidden], none with something typed in it (the page would come back without it). */
@@ -992,6 +995,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = s.webView ?: return false
         if (!coversPage(s)) return false
         s.error = null
+        // The mode and identity are those of the site that didn't open.
+        prepareIdentity(s, wv, wv.copyBackForwardList().currentItem?.url)
         syncFromPage(s, wv)
         return true
     }
@@ -1502,6 +1507,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun step(s: TabSession, wv: WebView, direction: Int) {
         val steps = historySteps(s, wv, direction)
         if (steps == 0) return
+        s.upgradedFrom = null // an address still waited for is given up (watchUpgrade)
         val list = wv.copyBackForwardList()
         prepareIdentity(s, wv, runCatching { list.getItemAtIndex(list.currentIndex + steps)?.url }.getOrNull())
         when (steps) {
@@ -1538,9 +1544,15 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.error = null
             return
         }
+        // The address of a notice, which never opened: not the page underneath, or none in a new tab.
+        val asked = when (val e = s.error) {
+            is PageError.Insecure -> e.url
+            is PageError.Blocked -> e.url.takeIf { !sameAddress(it, wv.url) }
+            else -> null
+        }
         s.error = null
         if (bypassCache) wv.clearCache(false)
-        reloadDocument(s, wv)
+        if (asked != null) load(s, asked) else reloadDocument(s, wv)
     }
 
     /**
@@ -1705,7 +1717,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         // Never reload a page that plays or shows a fullscreen video (e.g. while it is in picture-in-picture):
         // the mode is applied the next time the tab is shown or the window resized.
         // Nor one with text the user typed, which a reload would lose: it switches on its next navigation.
-        if (s.fullscreenView != null || s.media.playing || s.edited) return
+        // Nor one under a notice, which the reload would take away.
+        if (s.fullscreenView != null || s.media.playing || s.edited || coversPage(s)) return
         val desktop = desktopFor(s, host)
         // A mobile identity is a phone's or a tablet's, by window size: that changes it too.
         if (desktop == s.desktop && (desktop || host.isPhoneSized == s.phoneIdentity)) return
@@ -2172,6 +2185,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 s.compatIdentity = false
                 applyIdentity(view, s, hostFor(s))
             }
+            // What the page before still had to say (an alert nobody saw yet, see answeredUnseen) goes with it.
+            (s.prompt as? PagePrompt.JsDialog)?.decline()
             val media = s.media
             (view.getTag(BRIDGE_TAG) as? JsBridge)?.resetMedia()
             s.resetForNavigation(url)
