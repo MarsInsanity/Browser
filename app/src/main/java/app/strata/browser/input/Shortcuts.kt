@@ -45,7 +45,7 @@ object Shortcuts {
             if (undo != null) { c.notice = null; undo() } else c.reopenClosed()
         },
         Binding("Open Location", KeyEvent.KEYCODE_L) { it.editAddress() },
-        Binding("Command Palette", KeyEvent.KEYCODE_K) { it.paletteText = ""; it.palette = PaletteMode.EDIT },
+        Binding("Command Palette", KeyEvent.KEYCODE_K) { it.clearCovers(); it.paletteText = ""; it.palette = PaletteMode.EDIT },
         Binding("Back", KeyEvent.KEYCODE_LEFT_BRACKET) { it.back() },
         Binding("Forward", KeyEvent.KEYCODE_RIGHT_BRACKET) { it.forward() },
         Binding("Back", KeyEvent.KEYCODE_DPAD_LEFT, ctrl = false, alt = true) { it.back() },

@@ -288,6 +288,9 @@ private fun ContextMenuItems(c: WindowController, session: TabSession, info: Con
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun ReaderOverlay(c: WindowController) {
+    // It belongs to its article's tab: gone when the window shows another (closed, a Space switch).
+    val shown = c.focusedTabId(c.store.state.collectAsState().value)
+    LaunchedEffect(shown, c.reader) { if (c.reader?.tabId != shown) c.reader = null }
     val content = app.strata.browser.ui.components.rememberLast(c.reader) ?: return
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
     var size by remember { mutableStateOf(19) }

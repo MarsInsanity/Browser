@@ -3,6 +3,10 @@ package app.strata.browser
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.view.KeyEvent
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -11,6 +15,8 @@ import app.strata.browser.input.Shortcuts
 import app.strata.browser.model.Space
 import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
+import app.strata.browser.ui.OpenIn
+import app.strata.browser.ui.ReaderContent
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.command.PaletteItem
 import app.strata.browser.ui.command.PaletteSection
@@ -177,5 +183,101 @@ class KeysAndPaletteTest {
         app.unlock(space)
         assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_C, ctrl = true, shift = true)))
         assertEquals("https://secret.test/", clipboard.primaryClip!!.getItemAt(0).text.toString())
+    }
+
+    @Test
+    fun openingOrPickingSomethingPutsAwayWhatCoversIt() {
+        val (c, space) = window("covers")
+        val article = open(space, "https://article.test/", "Article")
+        val other = open(space, "https://other.test/", "Other")
+        fun read() {
+            c.select(article.id)
+            c.palette = null
+            c.reader = ReaderContent(article.id, "Article", null, "<p>Text</p>", null)
+            c.studioSpaceId = space.id
+        }
+        for ((name, e) in listOf(
+            "Ctrl+T" to key(KeyEvent.KEYCODE_T, ctrl = true), "Ctrl+L" to key(KeyEvent.KEYCODE_L, ctrl = true), "Ctrl+K" to key(KeyEvent.KEYCODE_K, ctrl = true),
+        )) {
+            read()
+            assertTrue(Shortcuts.handle(c, e))
+            assertNotNull(name, c.palette)
+            assertNull("$name under the Reader", c.reader)
+            assertNull("$name under the Space editor", c.studioSpaceId)
+        }
+        read()
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_TAB, ctrl = true)))
+        assertEquals(other.id, c.selectedTabId())
+        assertNull(c.reader)
+        // Ctrl+W closes the Reader first, not the article's tab behind it.
+        read()
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_W, ctrl = true)))
+        assertNull(c.reader)
+        assertNotNull(app.store.current.tab(article.id))
+        // A tab picked for the user (after a page closed itself) leaves the Reader alone.
+        read()
+        c.select(article.id, keepTabList = true)
+        assertNotNull(c.reader)
+    }
+}
+
+/** The same in a window on screen, where keys go to views. */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], qualifiers = "w1280dp-h800dp-land-mdpi")
+class KeysAndPaletteWindowTest {
+    @get:Rule val compose = createAndroidComposeRule<BrowserActivity>()
+
+    private val app get() = compose.activity.application as StrataApp
+    private val c get() = compose.activity.controller
+    private val field get() = compose.onNode(hasSetTextAction())
+    private fun typed() = field.fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text
+
+    private fun open(url: String, title: String): String {
+        lateinit var id: String
+        compose.runOnUiThread { id = app.store.openTab(c.currentSpace().id, url, TabKind.TEMP, title = title).id; c.select(id) }
+        compose.waitForIdle()
+        return id
+    }
+
+    /** Presses keys back to back, before the window can draw another frame. */
+    private fun press(vararg events: KeyEvent) = compose.runOnUiThread { events.forEach { compose.activity.dispatchKeyEvent(it) } }
+
+    private fun stroke(code: Int, shift: Boolean = false) =
+        arrayOf(key(code, shift = shift), key(code, shift = shift, action = KeyEvent.ACTION_UP))
+
+    @Test
+    fun aPeekOrReaderDoesntStayOverAnotherPage() {
+        val a = open("https://a.test/", "A")
+        val b = open("https://b.test/", "B")
+        fun peek() {
+            compose.runOnUiThread { c.peekUrl("https://peek.test/", app.engine.session(b)) }
+            compose.waitForIdle()
+            assertNotNull(c.peek)
+        }
+        peek()
+        compose.runOnUiThread { c.select(a) }
+        assertNull("a tab picked with a Peek open", c.peek)
+        compose.waitForIdle()
+        peek()
+        // The palette over a Peek: the address opens in the tab under it, which then shows.
+        compose.runOnUiThread { c.open("https://typed.test/", OpenIn.CURRENT) }
+        assertNull(c.peek)
+        assertEquals("https://typed.test/", app.store.current.tab(a)!!.url)
+        // Opened as a tab, the Peek's own page isn't thrown away.
+        peek()
+        val peeked = c.peek!!.session.tabId
+        compose.runOnUiThread { c.promotePeek() }
+        assertEquals(peeked, c.selectedTabId())
+        assertNotNull(app.engine.peekSession(peeked)?.webView)
+        compose.waitForIdle()
+
+        // The Reader goes with its article's tab, however the window leaves it.
+        compose.runOnUiThread { c.reader = ReaderContent(peeked, "Peek", null, "<p>Text</p>", null) }
+        compose.waitForIdle()
+        assertNotNull(c.reader)
+        compose.runOnUiThread { c.switchSpace(app.store.createSpace("Elsewhere", "E", c.currentSpace().theme).id) }
+        compose.waitForIdle()
+        assertNull(c.reader)
     }
 }
