@@ -1423,7 +1423,7 @@ fun FolderMenu(c: WindowController, folder: Folder, expanded: Boolean, onDismiss
     if (confirmDelete) {
         ConfirmDialog("Delete “${folder.name}”?", "Tabs inside move up a level. Choose Delete Everything to archive them too.",
             confirm = "Keep Tabs", secondary = "Delete Everything",
-            onConfirm = { c.store.deleteFolder(folder.id) }, onSecondary = { c.store.deleteFolder(folder.id, deleteContents = true) },
+            onConfirm = { c.app.deleteFolder(folder.id) }, onSecondary = { c.app.deleteFolder(folder.id, deleteContents = true) },
             onDismiss = { confirmDelete = false; onDismiss() })
     }
 }

@@ -515,4 +515,38 @@ class SidebarGestureTest {
         override fun onElementPicked(session: TabSession, selector: String, host: String) {}
         override fun openLinkFromPage(session: TabSession, url: String, background: Boolean) {}
     }
+
+    @Test
+    fun deletingAFolderWithEverythingInItClosesItsPages() {
+        val c = window("Outside")
+        val space = c.currentSpace()
+        val folder = app.store.createFolder(space.id, "Trip")
+        val nested = app.store.createFolder(space.id, "Hotels", parentId = folder.id)
+        val radio = app.store.openTab(space.id, "https://radio.test/", TabKind.SAVED, title = "Radio", folderId = folder.id)
+        val hotel = app.store.openTab(space.id, "https://hotel.test/", TabKind.SAVED, title = "Hotel", folderId = nested.id)
+        val host = host("folder-window")
+        app.engine.registerHost(host)
+        for (t in listOf(radio, hotel)) {
+            val box = FrameLayout(app)
+            app.engine.attach(t.id, box, host)
+            ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS)
+            if (t == radio) app.engine.session(t.id).media = MediaState(has = true, playing = true)
+            app.engine.detach(t.id, box)
+        }
+        assertTrue(app.engine.isLoaded(radio.id) && app.engine.isLoaded(hotel.id))
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        row("Trip").performMouseInput { rightClick() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete Folder…").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete Everything").performClick()
+        compose.waitForIdle()
+        assertNull(app.store.current.tab(radio.id))
+        assertTrue(app.store.current.folders.none { it.id == folder.id || it.id == nested.id })
+        assertFalse("the radio plays on with no tab", app.engine.isLoaded(radio.id))
+        assertFalse(app.engine.isLoaded(hotel.id))
+        assertNull(app.engine.peekSession(radio.id))
+        app.engine.unregisterHost(host)
+    }
 }
