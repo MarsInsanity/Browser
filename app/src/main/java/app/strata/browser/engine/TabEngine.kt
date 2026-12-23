@@ -1182,21 +1182,25 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val site = identitySite(s.url) ?: return
         val storage = spaceOf(tabId)?.storageId ?: return
         app.history.setSiteSetting(storage, site, SITE_IDENTITY, if (on) IDENTITY_WEBVIEW else null)
-        reloadSiteIdentity(storage, site)
-    }
-
-    /** Applies a site's identity to every tab of the Space showing it, and reloads them. Main thread. */
-    private fun reloadSiteIdentity(storage: String, site: String) {
+        // The site's other tabs in the Space too, but not one that plays or holds typed text.
         for (t in sessions.values.toList()) {
             if (identitySite(t.url) != site || spaceOf(t.tabId)?.storageId != storage) continue
-            val wv = t.webView ?: continue
-            val want = wantsNativeIdentity(t, t.url)
-            if (want == t.nativeIdentity) continue
-            t.nativeIdentity = want
-            applyIdentity(wv, t, hostFor(t))
-            t.challengeSite = null
-            load(t, wv.url?.takeIf { Urls.isHttp(it) } ?: t.url)
+            if (t === s || !holdsWork(t)) reloadWithIdentity(t)
         }
+    }
+
+    /** A reload would cut off what plays or lose what the user typed: the tab switches when it next loads a page. */
+    private fun holdsWork(s: TabSession): Boolean = s.media.playing || s.edited
+
+    /** Applies the identity a tab's site is set to, and reloads the tab in it. Main thread. */
+    private fun reloadWithIdentity(s: TabSession) {
+        val wv = s.webView ?: return
+        val want = wantsNativeIdentity(s, s.url)
+        if (want == s.nativeIdentity) return
+        s.nativeIdentity = want
+        applyIdentity(wv, s, hostFor(s))
+        s.challengeSite = null
+        load(s, wv.url?.takeIf { Urls.isHttp(it) } ?: s.url)
     }
 
     /**
@@ -1205,6 +1209,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      * minutes after a solve, the Chrome identity didn't add up for it (often because the site's
      * service worker sends its requests with WebView's own user agent, which no setting changes).
      * The site then gets WebView's own identity, which is consistent everywhere, and the tab reloads.
+     * The site's other tabs are left as they are: they switch when they next load a page.
      */
     private fun noteChallenge(s: TabSession, url: String) {
         if (!isChallengeScript(url)) return
@@ -1222,7 +1227,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val storage = spaceOf(s.tabId)?.storageId ?: return@post
             Log.i(TAG, "Challenged again by $site: using WebView's own identity there")
             app.history.setSiteSetting(storage, site, SITE_IDENTITY, IDENTITY_WEBVIEW)
-            reloadSiteIdentity(storage, site)
+            // A service worker's challenge is noted for every tab of the site.
+            if (!holdsWork(s)) reloadWithIdentity(s)
         }
     }
 
