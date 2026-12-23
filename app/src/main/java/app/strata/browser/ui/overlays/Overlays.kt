@@ -146,9 +146,9 @@ fun PeekOverlay(c: WindowController) {
                             // With the Peek's Space profile (its sign-ins), from the page the link was on.
                             MenuEntry("Download Linked File", Icons.Rounded.Download) {
                                 menu = false
-                                c.app.downloads.start(
-                                    url, peek.session.webView?.settings?.userAgentString, null, null, app.strata.browser.engine.Profiles.cookieManager(space),
-                                    peek.sourceTabId?.let { c.engine.peekSession(it)?.url }, space.storageId, peek.sourceTabId,
+                                c.downloadPicked(
+                                    url, space, peek.session.webView?.settings?.userAgentString,
+                                    peek.sourceTabId?.let { c.engine.peekSession(it)?.url }, peek.sourceTabId,
                                 )
                             }
                         }
@@ -225,14 +225,14 @@ private fun ContextMenuItems(c: WindowController, session: TabSession, info: Con
         MenuEntry("Copy Link as Markdown", Icons.Rounded.Code, onClick = done { c.copy(Urls.markdownLink(info.linkTitle ?: "", link), "Copied as Markdown") })
         MenuEntry("Share Link…", Icons.Rounded.Share, onClick = done { c.share(link, info.linkTitle) })
         MenuEntry("Download Linked File", Icons.Rounded.Download, onClick = done {
-            c.app.downloads.start(link, session.webView?.settings?.userAgentString, null, null, app.strata.browser.engine.Profiles.cookieManager(space), session.url, space.storageId, session.tabId)
+            c.downloadPicked(link, space, session.webView?.settings?.userAgentString, session.url, session.tabId)
         })
     }
     if (image != null) {
         if (link != null) HorizontalDivider()
         MenuEntry("Open Image in New Tab", Icons.Rounded.Image, onClick = done { c.openNew(image, space, select = true, opener = tabId) })
         MenuEntry("Save Image", Icons.Rounded.SaveAlt, onClick = done {
-            c.app.downloads.start(image, session.webView?.settings?.userAgentString, null, null, app.strata.browser.engine.Profiles.cookieManager(space), session.url, space.storageId, session.tabId)
+            c.downloadPicked(image, space, session.webView?.settings?.userAgentString, session.url, session.tabId, image = true)
         })
         if (image.startsWith("http")) {
             MenuEntry("Copy Image Address", Icons.Rounded.Link, onClick = done { c.copy(image, "Image address copied") })

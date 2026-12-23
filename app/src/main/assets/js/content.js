@@ -88,19 +88,37 @@
   // ---- Blob downloads --------------------------------------------------------------------------
   // WebView reports a blob: download after the click, and the browser reads the blob then: pages
   // that revoke the URL right after clicking (a.click(); URL.revokeObjectURL(u)) keep it readable
-  // for a minute. The file name the page gave (<a download>) is kept for the browser too.
+  // for a minute. The file name the page gave (<a download>) is kept for the browser too, and so are
+  // the blobs themselves: a page whose security policy doesn't allow connecting to blob: can't fetch them.
   try {
     const names = new Map();
+    const blobs = new Map();
     const remember = (a) => {
       try {
-        if (!a || !a.hasAttribute || !a.hasAttribute('download') || !/^(blob|data):/.test(a.href)) return;
-        names.set(a.href, String(a.download || '').slice(0, 200));
-        if (names.size > 50) names.delete(names.keys().next().value);
+        if (!a || !a.hasAttribute || !a.hasAttribute('download')) return;
+        const u = a.href, name = String(a.download || '').slice(0, 200);
+        if (/^blob:/.test(u)) {
+          names.set(u, name);
+          if (names.size > 50) names.delete(names.keys().next().value);
+        } else if (name && (/^data:/.test(u) || a.origin === location.origin)) {
+          // Told to the browser now; another site's link can't name the file. (A data: address can be
+          // megabytes long: its length and ends are enough. JsBridge.downloadNameFor does the same.)
+          B.downloadName(u.length > 500 ? u.length + u.slice(0, 250) + u.slice(-250) : u, name);
+        }
       } catch (e) {}
     };
     onUse.push(() => {
+      const create = URL.createObjectURL;
+      URL.createObjectURL = new Proxy(create, { apply: (t, self, args) => {
+        const u = Reflect.apply(t, self, args);
+        if (args[0] instanceof Blob) {
+          blobs.set(u, args[0]);
+          if (blobs.size > 50) blobs.delete(blobs.keys().next().value);
+        }
+        return u;
+      } });
       const revoke = URL.revokeObjectURL;
-      URL.revokeObjectURL = new Proxy(revoke, { apply: (t, self, args) => { setTimeout(() => { try { Reflect.apply(t, self, args); } catch (e) {} }, 60000); } });
+      URL.revokeObjectURL = new Proxy(revoke, { apply: (t, self, args) => { setTimeout(() => { try { Reflect.apply(t, self, args); blobs.delete(String(args[0])); } catch (e) {} }, 60000); } });
       // click() lives on HTMLElement.prototype: replaced there, so nothing new appears on anchors.
       // An anchor that was never added to the page (a.click() on a new element) reaches no listener.
       const click = HTMLElement.prototype.click;
@@ -108,6 +126,7 @@
     });
     document.addEventListener('click', (e) => { remember(e.target && e.target.closest ? e.target.closest('a[download]') : null); }, true);
     Object.defineProperty(window, '__BRIDGE__dlname', { value: (u) => names.get(u) || '' });
+    Object.defineProperty(window, '__BRIDGE__blobof', { value: (u) => blobs.get(u) || null });
   } catch (e) {}
 
   // ---- Right click (mouse / two-finger trackpad click) ---------------------------------------
@@ -936,11 +955,11 @@
     const meta = document.querySelector('meta[name="theme-color"]:not([media]), meta[name="theme-color"]');
     let best = null, bestSize = -1;
     for (const l of document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"], link[rel="shortcut icon"]')) {
-      if (!l.href) continue;
+      // Android can't draw an SVG: the next best icon, or the one WebView reports.
+      if (!l.href || l.type === 'image/svg+xml' || /\.svg([?#]|$)/i.test(l.href)) continue;
       let size = l.rel.includes('apple-touch') ? 180 : 16;
       const s = (l.getAttribute('sizes') || '').split(/\s+/)[0];
       if (s === 'any') size = 512; else if (/^\d+x\d+$/i.test(s)) size = parseInt(s, 10);
-      if (l.type === 'image/svg+xml') size = Math.max(size, 256);
       if (size > bestSize && size <= 512) { best = l.href; bestSize = size; }
     }
     const desc = document.querySelector('meta[name="description"], meta[property="og:description"]');

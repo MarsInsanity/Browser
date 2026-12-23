@@ -125,7 +125,7 @@ fun DeleteSpaceDialog(app: app.strata.browser.StrataApp, space: app.strata.brows
         buildString {
             append(when (tabs) { 0 -> "Everything in it"; 1 -> "Its tab, pins and folders"; else -> "Its $tabs tabs, pins and folders" })
             append(" will be removed")
-            append(if (shared) ". Its history and website data stay, because a Sub-Space shares them." else ", along with its history, Archive, cookies and website data.")
+            append(if (shared) ", along with its Archive. Its history and website data stay, because a Sub-Space shares them." else ", along with its history, Archive, cookies and website data.")
             append(" This can't be undone.")
         },
         confirm = "Delete Space", danger = true,

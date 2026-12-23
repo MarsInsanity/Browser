@@ -40,6 +40,7 @@ class Favicons(context: Context) {
         }.build()
     }
     private val inflight = ConcurrentHashMap.newKeySet<String>()
+    private val seenIcons = ConcurrentHashMap.newKeySet<String>()
     /** Unit tests set this (app/build.gradle.kts): screenshots must not depend on live sites. */
     private val offline = System.getProperty("strata.offline") == "true"
 
@@ -126,7 +127,7 @@ class Favicons(context: Context) {
         val host = Urls.host(url) ?: return
         val current = sizes[host] ?: get(url)?.width ?: 0
         if (bitmap.width < current) return
-        val scaled = if (bitmap.width > 192) Bitmap.createScaledBitmap(bitmap, 192, (192 * bitmap.height / bitmap.width.coerceAtLeast(1)).coerceAtLeast(1), true) else bitmap
+        val scaled = if (bitmap.width > KEPT_SIZE) Bitmap.createScaledBitmap(bitmap, KEPT_SIZE, (KEPT_SIZE * bitmap.height / bitmap.width.coerceAtLeast(1)).coerceAtLeast(1), true) else bitmap
         memory.put(host, scaled)
         sizes[host] = scaled.width
         accents.remove(host)
@@ -139,18 +140,26 @@ class Favicons(context: Context) {
     /** Downloads a high-resolution icon advertised by the page if it beats what we have. */
     fun fetchHighRes(pageUrl: String, iconUrl: String, declaredSize: Int, persist: Boolean, onDone: () -> Unit) {
         val host = Urls.host(pageUrl) ?: return
-        if ((sizes[host] ?: 0) >= declaredSize.coerceAtLeast(32) || !inflight.add(host)) return
+        // An icon declared larger than what is kept is as good as it gets at that size.
+        if ((sizes[host] ?: 0) >= declaredSize.coerceIn(32, KEPT_SIZE)) return
+        // What an address holds is seen once per run: one that is smaller than declared, or no picture
+        // Android can read, isn't fetched again with every page.
+        val icon = "$host $persist $iconUrl"
+        if (icon in seenIcons || !inflight.add(icon)) return
         io.execute {
             try {
                 client.newCall(Request.Builder().url(iconUrl).build()).execute().use { resp ->
                     if (!resp.isSuccessful) return@use
-                    val bytes = readCapped(resp.body) ?: return@use
+                    val bytes = readCapped(resp.body)
+                    if (seenIcons.size >= MAX_SEEN) seenIcons.clear()
+                    seenIcons.add(icon)
+                    bytes ?: return@use
                     val bmp = decodeIcon(bytes) ?: return@use
                     android.os.Handler(android.os.Looper.getMainLooper()).post { put(pageUrl, bmp, persist); onDone() }
                 }
             } catch (_: Throwable) {
             } finally {
-                inflight.remove(host)
+                inflight.remove(icon)
             }
         }
     }
@@ -159,11 +168,16 @@ class Favicons(context: Context) {
         memory.evictAll()
         sizes.clear()
         accents.clear()
+        seenIcons.clear()
         dir.listFiles()?.forEach { it.delete() }
         version.intValue++
     }
 
     companion object {
+        /** Icons are kept at this width at most. */
+        private const val KEPT_SIZE = 192
+        private const val MAX_SEEN = 1000
+
         /** Far beyond any real icon; the page names the address, so a huge or endless response is never read whole. */
         internal const val MAX_ICON_BYTES = 1L shl 20
 

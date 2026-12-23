@@ -212,7 +212,8 @@ fun PageSlot(c: WindowController, tabId: String, focused: Boolean, modifier: Mod
             enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 600f)) { -it } + fadeIn(),
             exit = slideOutVertically(tween(160)) { -it } + fadeOut(tween(140)),
         ) { FindBar(c, tabId, Modifier) }
-        if (focused) session.prompt?.let { PagePromptDialog(it) }
+        // A dialog from the split's other page too: until it's answered, no page of the Space goes on.
+        session.prompt?.let { if (focused || it is app.strata.browser.engine.PagePrompt.JsDialog) PagePromptDialog(it) }
         if (session.loading && c.compact) {
             Box(Modifier.align(Alignment.TopStart).fillMaxWidth(session.progress / 100f).height(2.dp).background(LocalSpaceColors.current.accent))
         }

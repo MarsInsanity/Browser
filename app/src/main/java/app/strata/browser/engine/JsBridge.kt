@@ -212,11 +212,25 @@ class JsBridge(
         main.post { events.onElementPicked(session, selector, site) }
     }
 
+    /** Names the page gave the files its links download (<a download="…">), by [nameKey]: the latest 50. */
+    private val downloadNames = object : LinkedHashMap<String, String>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>) = size > 50
+    }
+
+    /** The user picked a link that names its file. Only ever used for that address, if it downloads. */
+    @JavascriptInterface
+    fun downloadName(key: String?, name: String?) {
+        if (key == null || key.length > MAX_URL || name.isNullOrBlank()) return
+        synchronized(downloadNames) { downloadNames[key] = safeFileName(name) }
+    }
+
+    /** The name a link in this page gave the file at [url]. */
+    fun downloadNameFor(url: String): String? = synchronized(downloadNames) { downloadNames[nameKey(url)] }
+
     @JavascriptInterface
     fun blob(nonce: String?, base64: String?, mime: String?, fileName: String?) {
         if (nonce == null || base64 == null || !blobNonces.remove(nonce)) return
-        // The page names the file (<a download>): never a path.
-        val name = fileName.orEmpty().replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim().take(120).ifBlank { "download" }
+        val name = safeFileName(fileName.orEmpty())
         main.post { events.onBlobDownloaded(session, base64, mime ?: "application/octet-stream", name) }
     }
 
@@ -239,6 +253,13 @@ class JsBridge(
         /** A CSS selector Block Element may store as `host##selector`. */
         internal fun isPlainSelector(selector: String): Boolean =
             selector.isNotBlank() && selector.length <= 1000 && !FILTER_SYNTAX.containsMatchIn(selector)
+        /** The page names the file (<a download>): never a path. */
+        private fun safeFileName(name: String): String =
+            name.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim().take(120).let { n -> if (n.all { it == '.' }) "download" else n }
+
+        /** What content.js sends for an address: a data: one can be megabytes long. */
+        internal fun nameKey(url: String): String = if (url.length > 500) "${url.length}${url.take(250)}${url.takeLast(250)}" else url
+
         private val random = SecureRandom()
 
         /** Random identifier used for the bridge name and nonces. */

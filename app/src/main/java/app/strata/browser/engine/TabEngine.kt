@@ -110,8 +110,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private val sessions = HashMap<String, TabSession>()
     private val hosts = LinkedHashMap<String, WindowHost>()
     private val loadedOrder = LinkedHashSet<String>()
+    /** Unloaded tabs' back/forward history: private tabs', and others' until it is on disk ([storeState]). */
     private val savedStates = HashMap<String, Bundle>()
     private val stateDir = File(app.filesDir, "tabstate").apply { mkdirs() }
+    private val stateIo by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    /** Each tab's latest write, and the size and hash of what its file holds. Guarded by [stateWrites]. */
+    private val stateWrites = HashMap<String, Any>()
+    private val stateOnDisk = HashMap<String, Long>()
+    private val stateSavesDue = HashSet<String>()
 
     private val docStartSupported by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }
     private val navListenerSupported by lazy { runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER) }.getOrDefault(false) }
@@ -220,6 +226,16 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         s.hostWindowId?.let { hosts[it] }?.let { return it }
         val context = (s.webView?.context as? MutableContextWrapper)?.baseContext
         return hosts.values.lastOrNull { it.activityContext === context } ?: hosts.values.lastOrNull()
+    }
+
+    /** On screen in a window, or about to be: a tab a window has selected, before it is drawn. */
+    private fun isShown(s: TabSession): Boolean {
+        if (s.hostWindowId != null || peekSpaces.containsKey(s.tabId)) return true
+        val st = app.store.current
+        return st.windows.any { w ->
+            val selected = w.selectedTabs[w.spaceId]
+            w.id in hosts && selected != null && (selected == s.tabId || st.split(st.tab(selected)?.splitGroupId)?.tabIds?.contains(s.tabId) == true)
+        }
     }
 
     private fun spaceOf(tabId: String): Space? {
@@ -430,20 +446,23 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         loadedOrder.add(tabId)
     }
 
+    /** Loaded tabs nobody sees or hears, the ones used longest ago first. */
+    private fun hiddenTabs(): List<String> = loadedOrder.filter { id ->
+        val s = sessions[id] ?: return@filter false
+        val tab = app.store.current.tab(id)
+        s.hostWindowId == null && !playsAudibly(s) && s.fullscreenView == null && tab?.keepLoaded != true && tab != null
+    }
+
+    private fun memoryInfo() = ActivityManager.MemoryInfo().also { app.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
+
     private fun enforceLimit() {
-        val limit = maxLive
-        if (loadedOrder.size <= limit) return
-        val candidates = loadedOrder.filter { id ->
-            val s = sessions[id] ?: return@filter false
-            val tab = app.store.current.tab(id)
-            s.hostWindowId == null && !playsAudibly(s) && s.fullscreenView == null && tab?.keepLoaded != true && tab != null
-        }
-        var excess = loadedOrder.size - limit
-        for (id in candidates) {
-            if (excess <= 0) break
-            unload(id)
-            excess--
-        }
+        val excess = loadedOrder.size - maxLive
+        // Android 14 and later don't tell an app in front that memory runs low (TRIM_MEMORY_RUNNING_LOW):
+        // looked up whenever a page is shown. The tab just left stays, being the one used last.
+        val low = memoryInfo().lowMemory
+        if (excess <= 0 && !low) return
+        val hidden = hiddenTabs()
+        hidden.take(maxOf(excess, if (low) hidden.size / 2 else 0)).forEach { unload(it) }
     }
 
     // ---- Creating -------------------------------------------------------------------------
@@ -526,15 +545,35 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }, 40)
     }
 
+    /** The settings pages follow that a tab can change without loading again (see [refreshPageSettings]). */
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun applyPageSettings(wv: BrowserWebView, isPrivate: Boolean, cookies: CookieManager) {
+        val prefs = app.settings.current
+        wv.settings.javaScriptEnabled = prefs.javascript
+        wv.settings.mediaPlaybackRequiresUserGesture = !prefs.autoplay
+        wv.settings.safeBrowsingEnabled = prefs.safeBrowsing
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            runCatching { WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, prefs.forceDarkPages) }
+        }
+        cookies.setAcceptThirdPartyCookies(wv, prefs.thirdPartyCookies && !isPrivate)
+        wv.swipeEnabled = prefs.trackpadSwipeNavigation
+    }
+
+    /** One of them changed in Settings: tabs already open follow, instead of only ones opened later. */
+    fun refreshPageSettings() {
+        for (s in sessions.values.toList()) {
+            val wv = s.webView ?: continue
+            val space = spaceOf(s.tabId) ?: continue
+            applyPageSettings(wv, space.isPrivate, Profiles.cookieManager(space))
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface", "RequiresFeature")
     private fun configure(wv: BrowserWebView, s: TabSession, space: Space?, host: WindowHost?) {
         UserAgents.init(app) // never apply the identity before the versions are known
-        val prefs = app.settings.current
         val isPrivate = space?.isPrivate == true
         with(wv.settings) {
-            javaScriptEnabled = prefs.javascript
             domStorageEnabled = true
-            mediaPlaybackRequiresUserGesture = !prefs.autoplay
             loadWithOverviewMode = true
             useWideViewPort = true
             setSupportZoom(true)
@@ -549,7 +588,6 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             setGeolocationEnabled(true)
             textZoom = 100
-            safeBrowsingEnabled = prefs.safeBrowsing
             cacheMode = if (isPrivate) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
         }
         // Sign-in forms are filled by the system autofill service (Bitwarden, …); passkeys go through
@@ -557,9 +595,6 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
             runCatching { WebSettingsCompat.setWebAuthenticationSupport(wv.settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER) }
-        }
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            runCatching { WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, prefs.forceDarkPages) }
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) {
             runCatching { WebSettingsCompat.setBackForwardCacheEnabled(wv.settings, true) }
@@ -585,7 +620,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
         val cookies = space?.let { Profiles.cookieManager(it) } ?: CookieManager.getInstance()
         cookies.setAcceptCookie(true)
-        cookies.setAcceptThirdPartyCookies(wv, prefs.thirdPartyCookies && !isPrivate)
+        applyPageSettings(wv, isPrivate, cookies)
 
         s.desktop = desktopFor(s, host)
         s.nativeIdentity = Urls.isHttp(s.url) && wantsNativeIdentity(s, s.url)
@@ -595,7 +630,6 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.isFocusableInTouchMode = true
         wv.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         wv.setBackgroundColor(android.graphics.Color.WHITE)
-        wv.swipeEnabled = prefs.trackpadSwipeNavigation
         wv.incognito = isPrivate
 
         val bridge = JsBridge(s, app.blocker, levelFor = { url -> levelFor(s.tabId, url) }, zoomFor = { url -> siteZoom(s, url) }, events = bridgeEvents,
@@ -634,14 +668,16 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.upgradedFrom = null // it answered over HTTPS (watchUpgrade)
             // A new tab opened just for a download would stay empty: it goes, and the download is its opener's.
             val from = handOffFreshPopup(s) ?: s
-            val start = {
+            val save: () -> Unit = {
                 if (url.startsWith("blob:")) {
                     downloadBlob(from, url, contentDisposition, mimetype)
                 } else {
-                    val sp = spaceOf(s.tabId)
-                    app.downloads.start(url, userAgent, contentDisposition, mimetype, cookies, from.url, sp?.storageId, from.tabId)
+                    // (A pop-up opened for the download is gone by the time a prompt is answered.)
+                    val sp = spaceOf(from.tabId)
+                    app.downloads.start(url, userAgent, contentDisposition, mimetype, cookies, from.url, sp?.storageId, from.tabId, bridgeOf(from.webView)?.downloadNameFor(url))
                 }
             }
+            val start = { withDownloadPermission(hostFor(from), save) }
             // Automatic downloads: a page's first download goes through, and so do tapped ones; a page
             // starting more by itself (download loops, .apk spam) asks first.
             val site = Urls.host(from.url)
@@ -687,6 +723,18 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         // Not from inside the WebView's own callback.
         main.post { if (hostFor(s)?.onPageClosedItself(s.tabId) != true) app.closeTab(s.tabId) }
         return session(openerId)
+    }
+
+    /**
+     * Android 9 and older let an app save to the shared Downloads folder only with the storage permission: asked for
+     * with the first download. Newer versions need none (and would refuse it).
+     */
+    fun withDownloadPermission(host: WindowHost?, save: () -> Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= 29 || host == null) return save()
+        host.requestAndroidPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)) { ok ->
+            if (ok) save()
+            else android.widget.Toast.makeText(app, "Strata needs storage access to save downloads", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     private val blobIo by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
@@ -778,7 +826,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
         override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {
             // Decoding and writing a large file would freeze the browser: in the background.
-            blobIo.execute { runCatching { app.downloads.saveBytes(Base64.decode(base64, Base64.DEFAULT), fileName, mime, session.tabId) } }
+            val storageId = spaceOf(session.tabId)?.storageId
+            blobIo.execute { runCatching { app.downloads.saveBytes(Base64.decode(base64, Base64.DEFAULT), fileName, mime, session.tabId, storageId) } }
         }
 
         override fun onBlobFailed(session: TabSession, tooLarge: Boolean) {
@@ -1684,24 +1733,25 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     fun unload(tabId: String) {
         val s = sessions[tabId] ?: return
         val wv = s.webView ?: return
+        // Its address is what this page shows, so that the two agree when it is shown again.
+        syncFromPage(s, wv)
         saveState(tabId, wv)
         destroyWebView(s)
+        storeState(tabId)
     }
 
     /** Unloads a tab and forgets its back/forward history: shown again, it starts from its address. */
     fun unloadAndForget(tabId: String) {
         unload(tabId)
-        savedStates.remove(tabId)
+        forgetState(tabId)
         snapshots.remove(tabId)
-        File(stateDir, "$tabId.bin").delete()
     }
 
     fun close(tabId: String) {
         forgetNowPlaying(tabId)
         snapshots.remove(tabId)
         // Also for a tab not loaded since the last start: its history from then is still on disk.
-        savedStates.remove(tabId)
-        File(stateDir, "$tabId.bin").delete()
+        forgetState(tabId)
         val s = sessions.remove(tabId) ?: return
         destroyWebView(s)
         peekSpaces.remove(tabId)
@@ -1713,8 +1763,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      * loads it again, fresh.
      */
     fun resetToHome(tabId: String) {
-        savedStates.remove(tabId)
-        File(stateDir, "$tabId.bin").delete()
+        forgetState(tabId)
         snapshots.remove(tabId)
         val s = sessions[tabId] ?: return
         s.error = null
@@ -1756,17 +1805,83 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     fun isLoaded(tabId: String) = sessions[tabId]?.webView != null
 
     private fun saveState(tabId: String, wv: WebView) {
-        val bundle = Bundle()
-        val ok = runCatching {
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.SAVE_STATE)) {
-                WebViewCompat.saveState(wv, bundle, 512 * 1024, true)
-                true
-            } else {
-                wv.saveState(bundle) != null
-            }
-        }.getOrDefault(false)
-        if (ok) savedStates[tabId] = bundle
+        stateOf(wv, 512 * 1024, forward = true)?.let { savedStates[tabId] = it }
     }
+
+    /** A page's back/forward history, or null when it has none yet: an empty state never replaces a good one. */
+    private fun stateOf(wv: WebView, maxBytes: Int, forward: Boolean): Bundle? = runCatching {
+        Bundle().also { b ->
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.SAVE_STATE)) WebViewCompat.saveState(wv, b, maxBytes, forward) else wv.saveState(b)
+        }
+    }.getOrNull()?.takeIf { !it.isEmpty }
+
+    /** A listed tab outside private browsing: its history may be written. */
+    private fun keepsStateOnDisk(tabId: String): Boolean =
+        app.store.current.let { st -> st.space(st.tab(tabId)?.spaceId)?.isPrivate == false }
+
+    /** An unloaded tab's history goes to disk, and out of memory once it is there. */
+    private fun storeState(tabId: String) {
+        val bundle = savedStates[tabId] ?: return
+        if (keepsStateOnDisk(tabId)) writeState(tabId, bundle) { if (savedStates[tabId] === bundle) savedStates.remove(tabId) }
+    }
+
+    /** Writes a tab's history in the background, unless its file holds just that; then [done] runs on the main thread. */
+    private fun writeState(tabId: String, bundle: Bundle, done: () -> Unit = {}) {
+        val p = Parcel.obtain()
+        val bytes = try {
+            p.writeBundle(bundle)
+            p.marshall()
+        } catch (t: Throwable) {
+            return
+        } finally {
+            p.recycle()
+        }
+        val write = Any()
+        synchronized(stateWrites) { stateWrites[tabId] = write }
+        stateIo.execute {
+            val file = File(stateDir, "$tabId.bin")
+            val print = (bytes.size.toLong() shl 32) or (bytes.contentHashCode().toLong() and 0xffffffffL)
+            val unchanged = synchronized(stateWrites) { stateOnDisk[tabId] == print } && file.exists()
+            val part = File(stateDir, "$tabId.tmp")
+            val written = unchanged || runCatching {
+                part.writeBytes(bytes)
+                // Whole or not at all, and not for a tab closed (or written anew) since.
+                synchronized(stateWrites) {
+                    (stateWrites[tabId] === write && part.renameTo(file)).also { if (it) stateOnDisk[tabId] = print }
+                }
+            }.getOrDefault(false)
+            part.delete()
+            if (written) main.post(done)
+        }
+    }
+
+    /** Forgets a tab's back/forward history: in memory, on disk and on its way there. */
+    private fun forgetState(tabId: String) {
+        savedStates.remove(tabId)
+        synchronized(stateWrites) {
+            stateWrites.remove(tabId)
+            stateOnDisk.remove(tabId)
+            File(stateDir, "$tabId.bin").delete()
+        }
+    }
+
+    /** The page went on: its history is on disk a few seconds later, as Android may end Strata without a word. */
+    private fun saveStateSoon(s: TabSession) {
+        if (!keepsStateOnDisk(s.tabId) || !stateSavesDue.add(s.tabId)) return
+        main.postDelayed({
+            stateSavesDue.remove(s.tabId)
+            if (sessions[s.tabId] === s) persistState(s)
+        }, STATE_SAVE_MS)
+    }
+
+    private fun persistState(s: TabSession) {
+        if (!keepsStateOnDisk(s.tabId)) return
+        val wv = s.webView ?: return storeState(s.tabId)
+        stateOf(wv, 256 * 1024, forward = false)?.let { writeState(s.tabId, it) }
+    }
+
+    /** Blocks until the histories handed over so far are on disk. */
+    internal fun awaitStateWrites() { stateIo.submit {}.get() }
 
     private fun restoreState(tabId: String): Bundle? {
         savedStates.remove(tabId)?.let { return it }
@@ -1787,30 +1902,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     /** Persists navigation state of loaded tabs so a cold start restores back/forward history. */
     fun persistStates() {
-        val private = app.store.current.spaces.filter { it.isPrivate }.map { it.id }.toSet()
-        for ((id, s) in sessions) {
-            val tab = app.store.current.tab(id) ?: continue
-            if (tab.spaceId in private) continue
-            val wv = s.webView
-            val bundle = if (wv != null) Bundle().also { b ->
-                runCatching {
-                    if (WebViewFeature.isFeatureSupported(WebViewFeature.SAVE_STATE)) WebViewCompat.saveState(wv, b, 256 * 1024, false) else wv.saveState(b)
-                }
-            } else savedStates[id]
-            bundle ?: continue
-            runCatching {
-                val p = Parcel.obtain()
-                try {
-                    p.writeBundle(bundle)
-                    File(stateDir, "$id.bin").writeBytes(p.marshall())
-                } finally {
-                    p.recycle()
-                }
-            }
-        }
-        // Drop state for tabs that no longer exist.
+        sessions.values.forEach { persistState(it) }
+        // Drop state for tabs that no longer exist, and what a write cut short left.
         val live = app.store.current.tabs.map { it.id }.toSet()
-        stateDir.listFiles()?.forEach { if (it.nameWithoutExtension !in live) it.delete() }
+        stateIo.execute { stateDir.listFiles()?.forEach { if (it.nameWithoutExtension !in live || it.extension == "tmp") it.delete() } }
     }
 
     // ---- Peek -----------------------------------------------------------------------------
@@ -2098,6 +2193,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.pageUrlForBlocking = url
             updateBackForward(s, view)
             app.store.updateTab(s.tabId) { it.copy(url = url) }
+            saveStateSoon(s)
             val space = spaceOf(s.tabId)
             val blocked = (s.error as? PageError.Blocked)?.url == url
             // An error page has a place in the back/forward list, but it isn't a visit.
@@ -2222,7 +2318,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val visible = s.hostWindowId != null
             saveState(s.tabId, view)
             destroyWebView(s)
-            s.error = PageError.Crashed(outOfMemory = !detail.didCrash())
+            storeState(s.tabId)
+            // A hidden page Android took back for memory just loads again when it is shown, like any unloaded tab.
+            if (visible || detail.didCrash()) s.error = PageError.Crashed(outOfMemory = !detail.didCrash())
             // A page killed for memory comes back once on its own; a page that crashes waits for Reload.
             val now = SystemClock.uptimeMillis()
             val recent = now - s.lastCrashAt < 60_000
@@ -2356,10 +2454,27 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             return true
         }
 
+        /**
+         * A dialog of a page no window shows is answered at once: alert() goes on, a question is a no.
+         * The page waits for the answer, and with it every tab of its Space (they share a process).
+         */
+        private fun answeredUnseen(result: JsResult, alert: Boolean = false): Boolean {
+            if (isShown(s)) return false
+            if (alert) result.confirm() else result.cancel()
+            return true
+        }
+
         /** From a page's second dialog on, the dialog offers to stop more (pages that loop alert()). */
         private fun stopOffer(): (() -> Unit)? = if (s.jsDialogs > 1) ({ s.dialogsSuppressed = true }) else null
 
         override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
+            if (answeredUnseen(result, alert = true)) {
+                // What it said waits for the user instead.
+                if (s.prompt == null && !s.dialogsSuppressed) {
+                    s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.ALERT, Urls.displayHost(url), message, null) { _, _ -> s.prompt = null }
+                }
+                return true
+            }
             if (dialogsStopped(result)) return true
             s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.ALERT, Urls.displayHost(url), message, null, stopOffer()) { _, _ ->
                 s.prompt = null; result.confirm()
@@ -2368,7 +2483,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
-            if (dialogsStopped(result)) return true
+            if (answeredUnseen(result) || dialogsStopped(result)) return true
             s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.CONFIRM, Urls.displayHost(url), message, null, stopOffer()) { ok, _ ->
                 s.prompt = null; if (ok) result.confirm() else result.cancel()
             }
@@ -2376,7 +2491,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String?, result: JsPromptResult): Boolean {
-            if (dialogsStopped(result)) return true
+            if (answeredUnseen(result) || dialogsStopped(result)) return true
             s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.PROMPT, Urls.displayHost(url), message, defaultValue, stopOffer()) { ok, text ->
                 s.prompt = null; if (ok) result.confirm(text ?: "") else result.cancel()
             }
@@ -2384,7 +2499,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onJsBeforeUnload(view: WebView, url: String, message: String, result: JsResult): Boolean {
-            if (dialogsStopped(result, leave = true)) return true
+            if (answeredUnseen(result) || dialogsStopped(result, leave = true)) return true
             s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.BEFORE_UNLOAD, Urls.displayHost(url), message, null, stopOffer()) { ok, _ ->
                 s.prompt = null; if (ok) result.confirm() else result.cancel()
             }
@@ -2496,7 +2611,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     /**
      * Reads a blob: download in the page and saves it. The page's own file name (<a download>, kept
-     * by content.js) wins over one guessed from the blob's UUID; failures say so instead of
+     * by content.js) wins over one guessed from the blob's UUID. The blob itself comes from content.js
+     * too: fetching its address is refused by pages with a strict connect-src. Failures say so instead of
      * vanishing, and blobs too large to pass through the bridge are refused with a message.
      */
     private fun downloadBlob(s: TabSession, url: String, contentDisposition: String?, mime: String?) {
@@ -2510,7 +2626,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val b = "window[${q(bridge.name)}]"
         val js = """
             (function(){const n=${q(nonce)},u=${q(url)};const f=window[${q(bridge.name + "dlname")}];const named=(f&&f(u))||'';
-            fetch(u).then(r=>r.blob()).then(b=>{if(b.size>$MAX_BLOB_BYTES){$b.blobFailed(n,'large');return;}const fr=new FileReader();
+            const g=window[${q(bridge.name + "blobof")}];
+            Promise.resolve((g&&g(u))||fetch(u).then(r=>r.blob())).then(b=>{if(b.size>$MAX_BLOB_BYTES){$b.blobFailed(n,'large');return;}const fr=new FileReader();
             fr.onloadend=()=>{if(fr.error){$b.blobFailed(n,'');return;}const d=String(fr.result);$b.blob(n,d.substring(d.indexOf(',')+1),b.type||${q(mime ?: "")},named||${q(name)});};
             fr.readAsDataURL(b);}).catch(()=>$b.blobFailed(n,''));})();
         """.trimIndent()
@@ -2539,15 +2656,22 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     // ---- Memory -------------------------------------------------------------------------
 
     override fun onTrimMemory(level: Int) {
-        val hidden = loadedOrder.filter { id ->
-            val s = sessions[id]
-            s != null && s.hostWindowId == null && !playsAudibly(s) && app.store.current.tab(id)?.keepLoaded != true
-        }
+        val hidden = hiddenTabs()
         if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) snapshots.clear()
         when {
             level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> hidden.forEach { unload(it) }
             level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> hidden.take(hidden.size / 2 + 1).forEach { unload(it) }
-            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> persistStates()
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
+                // Since Android 14 the only word an app in the background gets, on nearly every trip away and
+                // however short memory is. Only when it is short do the tabs used longest ago go: before
+                // Android closes all of Strata instead, private tabs with it.
+                val memory = memoryInfo()
+                if (memory.lowMemory || memory.availMem < 2 * memory.threshold) {
+                    snapshots.clear()
+                    hidden.take((hidden.size + 1) / 2).forEach { unload(it) }
+                }
+                persistStates()
+            }
         }
     }
 
@@ -2558,6 +2682,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     companion object {
         private const val MAX_SNAPSHOTS = 6
+        private const val STATE_SAVE_MS = 3000L
         /** A mobile-site address with the mobile host label removed (en.m.wikipedia.org → en.wikipedia.org). */
         fun desktopAddress(url: String): String {
             val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return url

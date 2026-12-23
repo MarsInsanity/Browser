@@ -24,6 +24,13 @@ import app.strata.browser.model.newId
 import app.strata.browser.sync.SyncController
 import app.strata.browser.ui.theme.Palettes
 import app.strata.browser.util.Urls
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 open class StrataApp : Application() {
     lateinit var settings: Settings
@@ -128,11 +135,18 @@ open class StrataApp : Application() {
         }
         ProcessLifecycleOwner.get().lifecycle.addObserver(processObserver)
 
+        // Pages already open follow the settings that change how pages behave.
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+            settings.state.map { listOf(it.javascript, it.autoplay, it.safeBrowsing, it.forceDarkPages, it.thirdPartyCookies, it.trackpadSwipeNavigation) }
+                .distinctUntilChanged().drop(1).collect { engine.refreshPageSettings() }
+        }
+
         migrateDefaults()
         main.post {
             UserAgents.init(this)
             // Nothing private survives a restart: no WebView exists yet, so every private profile can go.
             Profiles.purgePrivate(emptySet())
+            Profiles.purgeDeleted(this, store.current.spaces)
             // Private browsing never survives a restart.
             store.current.spaces.filter { it.isPrivate }.forEach { sp ->
                 store.removeTabs(store.current.tabsIn(sp.id).map { it.id }.toSet())
@@ -141,7 +155,15 @@ open class StrataApp : Application() {
             }
         }
         // Photos and videos taken for uploads (private tabs' too): no page of an earlier process can use them.
-        Thread({ runCatching { java.io.File(cacheDir, "captures").deleteRecursively() } }, CAPTURE_CLEANUP).apply { priority = Thread.MIN_PRIORITY }.start()
+        Thread({
+            runCatching { java.io.File(cacheDir, "captures").deleteRecursively() }
+            // Web archives on their way to Downloads when the process ended, and the second copy of every one that
+            // earlier builds kept where no file manager shows it (before Android 10 that was the only copy).
+            runCatching { java.io.File(cacheDir, ARCHIVES).deleteRecursively() }
+            if (android.os.Build.VERSION.SDK_INT >= 29) runCatching {
+                getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)?.listFiles { f -> f.name.endsWith(".mht") }?.forEach { it.delete() }
+            }
+        }, CAPTURE_CLEANUP).apply { priority = Thread.MIN_PRIORITY }.start()
         // Custom Tabs don't survive the process: their pages and windows go (a recreated Custom
         // Tab reopens its link).
         store.current.tabs.filter { it.hidden }.map { it.id }.toSet().takeIf { it.isNotEmpty() }?.let { store.removeTabs(it) }
@@ -210,8 +232,8 @@ open class StrataApp : Application() {
     }
 
     /**
-     * Deletes a Space with its tabs, pins and folders, and, unless a Sub-Space shares them, its
-     * history, Archive and website data. Windows on it move to another Space.
+     * Deletes a Space with its tabs, pins, folders and Archive, and, unless a Sub-Space shares them,
+     * its history and website data. Windows on it move to another Space.
      */
     fun deleteSpace(spaceId: String): Boolean {
         if (!canDeleteSpace(spaceId)) return false
@@ -223,7 +245,17 @@ open class StrataApp : Application() {
         if (!shared) {
             history.wipeStorage(space.storageId)
             Profiles.clearData(space)
-            Profiles.delete(space)
+            Profiles.deleteAtNextStart(this, space)
+        }
+        history.clearArchive(space.id)
+        // What a Sub-Space had of its own before it shared another's: nothing else could list or clear it.
+        if (space.storageId != space.id && store.current.spaces.none { it.storageId == space.id }) {
+            history.wipeStorage(space.id)
+            val own = space.copy(storageId = space.id)
+            if (Profiles.exists(own)) {
+                Profiles.clearData(own)
+                Profiles.deleteAtNextStart(this, own)
+            }
         }
         return true
     }
@@ -296,5 +328,8 @@ open class StrataApp : Application() {
 
         /** The threads that delete upload camera captures. */
         internal const val CAPTURE_CLEANUP = "strata-capture-cleanup"
+
+        /** Where a page's web archive is written on its way to Downloads (in the cache folder). */
+        internal const val ARCHIVES = "archives"
     }
 }

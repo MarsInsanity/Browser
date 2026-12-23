@@ -1180,16 +1180,31 @@ class WindowController(val app: StrataApp, val windowId: String) {
         pm.print(name, wv.createPrintDocumentAdapter(name), PrintAttributes.Builder().build())
     }
 
-    fun saveWebArchive() {
+    /** Download Linked File and Save Image: with [space]'s sign-ins, from the page at [referer]. */
+    fun downloadPicked(url: String, space: Space, userAgent: String?, referer: String?, tabId: String?, image: Boolean = false) =
+        engine.withDownloadPermission(activity) {
+            app.downloads.startPicked(url, userAgent, Profiles.cookieManager(space), referer, space.storageId, tabId, image)
+        }
+
+    fun saveWebArchive() = engine.withDownloadPermission(activity) { writeWebArchive() }
+
+    private fun writeWebArchive() {
         val s = focusedSession() ?: return
         val wv = s.webView ?: return
-        val dir = app.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: app.filesDir
+        val storageId = (store.current.space(store.current.tab(s.tabId)?.spaceId) ?: currentSpace()).storageId
         val name = (s.title.ifBlank { Urls.displayHost(s.url) }).replace(Regex("[^A-Za-z0-9 ._-]"), "_").take(60) + ".mht"
-        val file = java.io.File(dir, name)
+        // WebView writes it to a file of its own; that one goes once it is in Downloads.
+        val file = java.io.File(java.io.File(app.cacheDir, StrataApp.ARCHIVES).apply { mkdirs() }, "${app.newTabId()}.mht")
         wv.saveWebArchive(file.absolutePath, false) { path ->
-            if (path != null) scope.launch(Dispatchers.IO) {
-                val bytes = runCatching { java.io.File(path).readBytes() }.getOrNull() ?: return@launch
-                withContext(Dispatchers.Main) { app.downloads.saveBytes(bytes, name, "multipart/related", s.tabId) }
+            if (path == null) { notice = Notice("Couldn't save this page"); return@saveWebArchive }
+            scope.launch(Dispatchers.IO) {
+                try {
+                    val bytes = runCatching { file.readBytes() }.getOrNull()
+                    if (bytes != null) app.downloads.saveBytes(bytes, name, "multipart/related", s.tabId, storageId)
+                    else withContext(Dispatchers.Main) { notice = Notice("Couldn't save this page") }
+                } finally {
+                    file.delete()
+                }
             }
         }
     }
@@ -1263,20 +1278,22 @@ class WindowController(val app: StrataApp, val windowId: String) {
         val s = focusedSession() ?: return
         val host = Urls.host(s.url) ?: return
         val space = currentSpace()
-        val cm = Profiles.cookieManager(space)
-        val cookies = cm.getCookie(s.url)
-        cookies?.split(';')?.map { it.substringBefore('=').trim() }?.forEach { name ->
-            for (domain in listOf(host, ".$host", Urls.baseDomain(host)?.let { ".$it" })) {
-                if (domain != null) cm.setCookie("https://$host", "$name=; Max-Age=0; Domain=$domain; Path=/")
-            }
-            cm.setCookie(s.url, "$name=; Max-Age=0; Path=/")
-        }
-        cm.flush()
         // Client certificates picked for sites are asked for again.
         runCatching { android.webkit.WebView.clearClientCertPreferences(null) }
-        app.engine.evaluate(s.tabId, "try{localStorage.clear();sessionStorage.clear();indexedDB.databases&&indexedDB.databases().then(d=>d.forEach(x=>indexedDB.deleteDatabase(x.name)))}catch(e){}")
-        notice = Notice("Cookies cleared for $host")
-        engine.reload(s.tabId)
+        // The page's own copy too (sessionStorage belongs to the tab).
+        app.engine.evaluate(
+            s.tabId,
+            "try{localStorage.clear();sessionStorage.clear();indexedDB.databases&&indexedDB.databases().then(d=>d.forEach(x=>indexedDB.deleteDatabase(x.name)))}catch(e){}" +
+                "try{self.caches&&caches.keys().then(k=>k.forEach(x=>caches.delete(x)))}catch(e){}" +
+                "try{navigator.serviceWorker&&navigator.serviceWorker.getRegistrations().then(r=>r.forEach(x=>x.unregister()))}catch(e){}",
+        )
+        fun cleared(text: String) {
+            notice = Notice(text)
+            if (store.current.tab(s.tabId) != null) engine.reload(s.tabId)
+        }
+        if (Profiles.clearSite(space, s.url) { site -> cleared("Cookies and site data cleared for " + if (site == host) host else "all of $site") }) return
+        Profiles.expireCookies(Profiles.cookieManager(space), s.url)
+        cleared("Cookies cleared for $host")
     }
 
     // ---- Private browsing & windows ------------------------------------------------------

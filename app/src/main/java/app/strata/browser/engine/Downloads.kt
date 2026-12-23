@@ -1,6 +1,7 @@
 package app.strata.browser.engine
 
 import android.app.DownloadManager
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -30,6 +31,8 @@ data class DownloadItem(
 /** Hands downloads to the system DownloadManager (resumable, notified, survives the app). */
 class Downloads(private val context: Context, private val db: HistoryDb) {
     private val dm = context.getSystemService(DownloadManager::class.java)
+    /** Decodes and writes data: downloads: a large one froze every window. */
+    private val io by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
 
     /** A download began (or a file was saved) for [tabId]'s page: its window shows where it went. */
     data class Started(val name: String, val mime: String?, val tabId: String?)
@@ -57,15 +60,19 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         referer: String?,
         storageId: String?,
         tabId: String? = null,
+        /** The name the page's link gives the file (<a download="…">); the server's own name goes first. */
+        suggestedName: String? = null,
     ): Long? {
-        if (url.startsWith("data:")) return runCatching { saveDataUrl(url, contentDisposition, mimeType, tabId) }.getOrElse {
-            Toast.makeText(context, "Couldn't save this file", Toast.LENGTH_SHORT).show()
-            null
+        if (url.startsWith("data:")) {
+            io.execute { runCatching { saveDataUrl(url, suggestedName, mimeType, tabId, storageId) }.onFailure { toast("Couldn't save this file", Toast.LENGTH_SHORT) } }
+            return null
         }
         if (!url.startsWith("http")) return null
-        val mime = mimeType?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
-            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(MimeTypeMap.getFileExtensionFromUrl(url))
-        val name = URLUtil.guessFileName(url, contentDisposition, mime)
+        val given = specific(mimeType)
+        val named = namesFile(contentDisposition)
+        val name = if (suggestedName != null && !named) withExtension(suggestedName, given)
+        else URLUtil.guessFileName(url, contentDisposition, given ?: typeOfExtension(MimeTypeMap.getFileExtensionFromUrl(url)).takeIf { !named })
+        val mime = given ?: typeFor(null, name)
         return try {
             val req = DownloadManager.Request(Uri.parse(url)).apply {
                 setTitle(name)
@@ -88,8 +95,40 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         }
     }
 
-    /** Saves base64 payloads (data: URLs, blobs converted by the page script). */
-    fun saveBytes(bytes: ByteArray, fileName: String, mime: String, tabId: String? = null): Boolean = runCatching {
+    private val client by lazy { okhttp3.OkHttpClient.Builder().callTimeout(5, java.util.concurrent.TimeUnit.SECONDS).build() }
+
+    /**
+     * Download Linked File and Save Image ([image]). A page's own download comes with what the server says it is; here
+     * there is only the address, and one that doesn't tell ("…/media/Gabc?format=jpg") was saved as "Gabc.bin". So the
+     * server is asked first (HEAD), as the page would ask it; without an answer the address has to do.
+     */
+    fun startPicked(url: String, userAgent: String?, cookies: CookieManager, referer: String?, storageId: String?, tabId: String?, image: Boolean = false) {
+        val known = typeOfExtension(MimeTypeMap.getFileExtensionFromUrl(url))
+        val request = if (!url.startsWith("http") || known != null && (!image || known.startsWith("image/"))) null
+        else runCatching {
+            okhttp3.Request.Builder().url(url).head().header("User-Agent", userAgent ?: UserAgents.tablet())
+                .apply { referer?.takeIf { it.startsWith("http") }?.let { header("Referer", it) } }.build()
+        }.getOrNull()
+        if (request == null) { start(url, userAgent, null, null, cookies, referer, storageId, tabId); return }
+        fun answered(type: String?, disposition: String?) {
+            // A picture on screen that the server won't describe is most likely a JPEG.
+            val mime = if (!image || type?.startsWith("image/") == true) type else "image/jpeg".takeIf { !namesFile(disposition) }
+            android.os.Handler(android.os.Looper.getMainLooper()).post { start(url, userAgent, disposition, mime, cookies, referer, storageId, tabId) }
+        }
+        // Each address on the way gets its own site's cookies, never the first one's.
+        client.newBuilder().addNetworkInterceptor { chain ->
+            val next = chain.request()
+            chain.proceed(runCatching { cookies.getCookie(next.url.toString())?.let { next.newBuilder().header("Cookie", it).build() } }.getOrNull() ?: next)
+        }.build().newCall(request).enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) = answered(null, null)
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) = response.use {
+                if (it.isSuccessful) answered(specific(it.header("Content-Type")), it.header("Content-Disposition")) else answered(null, null)
+            }
+        })
+    }
+
+    /** Saves base64 payloads (data: URLs, blobs converted by the page script), listed with [storageId]'s downloads. */
+    fun saveBytes(bytes: ByteArray, fileName: String, mime: String, tabId: String? = null, storageId: String? = null): Boolean = runCatching {
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, fileName)
@@ -101,9 +140,18 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
             values.clear()
             values.put(MediaStore.Downloads.IS_PENDING, 0)
             context.contentResolver.update(uri, values, null, null)
+            // Without a Space the record would show in every one, private tabs' files too.
+            if (storageId != null) db.recordDownload(-ContentUris.parseId(uri), uri.toString(), fileName, mime, storageId)
         } else {
-            val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
-            File(dir, fileName).writeBytes(bytes)
+            @Suppress("DEPRECATION")
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }
+            val (stem, ending) = File(fileName).let { it.nameWithoutExtension to it.extension.let { e -> if (e.isEmpty()) "" else ".$e" } }
+            val file = generateSequence(0) { it + 1 }.map { n -> File(dir, if (n == 0) fileName else "$stem ($n)$ending") }.first { !it.exists() }
+            file.writeBytes(bytes)
+            // DownloadManager lists it then, here and in the Downloads app.
+            @Suppress("DEPRECATION")
+            val id = dm.addCompletedDownload(file.name, file.name, true, mime, file.path, bytes.size.toLong().coerceAtLeast(1), false)
+            if (storageId != null) db.recordDownload(id, "", file.name, mime, storageId)
         }
         announce(fileName, mime, tabId, "Saved $fileName to Downloads")
         true
@@ -117,15 +165,13 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(context, text, length).show() }
     }
 
-    private fun saveDataUrl(url: String, contentDisposition: String?, mimeType: String?, tabId: String?): Long? {
+    private fun saveDataUrl(url: String, suggestedName: String?, mimeType: String?, tabId: String?, storageId: String?) {
         val header = url.substringBefore(',')
         val payload = url.substringAfter(',')
         val mime = header.removePrefix("data:").substringBefore(';').ifBlank { mimeType ?: "application/octet-stream" }
         val bytes = if (header.endsWith(";base64")) Base64.decode(Uri.decode(payload), Base64.DEFAULT) else Uri.decode(payload).toByteArray()
-        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
-        val name = URLUtil.guessFileName("download.$ext", contentDisposition, mime)
-        saveBytes(bytes, name, mime, tabId)
-        return null
+        val name = suggestedName?.let { withExtension(it, mime) } ?: "download.${MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"}"
+        saveBytes(bytes, name, mime, tabId, storageId)
     }
 
     /**
@@ -133,10 +179,9 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
      * [storageId] keeps a Space's own (see [HistoryDb.downloadIds]).
      */
     fun list(includePrivate: Boolean = false, storageId: String? = null): List<DownloadItem> {
-        val ids = db.downloadIds(includePrivate, storageId)
-        if (ids.isEmpty()) return emptyList()
-        val out = mutableListOf<DownloadItem>()
-        runCatching {
+        val (saved, ids) = db.downloadIds(includePrivate, storageId).partition { it < 0 }
+        val out = savedFiles(saved).toMutableList()
+        if (ids.isNotEmpty()) runCatching {
             dm.query(DownloadManager.Query().setFilterById(*ids.toLongArray()))?.use { c ->
                 val iId = c.getColumnIndex(DownloadManager.COLUMN_ID)
                 val iTitle = c.getColumnIndex(DownloadManager.COLUMN_TITLE)
@@ -148,9 +193,10 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
                 val iMime = c.getColumnIndex(DownloadManager.COLUMN_MEDIA_TYPE)
                 val iTime = c.getColumnIndex(DownloadManager.COLUMN_LAST_MODIFIED_TIMESTAMP)
                 while (c.moveToNext()) {
+                    val title = c.getString(iTitle) ?: ""
                     out += DownloadItem(
-                        c.getLong(iId), c.getString(iTitle) ?: "", c.getString(iUri) ?: "", c.getInt(iStatus),
-                        c.getLong(iDone), c.getLong(iTotal), c.getString(iLocal), c.getString(iMime), c.getLong(iTime),
+                        c.getLong(iId), title, c.getString(iUri) ?: "", c.getInt(iStatus),
+                        c.getLong(iDone), c.getLong(iTotal), c.getString(iLocal), typeFor(c.getString(iMime), title), c.getLong(iTime),
                     )
                 }
             }
@@ -158,10 +204,59 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         return out.sortedByDescending { it.time }
     }
 
+    /**
+     * Files Strata wrote itself (blob: and data: downloads, web archives). DownloadManager doesn't know them: they are
+     * recorded under MediaStore's id, negated. A file deleted since is no longer listed.
+     */
+    private fun savedFiles(ids: List<Long>): List<DownloadItem> = if (ids.isEmpty() || Build.VERSION.SDK_INT < 29) emptyList() else runCatching {
+        val columns = arrayOf(
+            MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads.MIME_TYPE,
+            MediaStore.Downloads.SIZE, MediaStore.Downloads.DATE_ADDED,
+        )
+        val where = "${MediaStore.Downloads._ID} IN (${ids.joinToString(",") { "${-it}" }})"
+        context.contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, columns, where, null, null)?.use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val uri = uriFor(-c.getLong(0)).toString()
+                    val name = c.getString(1) ?: ""
+                    add(DownloadItem(-c.getLong(0), name, uri, DownloadManager.STATUS_SUCCESSFUL, c.getLong(3), c.getLong(3), uri, typeFor(c.getString(2), name), c.getLong(4) * 1000))
+                }
+            }
+        }
+    }.getOrNull().orEmpty()
+
     fun remove(id: Long, deleteFile: Boolean) {
-        if (deleteFile) runCatching { dm.remove(id) }
+        if (deleteFile && id > 0) runCatching { dm.remove(id) }
         db.removeDownload(id)
     }
 
-    fun uriFor(id: Long): Uri? = runCatching { dm.getUriForDownloadedFile(id) }.getOrNull()
+    fun uriFor(id: Long): Uri? =
+        if (id < 0 && Build.VERSION.SDK_INT >= 29) ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, -id)
+        else runCatching { dm.getUriForDownloadedFile(id) }.getOrNull()
+
+    companion object {
+        /** What servers send for "a file to save", whatever it is: Android finds no app for these. */
+        private val ANY_FILE = setOf(
+            "application/octet-stream", "binary/octet-stream", "application/force-download", "application/x-force-download",
+            "application/x-download", "application/download",
+        )
+
+        /** [mime] when it says what the file is. */
+        private fun specific(mime: String?): String? = mime?.substringBefore(';')?.trim()?.takeIf { it.isNotEmpty() && it.lowercase() !in ANY_FILE }
+
+        private fun typeOfExtension(extension: String): String? = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.lowercase())
+
+        /** A file's type: what the server said, or what [name] says when the server didn't. */
+        internal fun typeFor(mime: String?, name: String): String? = specific(mime) ?: typeOfExtension(name.substringAfterLast('.', "")) ?: mime
+
+        /** [name] with the ending [type] calls for, when it has none ("Invoice No. 5"). */
+        private fun withExtension(name: String, type: String?): String {
+            val ending = name.substringAfterLast('.', "")
+            if (Regex("[A-Za-z][A-Za-z0-9]{0,9}").matches(ending) || typeOfExtension(ending) != null) return name
+            return MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.let { "$name.$it" } ?: name
+        }
+
+        /** The server names the file (Content-Disposition: attachment; filename="…"). */
+        private fun namesFile(disposition: String?): Boolean = disposition != null && Regex("filename\\*?\\s*=", RegexOption.IGNORE_CASE).containsMatchIn(disposition)
+    }
 }
