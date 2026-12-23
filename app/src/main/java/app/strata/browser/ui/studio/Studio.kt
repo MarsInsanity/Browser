@@ -320,7 +320,7 @@ fun StudioContent(strata: app.strata.browser.StrataApp, space: Space, onDone: ()
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text("Require fingerprint or screen lock", fontSize = 14.sp)
-                            Text("Locks again when Strata goes to the background.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Locks again when Strata goes to the background. Sync doesn't list its open tabs on your other devices.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         // The whole Sub-Space group locks together (one profile, one history).
                         Switch(strata.lockRequired(space), onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize())

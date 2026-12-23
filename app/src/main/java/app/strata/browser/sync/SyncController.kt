@@ -591,16 +591,17 @@ class SyncController(private val app: StrataApp) {
      * This tablet's open tabs for the tabs record: never private Spaces or (hidden) Custom Tab pages, and pins and
      * saved tabs only while open (loaded, away from their home page, or the tab a window shows: the background job can
      * start Strata with no page loaded). An unopened saved tab is a bookmark, not an open tab, and imported bookmarks or
-     * Zen pins would otherwise push the real open tabs out of the record.
+     * Zen pins would otherwise push the real open tabs out of the record. None of a Space with a lock either, unlocked
+     * or not: on the other device anyone could read them.
      */
     internal suspend fun localTabs(): List<LocalTab> = withContext(Dispatchers.Main.immediate) { // the engine is main-thread state
         val s = app.store.current
-        val private = s.spaces.filter { it.isPrivate }.map { it.id }.toSet()
+        val unlisted = s.spaces.filter { it.isPrivate || app.lockRequired(it, s) }.map { it.id }.toSet()
         val shown = s.windows.filter { it.closedAt == null && !it.customTab }
             .mapNotNull { w -> s.tab(w.spaceId?.let { w.selectedTabs[it] }) }
             .flatMap { t -> s.split(t.splitGroupId)?.tabIds ?: listOf(t.id) }.toSet()
         s.tabs.asSequence()
-            .filter { !it.hidden && it.spaceId !in private && Urls.isHttp(it.url) }
+            .filter { !it.hidden && it.spaceId !in unlisted && Urls.isHttp(it.url) }
             .filter { it.kind == TabKind.TEMP || it.url != (it.homeUrl ?: it.url) || it.id in shown || app.engine.isLoaded(it.id) }
             .sortedByDescending { it.lastActiveAt }
             .take(200)
