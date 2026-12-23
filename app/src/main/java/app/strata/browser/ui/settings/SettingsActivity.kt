@@ -58,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -169,7 +170,9 @@ internal fun SettingsRoot(app: StrataApp, start: Page?, onClose: () -> Unit) {
                         Destinations(page ?: Page.GENERAL) { page = it }
                     }
                     Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp, bottom = 12.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surface)) {
-                        PageContent(app, page ?: Page.GENERAL)
+                        val shown = page ?: Page.GENERAL
+                        // Each page starts at its top, not where the one before it was scrolled to.
+                        key(shown) { PageContent(app, shown) }
                     }
                 }
             } else {
