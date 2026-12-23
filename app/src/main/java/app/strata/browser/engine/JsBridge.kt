@@ -115,6 +115,12 @@ class JsBridge(
         main.post { session.hoverUrl = value }
     }
 
+    /** The user filled in part of the page: it isn't reloaded for a new window size (TabSession.edited). */
+    @JavascriptInterface
+    fun edited() {
+        main.post { session.edited = true }
+    }
+
     @JavascriptInterface
     fun zoom(url: String?): Int = zoomFor(url ?: session.pageUrlForBlocking)
 

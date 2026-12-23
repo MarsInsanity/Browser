@@ -83,6 +83,8 @@ class TabSession(val tabId: String) {
     var devTools by mutableStateOf(false)
     /** An address given while the tab had no page: goes ahead of the restored history when the page is created. */
     var pendingUrl: String? = null
+    /** The tab's first page still waits for the blocker: an address given now is loaded in its place. Main thread. */
+    internal var firstLoadPending = false
     var error by mutableStateOf<PageError?>(null)
     private var pendingPrompt by mutableStateOf<PagePrompt?>(null)
     /**
@@ -159,10 +161,18 @@ class TabSession(val tabId: String) {
     internal val strippedInChain = HashSet<String>()
     /** The http:// address last upgraded to https, to fall back to when HTTPS doesn't work. */
     internal var upgradedFrom: String? = null
+    /** Upgraded addresses whose error page is in the back/forward list (HTTPS refused): Back and Forward pass them. Main thread. */
+    internal val failedUpgrades = HashSet<String>()
+    /** Asks about http when an upgraded address doesn't answer (TabEngine.watchUpgrade). Main thread. */
+    internal var upgradeWatch: Runnable? = null
     /** Hosts without working HTTPS (they redirect back to http, or refuse it): never upgraded again. */
     internal val httpOnlyHosts = HashSet<String>()
     /** The address the main frame is loading (or last loaded): certificate errors from other hosts are subresources. */
     internal var pendingMainUrl: String? = null
+    /** The address whose error page is on screen: not a visit, and its title isn't the site's. Main thread. */
+    internal var failedMainUrl: String? = null
+    /** The page opening now is one that had failed before (a Reload that worked: the first real visit). */
+    internal var recovered = false
     /** The Activity the WebView was built in: Chromium ties its autofill and passkey plumbing to it for good. */
     internal var webViewActivity: java.lang.ref.WeakReference<android.content.Context>? = null
     /** JavaScript dialogs the current page showed, and whether the user stopped it from showing more. */
@@ -170,6 +180,8 @@ class TabSession(val tabId: String) {
     internal var dialogsSuppressed = false
     /** The page reported its theme colour and icon (content.js does once per document; main thread). */
     internal var pageInfoTaken = false
+    /** The user typed or chose something on this page (JsBridge.edited): it isn't reloaded on its own. Main thread. */
+    internal var edited = false
     /** The page's own description (meta description), for Tidy. In memory only, gone with the page. */
     @Volatile var description: String? = null
 
@@ -192,6 +204,7 @@ class TabSession(val tabId: String) {
         dialogsSuppressed = false
         downloadsThisPage = 0
         pageInfoTaken = false
+        edited = false
         description = null
     }
 }

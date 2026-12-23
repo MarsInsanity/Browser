@@ -187,7 +187,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     /** Classes of the activities hosting windows right now. */
     fun hostClassNames(): Set<String> = hosts.values.map { it.javaClass.name }.toSet()
 
+    /** Called again whenever a window comes to the front: the last one is the window used last. */
     fun registerHost(host: WindowHost) {
+        hosts.remove(host.windowId)
         hosts[host.windowId] = host
     }
 
@@ -213,7 +215,12 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
     }
 
-    private fun hostFor(s: TabSession): WindowHost? = s.hostWindowId?.let { hosts[it] } ?: hosts.values.lastOrNull()
+    /** The window a tab is shown in; for one not on screen, the window it was opened or last shown in, else the one used last. */
+    private fun hostFor(s: TabSession): WindowHost? {
+        s.hostWindowId?.let { hosts[it] }?.let { return it }
+        val context = (s.webView?.context as? MutableContextWrapper)?.baseContext
+        return hosts.values.lastOrNull { it.activityContext === context } ?: hosts.values.lastOrNull()
+    }
 
     private fun spaceOf(tabId: String): Space? {
         val st = app.store.current
@@ -266,13 +273,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      */
     private fun syncFromPage(s: TabSession, wv: WebView) {
         if (s.webView !== wv) return
-        s.canGoBack = wv.canGoBack()
-        s.canGoForward = wv.canGoForward()
+        updateBackForward(s, wv)
         if (s.loading || s.error != null) return
         // The committed entry: getUrl() already names an address the user typed while it loads.
         val entry = runCatching { wv.copyBackForwardList().currentItem }.getOrNull() ?: return
         val shown = entry.url ?: return
-        if (shown == s.url || !Urls.isHttp(shown)) return
+        if (!Urls.isHttp(shown)) return
+        val stored = app.store.current.tab(s.tabId)?.url
+        if (shown == s.url && (stored == null || stored == shown)) return
         s.url = shown
         (entry.title?.takeIf { it.isNotBlank() } ?: wv.title?.takeIf { it.isNotBlank() })?.let { s.title = it }
         s.favicon = app.favicons.memory(shown) ?: s.favicon
@@ -459,12 +467,15 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             // The first page waits (briefly) for the blocker: a page that loads before it is ready
             // gets no network blocking and no scriptlets, and a single-page app like YouTube
             // never loads another document to pick them up.
+            s.firstLoadPending = true
             whenBlockerReady(levelFor(s.tabId, url)) {
                 if (s.webView !== wv) return@whenBlockerReady
+                s.firstLoadPending = false
                 // Restoring navigates right away: register the scriptlets first.
                 prepareScriptlets(s, url)
                 s.pageUrlForBlocking = url
                 s.levelCache = levelFor(s.tabId, url)
+                val fromDisk = s.tabId !in savedStates
                 val restored = restoreState(s.tabId)?.let { runCatching { wv.restoreState(it) }.getOrNull() }
                 val pending = s.pendingUrl
                 if (restored == null || restored.size == 0) {
@@ -479,7 +490,11 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     // Otherwise the restored page is what shows, and the address field follows it
                     // (never an older or newer address over it).
                     s.pendingUrl = null
-                    val next = (navigateTo ?: pending)?.takeIf { it != Urls.NEW_TAB }
+                    // The copy on disk is from the last time the app was left; the tab's address is kept
+                    // up to date. If the app died in use, go on to the page it showed last.
+                    val newer = app.store.current.tab(s.tabId)?.url
+                        ?.takeIf { fromDisk && Urls.isHttp(it) && !sameAddress(it, restored.currentItem?.url) }
+                    val next = (pending ?: navigateTo ?: newer)?.takeIf { it != Urls.NEW_TAB }
                     if (next != null) load(s, next, host)
                     else restored.currentItem?.let { item ->
                         item.title?.takeIf { it.isNotBlank() }?.let { s.title = it }
@@ -496,13 +511,16 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         return wv
     }
 
+    /** Whether a first page can load. Tests stand in for a blocker still loading its lists: the JVM has none to wait for. */
+    internal var blockerReady: (BlockingLevel) -> Boolean = { app.blocker.isReady(it) }
+
     private fun whenBlockerReady(level: BlockingLevel, block: () -> Unit) {
-        if (app.blocker.isReady(level)) return block()
+        if (blockerReady(level)) return block()
         app.blocker.prepare(level)
         val deadline = SystemClock.uptimeMillis() + BLOCKER_WAIT_MS
         main.postDelayed(object : Runnable {
             override fun run() {
-                if (app.blocker.isReady(level) || SystemClock.uptimeMillis() >= deadline) block()
+                if (blockerReady(level) || SystemClock.uptimeMillis() >= deadline) block()
                 else main.postDelayed(this, 40)
             }
         }, 40)
@@ -613,6 +631,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.webChromeClient = Chrome(s)
         wv.input = InputBridge(s)
         wv.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            s.upgradedFrom = null // it answered over HTTPS (watchUpgrade)
             // A new tab opened just for a download would stay empty: it goes, and the download is its opener's.
             val from = handOffFreshPopup(s) ?: s
             val start = {
@@ -878,10 +897,41 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun blocksDocument(s: TabSession, url: String, verdict: String?): Boolean =
         verdict != null && (verdict[0] == 'B' || verdict[0] == 'R') && Urls.host(url) != s.allowedDocumentHost
 
+    /**
+     * The notice stands in for an address that never opened (a bad certificate, a redirect back to
+     * http, a blocked link): the page the user was on is still there, underneath. A refused
+     * connection does open something, WebView's error page.
+     */
+    private fun coversPage(s: TabSession): Boolean {
+        val wv = s.webView ?: return false
+        val shown = runCatching { wv.copyBackForwardList().currentItem?.url }.getOrNull()?.takeIf { Urls.isHttp(it) } ?: return false
+        if (sameAddress(shown, s.failedMainUrl)) return false
+        return when (val e = s.error) {
+            is PageError.Insecure -> true
+            is PageError.Blocked -> !sameAddress(shown, e.url)
+            else -> false
+        }
+    }
+
+    private fun showNotice(s: TabSession, notice: PageError) {
+        s.error = notice
+        s.webView?.let { updateBackForward(s, it) }
+    }
+
+    /** Back from a notice over a page that is still there shows that page again. False: there is none. */
+    private fun dismissNotice(s: TabSession): Boolean {
+        val wv = s.webView ?: return false
+        if (!coversPage(s)) return false
+        s.error = null
+        syncFromPage(s, wv)
+        return true
+    }
+
     /** "Go back" on a blocked page: to the page before it, or just away from the notice when it never loaded. */
     /** "Go back" on a blocked page, or on a site that only works over HTTP (PageError.Insecure). */
     fun leaveBlocked(tabId: String) {
         val s = sessions[tabId] ?: return
+        if (dismissNotice(s)) return
         when (val e = s.error) {
             is PageError.Blocked -> {
                 s.error = null
@@ -890,7 +940,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             }
             is PageError.Insecure -> {
                 s.error = null
-                if (s.webView?.canGoBack() == true) { goBack(tabId); return }
+                if (s.webView != null && canGoBack(tabId)) { goBack(tabId); return }
                 // Opened straight at it, nothing to go back to: a temporary tab becomes a new tab.
                 val tab = app.store.current.tab(tabId) ?: return
                 if (tab.kind != TabKind.TEMP) return
@@ -933,6 +983,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         if (!url.startsWith("http")) return null
         if (request.isForMainFrame) {
             beginDocument(s, url)
+            main.post { watchUpgrade(s, url) }
             // Navigations the browser starts itself (restores, back/forward, reloads) only show up here.
             if (!blocksDocument(s, url, documentVerdict(s.levelCache, url))) return null
             countBlocked(s)
@@ -1131,21 +1182,25 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val site = identitySite(s.url) ?: return
         val storage = spaceOf(tabId)?.storageId ?: return
         app.history.setSiteSetting(storage, site, SITE_IDENTITY, if (on) IDENTITY_WEBVIEW else null)
-        reloadSiteIdentity(storage, site)
-    }
-
-    /** Applies a site's identity to every tab of the Space showing it, and reloads them. Main thread. */
-    private fun reloadSiteIdentity(storage: String, site: String) {
+        // The site's other tabs in the Space too, but not one that plays or holds typed text.
         for (t in sessions.values.toList()) {
             if (identitySite(t.url) != site || spaceOf(t.tabId)?.storageId != storage) continue
-            val wv = t.webView ?: continue
-            val want = wantsNativeIdentity(t, t.url)
-            if (want == t.nativeIdentity) continue
-            t.nativeIdentity = want
-            applyIdentity(wv, t, hostFor(t))
-            t.challengeSite = null
-            load(t, wv.url?.takeIf { Urls.isHttp(it) } ?: t.url)
+            if (t === s || !holdsWork(t)) reloadWithIdentity(t)
         }
+    }
+
+    /** A reload would cut off what plays or lose what the user typed: the tab switches when it next loads a page. */
+    private fun holdsWork(s: TabSession): Boolean = s.media.playing || s.edited
+
+    /** Applies the identity a tab's site is set to, and reloads the tab in it. Main thread. */
+    private fun reloadWithIdentity(s: TabSession) {
+        val wv = s.webView ?: return
+        val want = wantsNativeIdentity(s, s.url)
+        if (want == s.nativeIdentity) return
+        s.nativeIdentity = want
+        applyIdentity(wv, s, hostFor(s))
+        s.challengeSite = null
+        load(s, wv.url?.takeIf { Urls.isHttp(it) } ?: s.url)
     }
 
     /**
@@ -1154,6 +1209,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      * minutes after a solve, the Chrome identity didn't add up for it (often because the site's
      * service worker sends its requests with WebView's own user agent, which no setting changes).
      * The site then gets WebView's own identity, which is consistent everywhere, and the tab reloads.
+     * The site's other tabs are left as they are: they switch when they next load a page.
      */
     private fun noteChallenge(s: TabSession, url: String) {
         if (!isChallengeScript(url)) return
@@ -1171,7 +1227,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val storage = spaceOf(s.tabId)?.storageId ?: return@post
             Log.i(TAG, "Challenged again by $site: using WebView's own identity there")
             app.history.setSiteSetting(storage, site, SITE_IDENTITY, IDENTITY_WEBVIEW)
-            reloadSiteIdentity(storage, site)
+            // A service worker's challenge is noted for every tab of the site.
+            if (!holdsWork(s)) reloadWithIdentity(s)
         }
     }
 
@@ -1202,7 +1259,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     private fun load(s: TabSession, url: String, host: WindowHost?, referrer: String? = null) {
         val wv = s.webView
-        if (wv == null) {
+        // Unloaded, or its first page is still waiting for the blocker and would replace this one.
+        if (wv == null || (s.firstLoadPending && !url.startsWith("javascript:"))) {
             s.url = url
             s.pendingUrl = url
             app.store.updateTab(s.tabId) { it.copy(url = url) }
@@ -1219,7 +1277,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val level = levelFor(s.tabId, wanted)
         val verdict = documentVerdict(level, wanted)
         if (blocksDocument(s, wanted, verdict)) {
-            s.error = PageError.Blocked(wanted)
+            showNotice(s, PageError.Blocked(wanted))
             return
         }
         // Links from other apps, Custom Tabs, shares, new and background tabs, Peek and typed
@@ -1259,6 +1317,34 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         return "https://" + url.substring("http://".length)
     }
 
+    /**
+     * An upgraded address was just requested. A firewall that drops port 443 never answers, and
+     * WebView would wait for minutes: after [UPGRADE_WAIT_MS] without an answer the page asks about
+     * its http:// original, as when HTTPS fails.
+     */
+    private fun watchUpgrade(s: TabSession, requested: String) {
+        val original = s.upgradedFrom ?: return
+        val wv = s.webView ?: return
+        if (!requested.startsWith("https://") || Urls.host(requested) != Urls.host(original)) return
+        stopUpgradeWatch(s)
+        val watch = Runnable {
+            // Opened, failed or replaced by another address meanwhile.
+            if (s.webView !== wv || s.upgradedFrom != original) return@Runnable
+            s.upgradedFrom = null
+            wv.stopLoading()
+            showNotice(s, PageError.Insecure(original))
+            s.loading = false
+        }
+        s.upgradeWatch = watch
+        main.postDelayed(watch, UPGRADE_WAIT_MS)
+    }
+
+    /** The upgraded address answered without opening a page yet (a redirect, a sign-in, a 204). */
+    private fun stopUpgradeWatch(s: TabSession) {
+        s.upgradeWatch?.let { main.removeCallbacks(it) }
+        s.upgradeWatch = null
+    }
+
     /** "Continue to the http:// site" was chosen for [host] in this tab's Space (remembered per site). */
     private fun allowsHttp(s: TabSession, host: String): Boolean {
         val space = spaceOf(s.tabId) ?: return false
@@ -1276,6 +1362,26 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.loadUrl(target, if (referrer == null) extraHeaders() else extraHeaders() + ("Referer" to referrer))
     }
 
+    /**
+     * The identity and Desktop/Mobile choice of [url]'s site, before a navigation that never passes
+     * through [load] or shouldOverrideUrlLoading (Back, Forward, a reload): without this, a site
+     * would be asked for with whatever the page before it needed.
+     */
+    private fun prepareIdentity(s: TabSession, wv: WebView, url: String?) {
+        if (url == null || !Urls.isHttp(url)) return
+        val host = hostFor(s)
+        val desktop = desktopFor(s, host, url)
+        val native = wantsNativeIdentity(s, url)
+        val compat = wantsCompatIdentity(s, url)
+        // A phone's or a tablet's, when not desktop: a page the user typed into kept the one from before a resize.
+        val phone = if (desktop || host == null) s.phoneIdentity else host.isPhoneSized
+        if (desktop == s.desktop && native == s.nativeIdentity && compat == s.compatIdentity && phone == s.phoneIdentity) return
+        s.desktop = desktop
+        s.nativeIdentity = native
+        s.compatIdentity = compat
+        applyIdentity(wv, s, host)
+    }
+
     /** The address without its tracking parameters, when the lists remove some and stripping is on. */
     private fun strippedUrl(verdict: String?): String? =
         if (verdict != null && verdict.startsWith("W") && app.settings.current.stripTrackingParams) verdict.substring(1) else null
@@ -1286,6 +1392,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         if (s.webView == null) {
             s.error = null
             s.url = url
+            s.pendingUrl = null
             app.store.updateTab(tabId) { it.copy(url = url) }
             create(s, host ?: s.hostWindowId?.let { hosts[it] } ?: hosts.values.lastOrNull(), navigateTo = url)
         } else {
@@ -1296,20 +1403,60 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun extraHeaders(): Map<String, String> =
         if (app.settings.current.doNotTrack) mapOf("DNT" to "1", "Sec-GPC" to "1") else emptyMap()
 
+    /** Back has somewhere to go in this tab: the page under a notice, or an earlier one. */
+    fun canGoBack(tabId: String): Boolean {
+        val s = sessions[tabId] ?: return false
+        val wv = s.webView ?: return s.canGoBack
+        return coversPage(s) || historySteps(s, wv, -1) != 0
+    }
+
+    private fun updateBackForward(s: TabSession, wv: WebView) {
+        s.canGoBack = coversPage(s) || historySteps(s, wv, -1) != 0
+        s.canGoForward = historySteps(s, wv, 1) != 0
+    }
+
+    /**
+     * How far Back ([direction] -1) or Forward (1) goes in the back/forward list, 0 when there is
+     * nothing there. The https:// address of a site that only works over HTTP left an error page in
+     * the list: after "Continue to http://" it is not a page to go back to.
+     */
+    private fun historySteps(s: TabSession, wv: WebView, direction: Int): Int {
+        if (!(if (direction < 0) wv.canGoBack() else wv.canGoForward())) return 0
+        if (s.failedUpgrades.isEmpty()) return direction
+        val list = wv.copyBackForwardList()
+        var i = list.currentIndex + direction
+        while (i in 0 until list.size && addressKey(list.getItemAtIndex(i)?.url) in s.failedUpgrades) i += direction
+        return if (i in 0 until list.size) i - list.currentIndex else 0
+    }
+
+    /** One step goes through WebView's own Back and Forward, which pass a page's redirectors. */
+    private fun step(s: TabSession, wv: WebView, direction: Int) {
+        val steps = historySteps(s, wv, direction)
+        if (steps == 0) return
+        val list = wv.copyBackForwardList()
+        prepareIdentity(s, wv, runCatching { list.getItemAtIndex(list.currentIndex + steps)?.url }.getOrNull())
+        when (steps) {
+            -1 -> wv.goBack()
+            1 -> wv.goForward()
+            else -> wv.goBackOrForward(steps)
+        }
+    }
+
     // Chromium skips entries added without a user gesture (client-side redirectors such as t.co), so
     // the page Back or Forward shows can be a few entries away: register the next few.
     fun goBack(tabId: String) {
+        if (sessions[tabId]?.let { dismissNotice(it) } == true) return
         val wv = sessions[tabId]?.webView ?: return
         val list = wv.copyBackForwardList()
         prepareHistory(session(tabId), list, (list.currentIndex - 1 downTo maxOf(0, list.currentIndex - HISTORY_STEP_ENTRIES)))
-        if (wv.canGoBack()) wv.goBack()
+        step(session(tabId), wv, -1)
     }
 
     fun goForward(tabId: String) {
         val wv = sessions[tabId]?.webView ?: return
         val list = wv.copyBackForwardList()
         prepareHistory(session(tabId), list, (list.currentIndex + 1..minOf(list.size - 1, list.currentIndex + HISTORY_STEP_ENTRIES)))
-        if (wv.canGoForward()) wv.goForward()
+        step(session(tabId), wv, 1)
     }
 
     fun reload(tabId: String, bypassCache: Boolean = false) {
@@ -1333,12 +1480,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      */
     private fun reloadDocument(s: TabSession, wv: WebView) {
         val u = wv.url ?: s.url
+        prepareIdentity(s, wv, u)
         s.levelCache = levelFor(s.tabId, u)
         prepareScriptlets(s, u)
         wv.reload()
     }
 
     fun stop(tabId: String) {
+        sessions[tabId]?.upgradedFrom = null
         sessions[tabId]?.webView?.stopLoading()
     }
 
@@ -1351,7 +1500,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     fun goToHistoryIndex(tabId: String, index: Int) {
         val wv = sessions[tabId]?.webView ?: return
         val list = wv.copyBackForwardList()
-        runCatching { list.getItemAtIndex(index)?.url }.getOrNull()?.let { prepareScriptlets(session(tabId), it) }
+        runCatching { list.getItemAtIndex(index)?.url }.getOrNull()?.let {
+            prepareScriptlets(session(tabId), it)
+            prepareIdentity(session(tabId), wv, it)
+        }
         wv.goBackOrForward(index - list.currentIndex)
     }
 
@@ -1461,6 +1613,11 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 ?: app.history.siteSettings(space.storageId, urlHost)["desktop"]
             site?.let { return it == "on" }
         }
+        return defaultDesktop(space, host)
+    }
+
+    /** What a site without a choice of its own gets in [host]'s window: the Space's setting, else the app's. */
+    private fun defaultDesktop(space: Space?, host: WindowHost?): Boolean {
         space?.settings?.desktopMode?.let { return it }
         return when (app.settings.current.desktopMode) {
             DesktopMode.ALWAYS -> true
@@ -1478,7 +1635,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = s.webView ?: return
         // Never reload a page that plays or shows a fullscreen video (e.g. while it is in picture-in-picture):
         // the mode is applied the next time the tab is shown or the window resized.
-        if (s.fullscreenView != null || s.media.playing) return
+        // Nor one with text the user typed, which a reload would lose: it switches on its next navigation.
+        if (s.fullscreenView != null || s.media.playing || s.edited) return
         val desktop = desktopFor(s, host)
         // A mobile identity is a phone's or a tablet's, by window size: that changes it too.
         if (desktop == s.desktop && (desktop || host.isPhoneSized == s.phoneIdentity)) return
@@ -1491,11 +1649,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     /** Reloads a page in the mode just applied. [automatic]: the user didn't ask (never resends a form). */
     private fun reloadForMode(s: TabSession, wv: BrowserWebView, desktop: Boolean, automatic: Boolean) {
         val current = wv.url ?: return
-        // Mobile sites often live on their own host (en.m.wikipedia.org, m.youtube.com): go back
-        // to the address that was opened, or drop the mobile label, so desktop really is desktop.
         val original = runCatching { wv.copyBackForwardList().currentItem?.originalUrl }.getOrNull()
-        var target = original?.takeIf { Urls.isHttp(it) && Urls.sameSite(it, current) } ?: current
-        if (desktop) target = desktopAddress(target)
+        val target = if (desktop) desktopVersion(current, original) else current
         if (target != current) load(s, target) else {
             s.automaticReload = automatic
             reloadDocument(s, wv)
@@ -1512,8 +1667,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = s.webView ?: return
         s.desktop = !s.desktop
         val space = spaceOf(tabId)
-        val host = desktopSiteKey(s.url)
-        if (space != null && host != null) app.history.setSiteSetting(space.storageId, host, "desktop", if (s.desktop) "on" else "off")
+        val site = desktopSiteKey(s.url)
+        if (space != null && site != null) {
+            // Back at what the site gets anyway: nothing is kept, and it follows the window size again.
+            val choice = if (s.desktop == defaultDesktop(space, hostFor(s))) null else if (s.desktop) "on" else "off"
+            app.history.setSiteSetting(space.storageId, site, "desktop", choice)
+            // An older choice, kept for the exact host, would count again.
+            Urls.host(s.url)?.takeIf { it != site }?.let { app.history.setSiteSetting(space.storageId, it, "desktop", null) }
+        }
         applyIdentity(wv, s, hostFor(s))
         if (Urls.isHttp(s.url)) reloadForMode(s, wv, s.desktop, automatic = false) else reloadDocument(s, wv)
     }
@@ -1570,6 +1731,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun destroyWebView(s: TabSession) {
         val wv = s.webView ?: return
         s.webView = null
+        s.firstLoadPending = false
         s.hostWindowId = null
         s.loading = false
         s.progress = 0
@@ -1687,7 +1849,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         override fun canSwipeNavigate(back: Boolean): Boolean {
             val wv = s.webView ?: return false
             // On a link-opened tab's first page, swiping back returns to the tab that opened it.
-            return if (back) wv.canGoBack() || hostFor(s)?.returnsToOpener(s) == true else wv.canGoForward()
+            return if (back) canGoBack(s.tabId) || hostFor(s)?.returnsToOpener(s) == true else historySteps(s, wv, 1) != 0
         }
 
         override fun onSwipeProgress(progress: Float) {
@@ -1782,6 +1944,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val url = request.url.toString()
             val scheme = request.url.scheme?.lowercase()
             if (!request.isForMainFrame) return false
+            stopUpgradeWatch(s)
             // A page navigating on its own (no tap) can't hand over to an app through redirects.
             if (!request.isRedirect) {
                 s.externalAllowedChain = request.hasGesture()
@@ -1798,7 +1961,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     val v = documentVerdict(level, url)
                     if (blocksDocument(s, url, v)) {
                         countBlocked(s)
-                        s.error = PageError.Blocked(url)
+                        showNotice(s, PageError.Blocked(url))
                         return true
                     }
                     // The address to open: without tracking parameters (once per address in a navigation,
@@ -1815,7 +1978,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     if (upgrade != null && request.isRedirect && plainHost in s.upgradedInChain) {
                         // Its https:// page sent us back to http://: the site has no working HTTPS. Ask
                         // before opening the http:// page (HTTPS-First).
-                        s.error = PageError.Insecure(target)
+                        showNotice(s, PageError.Insecure(target))
                         s.loading = false
                         return true
                     }
@@ -1896,6 +2059,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             // The old document's media is gone with it: release the page and update the notification.
             if (media.has) bridgeEvents.onMediaChanged(s, media)
             s.automaticReload = false
+            s.failedUpgrades -= addressKey(url).orEmpty()
+            s.recovered = sameAddress(url, s.failedMainUrl)
+            s.failedMainUrl = null
             s.levelCache = levelFor(s.tabId, url)
             s.loading = true
             s.find = null
@@ -1913,14 +2079,15 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
         override fun onPageFinished(view: WebView, url: String) {
             restoreDevTools(s)
+            if (sameAddress(url, s.pendingMainUrl)) stopUpgradeWatch(s)
             s.loading = false
             s.progress = 100
-            s.canGoBack = view.canGoBack()
-            s.canGoForward = view.canGoForward()
+            updateBackForward(s, view)
             s.certificate = view.certificate
             s.blocked = s.blockedCounter.get()
             view.title?.takeIf { it.isNotBlank() }?.let { s.title = it }
-            app.store.updateTab(s.tabId) { it.copy(url = url, title = s.title) }
+            // Not [url]: a load that never opened a page (stopped, a 204, handed to an app) ends here too.
+            app.store.updateTab(s.tabId) { it.copy(title = s.title) }
             syncFromPage(s, view)
         }
 
@@ -1929,12 +2096,15 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.upgradedFrom = null
             s.url = url
             s.pageUrlForBlocking = url
-            s.canGoBack = view.canGoBack()
-            s.canGoForward = view.canGoForward()
+            updateBackForward(s, view)
             app.store.updateTab(s.tabId) { it.copy(url = url) }
             val space = spaceOf(s.tabId)
             val blocked = (s.error as? PageError.Blocked)?.url == url
-            if (!isReload && !blocked && space != null && !space.isPrivate && Urls.isHttp(url) && app.store.current.tab(s.tabId) != null) {
+            // An error page has a place in the back/forward list, but it isn't a visit.
+            val failed = sameAddress(url, s.failedMainUrl)
+            val visit = !isReload || s.recovered
+            s.recovered = false
+            if (visit && !failed && !blocked && space != null && !space.isPrivate && Urls.isHttp(url) && app.store.current.tab(s.tabId) != null) {
                 app.history.recordVisit(space.storageId, url, view.title ?: "")
             }
         }
@@ -1946,6 +2116,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             if (!request.isForMainFrame) return
             val code = if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_RESOURCE_ERROR_GET_CODE)) error.errorCode else 0
             if (code == ERROR_UNSUPPORTED_SCHEME) return
+            s.failedMainUrl = request.url.toString()
             if (offerHttp(request.url.toString(), code)) return
             s.error = PageError.Network(code, error.description?.toString() ?: "", request.url.toString())
             s.loading = false
@@ -1961,8 +2132,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             if (!failed.startsWith("https://") || Urls.host(failed) != Urls.host(original)) return false
             if (code != Int.MIN_VALUE && code !in setOf(0, ERROR_CONNECT, ERROR_FAILED_SSL_HANDSHAKE, ERROR_TIMEOUT, ERROR_UNKNOWN)) return false
             s.upgradedFrom = null
+            if (code != Int.MIN_VALUE) addressKey(failed)?.let { s.failedUpgrades += it }
             main.post {
-                s.error = PageError.Insecure(original)
+                showNotice(s, PageError.Insecure(original))
                 s.loading = false
             }
             return true
@@ -1992,6 +2164,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String) {
+            stopUpgradeWatch(s)
             s.prompt = PagePrompt.HttpAuth(host, realm) { user, pass ->
                 s.prompt = null
                 if (user != null && pass != null) handler.proceed(user, pass) else handler.cancel()
@@ -2004,6 +2177,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
          * The default cancels, and the server then fails with no hint of why.
          */
         override fun onReceivedClientCertRequest(view: WebView, request: android.webkit.ClientCertRequest) {
+            stopUpgradeWatch(s)
             val activity = hostFor(s)?.activityContext as? android.app.Activity ?: return request.cancel()
             val space = spaceOf(s.tabId)?.takeIf { !it.isPrivate }
             val remembered = space?.let { app.history.siteSettings(it.storageId, request.host)["clientCert"] }
@@ -2071,7 +2245,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.title = t
             app.store.updateTab(s.tabId) { it.copy(title = t) }
             val space = spaceOf(s.tabId)
-            if (space != null && !space.isPrivate) app.history.updateTitle(space.storageId, s.url, t)
+            // The error page's title ("Webpage not available") isn't the site's.
+            val failed = sameAddress(s.url, s.failedMainUrl)
+            if (!failed && space != null && !space.isPrivate) app.history.updateTitle(space.storageId, s.url, t)
         }
 
         override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
@@ -2391,6 +2567,40 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             return uri.buildUpon().encodedAuthority(stripped + if (uri.port != -1) ":${uri.port}" else "").build().toString()
         }
 
+        /** [url] as WebView writes it: a typed or synced address can lack the final slash or name the default port. */
+        internal fun addressKey(url: String?): String? {
+            val uri = url?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return url
+            val scheme = uri.scheme?.lowercase()
+            if (scheme != "http" && scheme != "https") return url
+            val host = uri.host?.lowercase()?.let { h -> runCatching { java.net.IDN.toASCII(h) }.getOrDefault(h) } ?: return url
+            val port = uri.port.takeIf { it != -1 && it != (if (scheme == "https") 443 else 80) }?.let { ":$it" }.orEmpty()
+            val query = uri.encodedQuery?.let { "?$it" }.orEmpty()
+            val fragment = uri.encodedFragment?.let { "#$it" }.orEmpty()
+            return "$scheme://$host$port${uri.encodedPath.orEmpty().ifEmpty { "/" }}$query$fragment"
+        }
+
+        /** Whether [a] and [b] are the same page, whichever way they are written. */
+        internal fun sameAddress(a: String?, b: String?): Boolean = a == b || addressKey(a) == addressKey(b)
+
+        private val MOBILE_LABEL = Regex("(^|\\.)(m|mobile|touch|mobi|wap)\\.")
+
+        /**
+         * Where the page at [current] has its desktop version. Mobile sites often live on their own
+         * host (en.m.wikipedia.org, m.youtube.com): back to the host the page was opened on
+         * ([original], the address before any redirects), or without the mobile label. Any other
+         * page stays at its own address: the one it was opened with can be a one-time link (add to
+         * cart, sign out, an OAuth callback), or name another place in an app that keeps its own.
+         */
+        internal fun desktopVersion(current: String, original: String?): String {
+            val plain = desktopAddress(current)
+            val now = Uri.parse(current)
+            val from = original?.takeIf { Urls.isHttp(it) && Urls.sameSite(it, current) }?.let { Uri.parse(it) } ?: return plain
+            if (!MOBILE_LABEL.containsMatchIn(now.host.orEmpty()) || MOBILE_LABEL.containsMatchIn(from.host.orEmpty())) return plain
+            // A less common label: only for the very page that was opened, its other pages may exist on this host alone.
+            if (plain == current && (from.encodedPath != now.encodedPath || from.encodedQuery != now.encodedQuery)) return plain
+            return now.buildUpon().scheme(from.scheme).encodedAuthority(from.encodedAuthority).build().toString()
+        }
+
         /**
          * A scriptlet bundle that runs at most once per frame. A cross-origin frame whose origin also
          * has a native registration gets the bundle from it and from content.js's fallback, which
@@ -2454,6 +2664,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             host == "localhost" || host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".home.arpa") ||
                 '.' !in host || host.startsWith("[") || IPV4.matches(host)
         private const val BLOCKER_WAIT_MS = 4000L
+        /** How long an address upgraded to HTTPS may stay unanswered (HTTPS-First). Chrome waits 3 to 5 s. */
+        private const val UPGRADE_WAIT_MS = 8000L
         private const val MAX_SCRIPTLET_ORIGINS = 24
         private const val MAX_SCRIPTLET_ENTRIES = 96
         private const val HISTORY_STEP_ENTRIES = 3

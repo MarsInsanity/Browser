@@ -202,7 +202,7 @@ fun PageSlot(c: WindowController, tabId: String, focused: Boolean, modifier: Mod
             }
         }
         session.error?.let {
-            ErrorOverlay(it, onRetry = { c.engine.reload(tabId) }, onBack = { c.engine.leaveBlocked(tabId) }, onContinue = { c.engine.continueBlocked(tabId) })
+            ErrorOverlay(it, onRetry = { c.engine.reload(tabId) }, onBack = { c.leaveNotice(tabId) }, onContinue = { c.engine.continueBlocked(tabId) })
         }
         SwipeIndicator(session.swipeProgress)
         PullIndicator(session.pullProgress, session.pullRefreshing)
