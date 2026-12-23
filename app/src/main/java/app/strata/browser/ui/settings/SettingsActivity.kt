@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -154,7 +155,8 @@ class SettingsActivity : ComponentActivity() {
 internal fun SettingsRoot(app: StrataApp, start: Page?, onClose: () -> Unit) {
     var page by remember { mutableStateOf(start) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding()) {
+        // Edge to edge, nothing resizes the window for the keyboard: the page ends above it, so a field stays in view.
+        BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
             val wide = maxWidth >= 720.dp
             if (wide) {
                 Row(Modifier.fillMaxSize()) {
