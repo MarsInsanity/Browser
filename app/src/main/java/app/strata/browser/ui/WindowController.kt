@@ -23,6 +23,7 @@ import app.strata.browser.StrataApp
 import app.strata.browser.engine.ContextInfo
 import app.strata.browser.engine.Profiles
 import app.strata.browser.engine.TabSession
+import app.strata.browser.input.HeldKeys
 import app.strata.browser.model.BlockingLevel
 import app.strata.browser.model.Folder
 import app.strata.browser.model.Space
@@ -77,7 +78,25 @@ class WindowController(val app: StrataApp, val windowId: String) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     var activity: BrowserActivity? = null
 
-    var palette by mutableStateOf<PaletteMode?>(null)
+    private var shownPalette by mutableStateOf<PaletteMode?>(null)
+
+    /** Counts the times the palette opened: opened again while it was still closing, its field takes the keyboard again. */
+    var paletteOpenings by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
+    /** Keys typed before the palette's field has the keyboard, for that field. */
+    val heldKeys = HeldKeys()
+
+    var palette: PaletteMode?
+        get() = shownPalette
+        set(value) {
+            if (value == null) heldKeys.stop()
+            else if (shownPalette == null) {
+                paletteOpenings++
+                heldKeys.start()
+            }
+            shownPalette = value
+        }
     var paletteText by mutableStateOf("")
     var peek by mutableStateOf<PeekState?>(null)
     var contextMenu by mutableStateOf<Pair<TabSession, ContextInfo>?>(null)
@@ -399,15 +418,19 @@ class WindowController(val app: StrataApp, val windowId: String) {
     /**
      * Shows [tabId]. Picking a tab also puts away the compact tab viewer and a floating sidebar;
      * [keepTabList]: not when the tab is chosen for the user (the next one after a close, an Undo),
-     * so closing tabs one after another in the tab viewer doesn't keep closing it.
+     * so closing tabs one after another in the tab viewer doesn't keep closing it. What covers the page
+     * (Reader, a Peek…) goes too, or the tab would open behind it. [keepPeek]: not the Peek whose own page
+     * opened the tab (a pop-up needs its opener).
      */
-    fun select(tabId: String, keepTabList: Boolean = false) {
+    fun select(tabId: String, keepTabList: Boolean = false, keepPeek: Boolean = false) {
         // A plain click (or anything else that opens a tab) ends a multiple selection.
         if (multiSelection.isNotEmpty()) clearMultiSelection()
         val tab = store.current.tab(tabId) ?: return
         store.selectTab(windowId, tabId)
         tab.splitGroupId?.let { store.focusInSplit(it, tabId) }
         if (keepTabList) return
+        clearCovers()
+        if (!keepPeek) closePeek()
         tabViewer = false
         if (compact || floatingSticky || sidebarOverlaysPage) hideFloatingSidebar()
         if (palette == PaletteMode.NEW_TAB) palette = null
@@ -488,7 +511,15 @@ class WindowController(val app: StrataApp, val windowId: String) {
         if (findOpen) closeFind()
     }
 
+    /** Puts away what would cover the palette or another tab: Reader, the Space editor and Site Controls. */
+    fun clearCovers() {
+        reader = null
+        studioSpaceId = null
+        siteControls = false
+    }
+
     fun newTab() {
+        clearCovers()
         if (compact) {
             val tab = store.openTab(currentSpace().id, Urls.NEW_TAB, TabKind.TEMP, nextToOpener = false, atTop = app.settings.current.newTabsAtTop)
             select(tab.id)
@@ -498,6 +529,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     fun editAddress() {
+        clearCovers()
         paletteText = focusedSession()?.url?.takeIf { it != Urls.NEW_TAB } ?: ""
         palette = PaletteMode.EDIT
     }
@@ -511,6 +543,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         if (openPairing(url)) return
         when (where) {
             OpenIn.CURRENT -> {
+                closePeek() // it would cover the page that opens
                 val tab = store.current.tab(current)
                 if (tab == null || tab.spaceId != space.id) openNew(url, space, select = true)
                 else engine.load(tab.id, url, activity)
@@ -577,6 +610,29 @@ class WindowController(val app: StrataApp, val windowId: String) {
     /** Whether a page has the keyboard (tests stand in for it, as for [requestPageFocus]). */
     internal var pageHasKeyboard: (android.view.View) -> Boolean = { it.hasFocus() }
 
+    /** Shortcuts the page got first, by time and key: one it didn't use comes back, once ([takeBack]). */
+    private val givenToPage = ArrayDeque<Pair<Long, Int>>()
+
+    /** Whether a website has the keyboard with nothing over it, so [e] is its own before it is a shortcut. */
+    fun giveToPage(e: android.view.KeyEvent): Boolean {
+        if (activity == null || palette != null || reader != null || studioSpaceId != null || windowsDialog) return false
+        val s = pageForKeys() ?: return false
+        // A page with a dialog up answers no keys until it is closed.
+        if (!Urls.isHttp(s.url) || s.error != null || s.prompt != null) return false
+        val v = s.webView ?: return false
+        if (!v.isAttachedToWindow || !pageHasKeyboard(v)) return false
+        givenToPage.addLast(e.eventTime to e.keyCode)
+        if (givenToPage.size > 16) givenToPage.removeFirst()
+        return true
+    }
+
+    /** The page didn't use [e]: true when it was given to it as a shortcut (only the first time, so none runs twice). */
+    fun takeBack(e: android.view.KeyEvent): Boolean =
+        e.action == android.view.KeyEvent.ACTION_DOWN && givenToPage.remove(e.eventTime to e.keyCode)
+
+    /** The page keys go to: an open Peek's, else the focused tab's. */
+    fun pageForKeys(): TabSession? = peek?.session ?: focusedSession()
+
     private fun focusView(v: android.view.View) {
         v.post { if (v.isAttachedToWindow) requestPageFocus(v) }
     }
@@ -629,6 +685,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             palette = null
             if (Urls.isExternalScheme(url)) { openInApp(url); return }
             if (openPairing(url)) return
+            closePeek()
             store.updateTab(sel.id) { it.copy(url = url) }
             engine.session(sel.id).url = url
             engine.load(sel.id, url, activity)
@@ -693,10 +750,10 @@ class WindowController(val app: StrataApp, val windowId: String) {
         if (customTab != null) {
             store.updateTab(tabId) { it.copy(hidden = true) }
             customTabStack += tabId
-            select(tabId)
+            select(tabId, keepPeek = true)
             return
         }
-        if (!background) select(tabId)
+        if (!background) select(tabId, keepPeek = true)
         else notice = Notice("Opened in background", "Show") { select(tabId) }
     }
 
@@ -768,6 +825,9 @@ class WindowController(val app: StrataApp, val windowId: String) {
     /** Ctrl+W. On a pinned tab: reset it to its pinned address and stay on it (as Zen does). */
     fun closeFocused() {
         peek?.let { closePeek(); return }
+        if (reader != null) { reader = null; return }
+        // A Custom Tab's page leaves the stack (the last one closes the Custom Tab), and never goes to the Archive.
+        if (customTab != null) { customTabStack.lastOrNull()?.let(::closeCustomTabPage); return }
         val id = focusedTabId() ?: return
         val tab = store.current.tab(id)
         if (tab?.kind == TabKind.PIN && tab.homeUrl != null) {
@@ -1173,7 +1233,11 @@ class WindowController(val app: StrataApp, val windowId: String) {
         return false
     }
 
-    fun openFind() { findOpen = true }
+    /** Counts Ctrl+F: with the find bar already open, its field takes the keyboard back, its text selected. */
+    var findRequest by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
+    fun openFind() { findOpen = true; findRequest++ }
     fun closeFind() {
         findOpen = false
         focusedTabId()?.let { engine.find(it, null) }

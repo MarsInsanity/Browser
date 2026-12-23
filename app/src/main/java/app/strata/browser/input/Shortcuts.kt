@@ -18,12 +18,46 @@ object Shortcuts {
     /** Split View keys share Ctrl+Shift+←/→ with word selection in text fields: only taken in a split. */
     private fun inSplit(c: WindowController): Boolean = c.store.current.let { s -> s.split(s.tab(c.selectedTabId())?.splitGroupId) != null }
 
+    /** The same keys while text is being edited (a field, or the page's own) select by word, in a split too. */
+    private fun canMoveCard(c: WindowController): Boolean = inSplit(c) && c.activity?.window?.currentFocus?.onCheckIsTextEditor() != true
+
     /**
      * Keys that act on the page (find, zoom, reload, print) wait while Reader, Peek, Studio or All
      * Windows covers it: Ctrl+F used to focus a find field hidden under the Reader, searching the
      * page behind it.
      */
     private fun pageShown(c: WindowController): Boolean = c.reader == null && c.peek == null && c.studioSpaceId == null && !c.windowsDialog
+
+    /**
+     * What still works while the Space (or private browsing) is locked: leaving it, and what doesn't
+     * touch its tabs. The page under the lock screen stays loaded, so Ctrl+P printed it, Ctrl+Shift+C
+     * copied its address and Ctrl+W closed it.
+     */
+    private val whileLocked = setOf("New Window", "Private Browsing", "Previous Space", "Next Space", "Settings")
+
+    /**
+     * A Custom Tab shows only the pages of the link an app opened: just the keys that act on them. The
+     * others would replace the app's page with one of the browser's tabs, or clear tabs nobody sees there.
+     */
+    private val inCustomTab = setOf(
+        "Back", "Forward", "Reload Page", "Reload from Origin", "Stop Loading", "Find in Page", "Find Next", "Find Previous",
+        "Zoom In", "Zoom Out", "Actual Size", "Print", "Copy Page Link", "Copy Link as Markdown",
+        "Developer Tools", "JavaScript Console", "Inspect Elements", "Close Tab",
+    )
+
+    /**
+     * Keys a page never gets first: tabs, windows, the address, Spaces, Split View and zoom. WebView zooms
+     * on Ctrl +, - and 0 by itself, and moves the focus out of the page for arrows the page doesn't use, so
+     * those can't wait for it either. Every other shortcut is the page's first, as in Chrome: Ctrl+S saves
+     * in a web editor, and hides the sidebar where the page has no use for it.
+     */
+    private val browserKeys = setOf(
+        KeyEvent.KEYCODE_T, KeyEvent.KEYCODE_N, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_L,
+        KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN,
+        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+        KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_NUMPAD_ADD,
+        KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT, KeyEvent.KEYCODE_0,
+    )
 
     internal val bindings = listOf(
         Binding("New Tab", KeyEvent.KEYCODE_T) { it.newTab() },
@@ -38,7 +72,7 @@ object Shortcuts {
             if (undo != null) { c.notice = null; undo() } else c.reopenClosed()
         },
         Binding("Open Location", KeyEvent.KEYCODE_L) { it.editAddress() },
-        Binding("Command Palette", KeyEvent.KEYCODE_K) { it.paletteText = ""; it.palette = PaletteMode.EDIT },
+        Binding("Command Palette", KeyEvent.KEYCODE_K) { it.clearCovers(); it.paletteText = ""; it.palette = PaletteMode.EDIT },
         Binding("Back", KeyEvent.KEYCODE_LEFT_BRACKET) { it.back() },
         Binding("Forward", KeyEvent.KEYCODE_RIGHT_BRACKET) { it.forward() },
         Binding("Back", KeyEvent.KEYCODE_DPAD_LEFT, ctrl = false, alt = true) { it.back() },
@@ -60,8 +94,8 @@ object Shortcuts {
         Binding("Next Space", KeyEvent.KEYCODE_DPAD_RIGHT, alt = true) { it.cycleSpace(1) },
         Binding("Focus Previous Split Card", KeyEvent.KEYCODE_DPAD_LEFT, shift = true, alt = true, active = ::inSplit) { it.focusSplitCard(-1) },
         Binding("Focus Next Split Card", KeyEvent.KEYCODE_DPAD_RIGHT, shift = true, alt = true, active = ::inSplit) { it.focusSplitCard(1) },
-        Binding("Move Split Card Left", KeyEvent.KEYCODE_DPAD_LEFT, shift = true, active = ::inSplit) { it.moveSplitCard(-1) },
-        Binding("Move Split Card Right", KeyEvent.KEYCODE_DPAD_RIGHT, shift = true, active = ::inSplit) { it.moveSplitCard(1) },
+        Binding("Move Split Card Left", KeyEvent.KEYCODE_DPAD_LEFT, shift = true, active = ::canMoveCard) { it.moveSplitCard(-1) },
+        Binding("Move Split Card Right", KeyEvent.KEYCODE_DPAD_RIGHT, shift = true, active = ::canMoveCard) { it.moveSplitCard(1) },
         Binding("Separate All Tabs", KeyEvent.KEYCODE_U, alt = true) { it.separateSplit() },
         Binding("Find in Page", KeyEvent.KEYCODE_F, active = ::pageShown) { it.openFind() },
         // As in Chrome: the next or previous match, opening the find bar if it's closed.
@@ -91,7 +125,8 @@ object Shortcuts {
         Binding("Open Peek as Tab", KeyEvent.KEYCODE_O, active = { it.peek != null }) { it.promotePeek() },
     )
 
-    fun handle(c: WindowController, e: KeyEvent): Boolean {
+    /** [pageFirst]: a page with the keyboard gets the shortcuts that aren't [browserKeys] first (false once it passed on one). */
+    fun handle(c: WindowController, e: KeyEvent, pageFirst: Boolean = true): Boolean {
         if (e.action != KeyEvent.ACTION_DOWN) return false
         // The Mozilla sign-in sheet is modal: keys go to its page (Escape closes it), not to the tabs behind it.
         if (c.syncDialog) return e.keyCode == KeyEvent.KEYCODE_ESCAPE && c.handleBack()
@@ -100,15 +135,27 @@ object Shortcuts {
         val alt = e.isAltPressed
         // The palette's field uses Esc (reject the gray completion, then close) and Ctrl+N/P (move the selection).
         if (c.palette != null && (e.keyCode == KeyEvent.KEYCODE_ESCAPE || (ctrl && !shift && !alt && e.keyCode in setOf(KeyEvent.KEYCODE_N, KeyEvent.KEYCODE_P)))) return false
+        val locked = c.app.isLocked(c.currentSpace())
+        // "+" and "-" zoom by what the key types: on many layouts they are where the US has ] [ = / or 6.
+        if (ctrl && !alt) when (e.getUnicodeChar(e.metaState and KeyEvent.META_SHIFT_MASK)) {
+            '+'.code -> return locked || pageShown(c).also { if (it) c.zoom(1) }
+            '-'.code -> return locked || pageShown(c).also { if (it) c.zoom(-1) }
+        }
         // Tab and Space selection by number.
-        if (e.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 && !shift) {
+        if (e.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 && !shift && c.customTab == null) {
             val n = e.keyCode - KeyEvent.KEYCODE_1
-            if (ctrl && !alt) { c.selectTabIndex(n); return true }
-            if (alt && !ctrl) { c.selectSpaceIndex(n); return true }
+            if (ctrl && !alt) { if (!locked) c.selectTabIndex(n); return true }
+            // Right Alt with a key that types something is AltGr: @, {, [, #… on most European layouts.
+            val types = e.metaState and KeyEvent.META_ALT_RIGHT_ON != 0 && e.getUnicodeChar(e.metaState) != 0
+            if (alt && !ctrl && !types) { c.selectSpaceIndex(n); return true }
         }
         when (e.keyCode) {
-            KeyEvent.KEYCODE_F5 -> { c.reload(bypass = ctrl); return true }
-            KeyEvent.KEYCODE_F12 -> { c.toggleDevTools(); return true }
+            KeyEvent.KEYCODE_F5 -> {
+                if (!locked && pageFirst && c.giveToPage(e)) return false
+                if (!locked) c.reload(bypass = ctrl)
+                return true
+            }
+            KeyEvent.KEYCODE_F12 -> { if (!locked) c.toggleDevTools(); return true }
             KeyEvent.KEYCODE_ESCAPE -> {
                 c.fullscreenSession()?.let { c.exitFullscreen(it); return true }
                 if (c.palette != null || c.peek != null || c.siteControls || c.findOpen || c.reader != null || c.utility != null || c.contextMenu != null ||
@@ -123,7 +170,10 @@ object Shortcuts {
         }
         if (!ctrl && !alt) return false
         val match = bindings.firstOrNull { it.key == e.keyCode && it.ctrl == ctrl && it.shift == shift && it.alt == alt } ?: return false
+        if (c.customTab != null && match.label !in inCustomTab) return false
+        if (locked && match.label !in whileLocked) return true
         if (!match.active(c)) return false
+        if (pageFirst && match.key !in browserKeys && c.giveToPage(e)) return false
         match.run(c)
         return true
     }

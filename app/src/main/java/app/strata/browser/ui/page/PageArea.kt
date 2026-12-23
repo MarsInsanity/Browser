@@ -601,9 +601,18 @@ internal fun ErrorOverlay(error: PageError, onRetry: () -> Unit, onBack: () -> U
 @Composable
 private fun FindBar(c: WindowController, tabId: String, modifier: Modifier) {
     val session = c.engine.session(tabId)
-    var query by remember(tabId) { mutableStateOf(session.find?.query ?: "") }
+    var field by remember(tabId) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(session.find?.query ?: "")) }
+    val query = field.text
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(c.findRequest) {
+        if (c.palette != null) return@LaunchedEffect // it has the keyboard, over the page
+        field = field.copy(selection = androidx.compose.ui.text.TextRange(0, field.text.length))
+        runCatching { focus.requestFocus() }
+    }
+    // The bar stays with the window's focused tab: one it leaves keeps no matches marked (no bar there could clear them).
+    androidx.compose.runtime.DisposableEffect(tabId) {
+        onDispose { if (c.focusedTabId() != tabId && c.engine.peekSession(tabId) != null) c.engine.find(tabId, null) }
+    }
     Surface(
         modifier.padding(12.dp).widthIn(max = 440.dp).fillMaxWidth(),
         shape = RoundedCornerShape(14.dp), shadowElevation = 6.dp, color = MaterialTheme.colorScheme.surface,
@@ -612,8 +621,8 @@ private fun FindBar(c: WindowController, tabId: String, modifier: Modifier) {
             Icon(Icons.Rounded.Search, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(8.dp))
             BasicTextField(
-                query,
-                { query = it; c.engine.find(tabId, it) },
+                field,
+                { if (it.text != field.text) c.engine.find(tabId, it.text); field = it },
                 singleLine = true,
                 textStyle = TextStyle(fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),

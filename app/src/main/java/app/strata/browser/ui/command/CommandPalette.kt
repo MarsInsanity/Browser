@@ -174,7 +174,7 @@ fun paletteActions(c: WindowController): List<PaletteItem.Action> = buildList {
             if (g.tabIds.size >= 3) add(PaletteItem.Action("Split as Grid", app.strata.browser.ui.page.splitLayoutIcon(app.strata.browser.model.SplitLayout.GRID), null) { c.store.setSplitLayout(g.id, app.strata.browser.model.SplitLayout.GRID) })
         }
         add(PaletteItem.Action("Find in Page", Icons.Rounded.Search, "Ctrl F") { c.openFind() })
-        add(PaletteItem.Action("Show or Hide Reader", Icons.Rounded.ChromeReaderMode, "Ctrl Shift R") { c.toggleReader() })
+        add(PaletteItem.Action("Show or Hide Reader", Icons.Rounded.ChromeReaderMode, "Ctrl Alt R") { c.toggleReader() })
         add(PaletteItem.Action("Toggle Desktop Site", Icons.Rounded.DesktopWindows, null) { c.toggleDesktop() })
         add(PaletteItem.Action("Translate Page", Icons.Rounded.Translate, null) { c.translatePage() })
         add(PaletteItem.Action("Toggle Content Blocking", Icons.Rounded.Shield, null) { c.toggleSiteBlocking() })
@@ -226,21 +226,30 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     // A tab titled exactly what was typed comes before those that only contain it (a stable sort keeps
     // the rest in sidebar order), so a run of partial matches can't push it out of the rows.
     val exact = { t: Tab -> t.displayTitle.trim().equals(q, ignoreCase = true) }
+    val fixed = Urls.fixup(q, c.searchTemplate(space))
+    val isAddress = looksLikeUrl && Urls.isAddress(q)
+    val showsAddress = { t: Tab -> isAddress && Urls.sameAddress(t.url, fixed) }
     val openTabs = s.tabs.filter { t ->
         val sp = s.space(t.spaceId)
         if (t.hidden) return@filter false
         // Never a locked Space's tabs (their titles and addresses are what the lock hides).
         sp != null && (!sp.isPrivate || sp.id == space.id) && !c.app.isLocked(sp, s) &&
-            (t.displayTitle.lowercase().contains(lower) || t.url.lowercase().contains(lower))
+            (t.displayTitle.lowercase().contains(lower) || t.url.lowercase().contains(lower) || showsAddress(t))
     }.sortedByDescending(exact)
-    val inSpace = openTabs.filter { it.spaceId == space.id }
-    val tabMatch = inSpace.firstOrNull(exact)
-        ?: inSpace.firstOrNull { Urls.displayHost(it.url).startsWith(lower) || it.displayTitle.lowercase().startsWith(lower) }
-    if (tabMatch != null && q.length >= 2) top += PaletteItem.SwitchTab(tabMatch, null)
+    // Never the tab already on screen: Return on the name of its site "switched" to it, so nothing happened.
+    val inSpace = openTabs.filter { it.spaceId == space.id && it.id != focused }
+    val tabMatch = if (q.length < 2) null else inSpace.firstOrNull(exact) ?: inSpace.firstOrNull(showsAddress) ?: inSpace.firstOrNull { t ->
+        val host = Urls.displayHost(t.url)
+        // A whole address opens: a tab on another page of that site is listed below. Part of a name goes to its tab.
+        if (isAddress) host.startsWith(lower) && host != lower
+        else host.startsWith(lower) || t.displayTitle.lowercase().startsWith(lower)
+    }
+    if (tabMatch != null) top += PaletteItem.SwitchTab(tabMatch, null)
     // Intent row: open the address, or search.
-    val fixed = Urls.fixup(q, c.searchTemplate(space))
-    if (looksLikeUrl) top += PaletteItem.Open(fixed, Urls.displayUrl(fixed).ifBlank { q }, "Open address")
+    if (isAddress) top += PaletteItem.Open(fixed, Urls.displayUrl(fixed).ifBlank { q }, "Open address")
     top += PaletteItem.Search(q, engineName)
+    // A name with an ending the internet doesn't have is searched first (node.js); a company's own network may have it.
+    if (looksLikeUrl && !isAddress) Urls.address(q)?.let { top += PaletteItem.Open(it, Urls.displayUrl(it).ifBlank { q }, "Open address") }
     sections += PaletteSection(null, top)
 
     val tabs = (inSpace + openTabs.filter { it.spaceId != space.id }).sortedByDescending(exact)
@@ -284,7 +293,7 @@ fun CommandPalette(c: WindowController) {
 private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float, sheet: Modifier) {
     val colors = LocalSpaceColors.current
     val space = c.currentSpace()
-    var field by remember(mode) { mutableStateOf(TextFieldValue(c.paletteText, TextRange(0, c.paletteText.length))) }
+    var field by remember(mode, c.paletteOpenings) { mutableStateOf(TextFieldValue(c.paletteText, TextRange(0, c.paletteText.length))) }
     var history by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     var selectedIndex by remember { mutableIntStateOf(0) }
@@ -293,7 +302,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
     val query = field.text
     val typedSinceOpen = query != c.paletteText
     // Esc or Delete rejects the gray completion (Return then runs what was typed); typing brings it back.
-    var allowCompletion by remember(mode) { mutableStateOf(true) }
+    var allowCompletion by remember(mode, c.paletteOpenings) { mutableStateOf(true) }
 
     LaunchedEffect(query, space.storageId) {
         history = if (query.isBlank() || space.isPrivate) emptyList()
@@ -315,7 +324,17 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
             }.getOrDefault(emptyList())
         }
     }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(c.paletteOpenings) {
+        val focused = runCatching { focus.requestFocus() }.getOrDefault(false)
+        // What was typed while it opened, a frame apart: each key acts on the text and rows the one before left.
+        while (focused) {
+            val keys = c.heldKeys.next()
+            if (keys.isEmpty()) break
+            keys.forEach { c.activity?.deliverKey(it) }
+            androidx.compose.runtime.withFrameNanos { }
+        }
+        c.heldKeys.stop()
+    }
 
     // The rows follow the tabs and Spaces while the palette is open (one closed in another window leaves them).
     val session by c.store.state.collectAsState()
@@ -367,7 +386,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
 
     fun submit(where: OpenIn) {
         if (completion != null && flat.getOrNull(selectedIndex) !is PaletteItem.SwitchTab && selectedIndex == 0) {
-            val url = Urls.fixup(completion, c.searchTemplate(space))
+            val url = Urls.fixup(completion, c.searchTemplate(space), anyEnding = true) // a site visited before
             c.palette = null
             if (mode == PaletteMode.NEW_TAB) c.openFromNewTab(url, where) else c.open(url, where)
             c.focusPage(where)
@@ -447,7 +466,13 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
                                         Key.DirectionUp -> { selectedIndex = (selectedIndex - 1).coerceAtLeast(0); true }
                                         Key.N -> if (e.isCtrlPressed) { selectedIndex = (selectedIndex + 1).coerceAtMost(flat.lastIndex); true } else false
                                         Key.P -> if (e.isCtrlPressed) { selectedIndex = (selectedIndex - 1).coerceAtLeast(0); true } else false
-                                        Key.Tab, Key.DirectionRight, Key.MoveEnd -> if (completion != null) {
+                                        // Tab takes the completion, else moves through the rows: it never leaves the field.
+                                        Key.Tab -> {
+                                            if (completion != null && !e.isShiftPressed) field = TextFieldValue(completion, TextRange(completion.length))
+                                            else selectedIndex = (selectedIndex + if (e.isShiftPressed) -1 else 1).coerceIn(0, flat.lastIndex.coerceAtLeast(0))
+                                            true
+                                        }
+                                        Key.DirectionRight, Key.MoveEnd -> if (completion != null) {
                                             field = TextFieldValue(completion, TextRange(completion.length)); true
                                         } else false
                                         Key.Escape -> { if (completion != null) allowCompletion = false else c.palette = null; true }
@@ -581,16 +606,21 @@ private fun PaletteRow(c: WindowController, item: PaletteItem, selected: Boolean
 
 /** Tiny arithmetic evaluator for the palette: + − × ÷ ^ % and parentheses. */
 object Calculator {
+    /** 12,500 or 1,234,567: commas between groups of three digits. */
+    private val thousands = Regex("(?<![\\d.,])[1-9]\\d{0,2}(,\\d{3})+(?![\\d,])")
+
     fun evaluate(input: String): String? {
         val text = input.replace('×', '*').replace('÷', '/').replace('−', '-').replace(" ", "")
         if (text.length < 3 || !text.any { it in "+-*/^%" } || !text.all { it.isDigit() || it in "+-*/^%().," }) return null
         if (!text.any { it.isDigit() }) return null
         return runCatching {
-            val p = Parser(text.replace(',', '.'))
+            // Any other comma, and each one where it is the decimal separator, is a decimal point.
+            val grouped = java.text.DecimalFormatSymbols.getInstance().decimalSeparator != ','
+            val p = Parser((if (grouped) thousands.replace(text) { it.value.replace(",", "") } else text).replace(',', '.'))
             val v = p.expr()
             if (p.pos != p.s.length || v.isNaN() || v.isInfinite()) null
             else if (v == Math.floor(v) && kotlin.math.abs(v) < 1e15) v.toLong().toString()
-            else "%.10g".format(v).trimEnd('0').trimEnd('.')
+            else "%.10g".format(v).let { r -> r.substringBefore('e').trimEnd('0').trimEnd('.', ',') + r.drop(r.substringBefore('e').length) }
         }.getOrNull()
     }
 

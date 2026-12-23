@@ -248,7 +248,7 @@ private fun ContextMenuItems(c: WindowController, session: TabSession, info: Con
         MenuEntry("Search $engineName for “$short”", Icons.Rounded.Search, onClick = done {
             c.openNew(Urls.searchUrl(selection, c.searchTemplate(space)), space, select = true, opener = tabId)
         })
-        val asUrl = selection.trim().takeIf { !it.contains(' ') && (it.startsWith("http") || Regex("^[\\w-]+(\\.[\\w-]+)+(/\\S*)?$").matches(it)) }
+        val asUrl = selection.trim().takeIf { !it.contains(' ') && (it.startsWith("http") || Regex("^[\\w-]+(\\.[\\w-]+)+(/\\S*)?$").matches(it)) && Urls.isAddress(it) }
         if (asUrl != null) MenuEntry("Go to $short", Icons.Rounded.Public, onClick = done { c.openNew(Urls.fixup(asUrl, c.searchTemplate(space)), space, select = true, opener = tabId) })
         MenuEntry("Translate “$short”", Icons.Rounded.Translate, onClick = done {
             c.openNew("https://translate.google.com/?sl=auto&op=translate&text=" + Uri.encode(selection), space, select = true, opener = tabId)
@@ -283,6 +283,9 @@ private fun ContextMenuItems(c: WindowController, session: TabSession, info: Con
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun ReaderOverlay(c: WindowController) {
+    // It belongs to its article's tab: gone when the window shows another (closed, a Space switch).
+    val shown = c.focusedTabId(c.store.state.collectAsState().value)
+    LaunchedEffect(shown, c.reader) { if (c.reader?.tabId != shown) c.reader = null }
     val content = app.strata.browser.ui.components.rememberLast(c.reader) ?: return
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
     var size by remember { mutableStateOf(19) }

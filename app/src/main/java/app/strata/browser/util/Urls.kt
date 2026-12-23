@@ -11,12 +11,30 @@ import java.util.Locale
 object Urls {
     const val NEW_TAB = "about:blank"
     const val INTERNAL_SCHEME = "strata"
+    private const val NO_SEARCH = "$INTERNAL_SCHEME:search?q=%s"
 
     private val schemeRegex = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
     private val hostLike = Regex("^(localhost|\\[[0-9a-fA-F:]+]|[\\p{L}\\p{N}-]+(\\.[\\p{L}\\p{N}-]+)+)(:\\d{1,5})?(/.*)?$")
 
-    /** Turns what the user typed into something loadable: a URL or a search. */
-    fun fixup(input: String, searchTemplate: String): String {
+    private val ipv4 = Regex("^((25[0-5]|2[0-4]\\d|1?\\d?\\d)(\\.(?!$)|$)){4}$")
+    /** Endings of names on the local network, which aren't on the internet's list. */
+    private val localEndings = setOf("local", "lan", "internal", "home", "test", "localhost")
+
+    /** Whether [text], which looks like an address, has a host that can be one: not node.js, 3.14 or package.json. */
+    private fun hasKnownEnding(text: String): Boolean {
+        val host = text.substringBefore('?').substringBefore('#')
+        // A port, a path or an IPv6 address leaves no doubt.
+        if (host.contains(':') || host.contains('/')) return true
+        if (host.equals("localhost", ignoreCase = true) || ipv4.matches(host)) return true
+        val ending = host.substringAfterLast('.').lowercase(Locale.ROOT)
+        return ending in localEndings || ending in TopLevelDomains
+    }
+
+    /**
+     * Turns what the user typed into something loadable: a URL or a search. [anyEnding]: a host name counts
+     * as an address whatever its last part, for where one is known to be meant (an intranet's wiki.corp).
+     */
+    fun fixup(input: String, searchTemplate: String, anyEnding: Boolean = false): String {
         val text = input.trim()
         if (text.isEmpty()) return NEW_TAB
         if (text.startsWith("about:") || text.startsWith("$INTERNAL_SCHEME:")) return text
@@ -30,9 +48,12 @@ object Urls {
             if (hostLike.matches(text)) return withScheme(text)
             return searchUrl(text, searchTemplate)
         }
-        if (hostLike.matches(text) || Patterns.WEB_URL.matcher(text).matches()) return withScheme(text)
+        if ((hostLike.matches(text) || Patterns.WEB_URL.matcher(text).matches()) && (anyEnding || hasKnownEnding(text))) return withScheme(text)
         return searchUrl(text, searchTemplate)
     }
+
+    /** Whether [input] typed in the address field opens a page rather than searching. */
+    fun isAddress(input: String): Boolean = !fixup(input, NO_SEARCH).startsWith(NO_SEARCH.substringBefore('%'))
 
     /**
      * What the user typed as a tab's own address (a pinned or saved tab's URL): a web address,
@@ -41,7 +62,7 @@ object Urls {
     fun address(input: String): String? {
         val text = input.trim()
         if (text.isEmpty() || text.startsWith("javascript:", ignoreCase = true)) return null
-        val url = fixup(text, "$INTERNAL_SCHEME:search?q=%s")
+        val url = fixup(text, NO_SEARCH, anyEnding = true)
         if (url.startsWith("$INTERNAL_SCHEME:search?")) return null
         val scheme = url.substringBefore(':').lowercase(Locale.ROOT)
         return url.takeIf { scheme in setOf("http", "https", "file", "about", INTERNAL_SCHEME) }
@@ -135,6 +156,12 @@ object Urls {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return url
         if (uri.scheme != "http" && uri.scheme != "https") return url
         return displayHost(url)
+    }
+
+    /** The same page, whatever the scheme, "www." or a slash at the end. */
+    fun sameAddress(a: String, b: String): Boolean {
+        fun afterHost(url: String) = url.substringAfter("://").dropWhile { it != ':' && it != '/' }.trimEnd('/')
+        return displayHost(a) == displayHost(b) && afterHost(a) == afterHost(b)
     }
 
     fun isHttp(url: String?): Boolean =
