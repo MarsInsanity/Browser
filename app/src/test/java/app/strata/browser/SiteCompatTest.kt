@@ -732,7 +732,9 @@ class SiteCompatTest {
         assertEquals("150", app.history.siteSettings(space.storageId, "news.example")[TabEngine.SITE_ZOOM])
         // A page of the site opens at it in any tab of the Space (the bridge answers at document start).
         val bridge = sc.webView!!.getTag(R.id.strata_bridge) as JsBridge
+        sc.pageUrlForBlocking = "https://news.example/later" // as the page's own request sets it
         assertEquals(150, bridge.zoom("https://news.example/later"))
+        sc.pageUrlForBlocking = "https://shop.example/"
         assertEquals(default, bridge.zoom("https://shop.example/"))
         assertEquals(default, (sp.webView!!.getTag(R.id.strata_bridge) as JsBridge).zoom("https://news.example/later"))
         // Following a link to another site: that site's zoom, shown in Site Controls.

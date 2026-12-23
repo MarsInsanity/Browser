@@ -42,8 +42,6 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
     var input: InputListener? = null
     var swipeEnabled = true
 
-    /** Uptime of the last horizontal scroll inside the page (reported by the content script). */
-    @Volatile var lastInnerHScroll: Long = 0
     var lastTouchX = 0f
         private set
     var lastTouchY = 0f
@@ -74,6 +72,8 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
     private var tracking = false
     private var decided = false
     private var navigating = false
+    private var overscrolled = false  // the page had nothing left to scroll sideways in this gesture
+    private var swipeFrom = 0f        // where the swipe took over from the page
     private var startX = 0f
     private var startY = 0f
     private var totalDx = 0f
@@ -100,6 +100,7 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
     private var wheelAccum = 0f
     private var wheelLastAt = 0L
     private var wheelNavigating = false
+    private var wheelOverscrolled = false
     private val wheelReset = Runnable { endWheel(commit = true) }
 
     private fun markSecondary(x: Float, y: Float) {
@@ -212,6 +213,10 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
 
     override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
         super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
+        if (clampedX) {
+            if (tracking) overscrolled = true
+            if (SystemClock.uptimeMillis() - wheelLastAt < 200) wheelOverscrolled = true
+        }
         if (!clampedY || scrollY != 0) return
         if (pullArmed && !pulling) pullPending = true
         if (SystemClock.uptimeMillis() - wheelPullLastAt < 200) wheelPullArmed = true
@@ -251,14 +256,19 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
     }
 
     @androidx.annotation.VisibleForTesting
-    internal fun onOverScrolledForTest() = onOverScrolled(0, 0, false, true)
+    internal fun onOverScrolledForTest(sideways: Boolean = false) = onOverScrolled(0, 0, sideways, !sideways)
 
+    /**
+     * The page scrolls first: a swipe navigates once the page has nothing left to scroll that way, which
+     * Chromium reports through [onOverScrolled]. Carousels, wide tables and maps keep theirs.
+     */
     private fun trackSwipe(ev: MotionEvent) {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 tracking = isTouchpadSwipe(ev)
                 decided = false
                 navigating = false
+                overscrolled = false
                 startX = ev.x; startY = ev.y
                 totalDx = 0f; totalDy = 0f
             }
@@ -277,19 +287,24 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
                     decided = true
                     val horizontal = abs(totalDx) > abs(totalDy) * 1.8f
                     val back = totalDx > 0
-                    val innerScrolled = SystemClock.uptimeMillis() - lastInnerHScroll < 250
-                    navigating = horizontal && !innerScrolled &&
-                        !canScrollHorizontally(if (back) -1 else 1) &&
-                        input?.canSwipeNavigate(back) == true
-                    if (!navigating) tracking = false
+                    if (!horizontal || canScrollHorizontally(if (back) -1 else 1) || input?.canSwipeNavigate(back) != true) {
+                        tracking = false
+                        return
+                    }
                 }
-                if (navigating) input?.onSwipeProgress((totalDx / commitDistance).coerceIn(-1.2f, 1.2f))
+                if (!navigating) {
+                    if (!overscrolled) return
+                    navigating = true
+                    swipeFrom = totalDx - sign(totalDx) * slop * 2
+                }
+                input?.onSwipeProgress(((totalDx - swipeFrom) / commitDistance).coerceIn(-1.2f, 1.2f))
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (navigating) {
-                    val commit = ev.actionMasked == MotionEvent.ACTION_UP && abs(totalDx) >= commitDistance
+                    val swiped = totalDx - swipeFrom
+                    val commit = ev.actionMasked == MotionEvent.ACTION_UP && abs(swiped) >= commitDistance
                     input?.onSwipeProgress(0f)
-                    if (commit) input?.onSwipeNavigate(back = totalDx > 0)
+                    if (commit) input?.onSwipeNavigate(back = swiped > 0)
                 }
                 tracking = false; decided = false; navigating = false
             }
@@ -317,26 +332,29 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
             lastTouchX = event.x; lastTouchY = event.y
             input?.onUserInput()
             if (event.actionButton == MotionEvent.BUTTON_SECONDARY) markSecondary(event.x, event.y)
-            if (event.actionButton == MotionEvent.BUTTON_BACK) { input?.onSwipeNavigate(back = true); return true }
-            if (event.actionButton == MotionEvent.BUTTON_FORWARD) { input?.onSwipeNavigate(back = false); return true }
+            if (event.actionButton == MotionEvent.BUTTON_FORWARD) input?.onSwipeNavigate(back = false)
         }
+        // The side buttons are kept from the page, which would go back or forward as well. Android also sends
+        // the Back key for the back button, so that one is system Back; nothing handles a Forward key.
+        if ((event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS || event.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE) &&
+            (event.actionButton == MotionEvent.BUTTON_BACK || event.actionButton == MotionEvent.BUTTON_FORWARD)
+        ) return true
         if (event.actionMasked == MotionEvent.ACTION_HOVER_MOVE) {
             lastTouchX = event.x; lastTouchY = event.y
         }
         return super.onGenericMotionEvent(event)
     }
 
-    /** [delta] > 0 means content should move right, i.e. "go back". */
+    /** [delta] > 0 means content should move right, i.e. "go back". Counts once the page has overscrolled, as in [trackSwipe]. */
     private fun handleWheel(delta: Float) {
         val now = SystemClock.uptimeMillis()
-        if (now - wheelLastAt > 350) { wheelAccum = 0f; wheelNavigating = false }
+        if (now - wheelLastAt > 350) { wheelAccum = 0f; wheelNavigating = false; wheelOverscrolled = false }
         wheelLastAt = now
-        if (wheelAccum != 0f && sign(delta) != sign(wheelAccum)) wheelAccum = 0f
-        wheelAccum += delta
+        if (wheelAccum != 0f && sign(delta) != sign(wheelAccum)) { wheelAccum = 0f; wheelOverscrolled = false }
+        wheelAccum = if (wheelOverscrolled || wheelNavigating) wheelAccum + delta else delta
         val back = wheelAccum > 0
         if (!wheelNavigating) {
-            val innerScrolled = now - lastInnerHScroll < 250
-            if (abs(wheelAccum) < 0.6f || innerScrolled || canScrollHorizontally(if (back) -1 else 1) || input?.canSwipeNavigate(back) != true) return
+            if (!wheelOverscrolled || abs(wheelAccum) < 0.6f || canScrollHorizontally(if (back) -1 else 1) || input?.canSwipeNavigate(back) != true) return
             wheelNavigating = true
         }
         input?.onSwipeProgress((wheelAccum / WHEEL_COMMIT).coerceIn(-1.2f, 1.2f))

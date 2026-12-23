@@ -26,13 +26,13 @@
   //   window.chrome, as WebView doesn't.
   const UA = navigator.userAgent;
   const chromeIdentity = /\bChrome\/\d/.test(UA) && !/; wv\)/.test(UA) && !/\bFirefox\//.test(UA);
-  const captchaFrame = /(^|\.)(challenges\.cloudflare\.com|hcaptcha\.com|recaptcha\.net|arkoselabs\.com|funcaptcha\.com|captcha-delivery\.com)$/.test(location.hostname) ||
-    (/^(www\.)?google\.com$/.test(location.hostname) && location.pathname.startsWith('/recaptcha/'));
-  const challengePage = () => {
-    if (captchaFrame) return true;
+  const captchaFrame = (at) => /(^|\.)(challenges\.cloudflare\.com|hcaptcha\.com|recaptcha\.net|arkoselabs\.com|funcaptcha\.com|captcha-delivery\.com)$/.test(at.hostname) ||
+    (/^(www\.)?google\.com$/.test(at.hostname) && at.pathname.startsWith('/recaptcha/'));
+  const challengePage = (w = window) => {
+    if (captchaFrame(w.location)) return true;
     try {
-      if (typeof window._cf_chl_opt !== 'undefined') return true;
-      return !!document.querySelector('script[src*="/cdn-cgi/challenge-platform/"][src*="/orchestrate/"]');
+      if (typeof w._cf_chl_opt !== 'undefined') return true;
+      return !!w.document.querySelector('script[src*="/cdn-cgi/challenge-platform/"][src*="/orchestrate/"]');
     } catch (e) { return false; }
   };
   const onUse = [];
@@ -78,12 +78,121 @@
 
   // ---- window.print ----------------------------------------------------------------------------
   // WebView ignores scripted printing, so pages' own Print buttons (tickets, invoices, boarding
-  // passes) open the browser's print dialog instead.
+  // passes) open the browser's print dialog instead. The tab prints as it is; a frame's document hands
+  // itself over, to be printed on its own.
+  // Pages often print a document that never gets a tap: one in a hidden frame (print.js,
+  // react-to-print) or written into a blank pop-up. The window that was used lends it a print().
+  const lent = new WeakMap(); // window -> { native, ours }
+  const lendPrint = (w) => {
+    const was = lent.get(w);
+    if (typeof w.print !== 'function' || (was && was.ours === w.print)) return;
+    const native = w.print;
+    const ours = new Proxy(native, { apply: () => { try { B.printPage(printout(w.document), w.document.baseURI, w.document.title); } catch (e) {} } });
+    w.print = ours;
+    lent.set(w, { native, ours });
+  };
+  // For the script that is running, and for good only if [keep] says so: the empty frame a bot check
+  // makes to look at untouched built-ins, or a blank pop-up on its way to another page, keeps its own.
+  const lendWhile = (w, keep) => {
+    lendPrint(w);
+    Promise.resolve().then(() => {
+      try { const l = lent.get(w); if (!keep(w.document) && w.print === l.ours) w.print = l.native; } catch (e) {}
+    });
+  };
+  const written = (d) => d.URL !== 'about:blank'; // document.write() gives a blank document its writer's address
+  const filled = (d) => written(d) || !!(d.body && d.body.childElementCount);
+  const lendToFrame = (f, loaded) => {
+    try { // another origin's window throws
+      const w = f.contentWindow;
+      if (challengePage(w) || w.document.querySelector('script[src*="/cdn-cgi/challenge-platform/"]')) return;
+      if (filled(w.document)) lendPrint(w); else if (loaded) lendWhile(w, filled);
+    } catch (e) {}
+  };
+  const lendToPopup = (w) => {
+    try {
+      const d = w.document;
+      if (written(d)) return;
+      lendWhile(w, written);
+      new MutationObserver(() => { try { if (w.document === d && written(d)) lendPrint(w); } catch (e) {} }).observe(d, { childList: true });
+    } catch (e) {}
+  };
   onUse.push(() => {
-    if (typeof window.print === 'function') {
+    if (!isTop) lendPrint(window);
+    else if (typeof window.print === 'function') {
       window.print = new Proxy(window.print, { apply: () => { try { B.print(); } catch (e) {} } });
     }
+    hideGlobal('__BRIDGE__used', true);
+    const frame = /^i?frame$/;
+    document.querySelectorAll('iframe, frame').forEach((f) => lendToFrame(f, false));
+    document.addEventListener('load', (e) => { if (e.target && frame.test(e.target.localName)) lendToFrame(e.target, true); }, true);
+    window.open = new Proxy(window.open, {
+      apply: (t, self, args) => {
+        const w = Reflect.apply(t, self, args);
+        if (w && /^(about:blank)?$/i.test(args[0] === undefined ? '' : String(args[0]))) lendToPopup(w);
+        return w;
+      },
+    });
   });
+  // A frame that prints itself while it loads does so before the page above it hears of its load.
+  if (!isTop) {
+    let parentUsed = false;
+    try { parentUsed = !!window.parent['__BRIDGE__used']; } catch (e) {}
+    if (parentUsed && location.href === 'about:srcdoc') lendPrint(window);
+    else if (parentUsed && /^https?:/i.test(location.href)) document.addEventListener('DOMContentLoaded', () => { if (!challengePage()) lendPrint(window); }, true);
+  }
+  // A document as it looks now, as HTML. It is printed with scripts off, so what only lives in memory
+  // (canvases, blob images, form fields, constructed style sheets) is written out, and <noscript> goes.
+  function printout(d) {
+    const still = document.implementation.createHTMLDocument('');
+    const copy = still.importNode(d.documentElement, true);
+    const live = 'canvas, img, input, textarea, select, style';
+    const copies = copy.querySelectorAll(live);
+    const rules = (sheet) => Array.from(sheet.cssRules, (r) => r.cssText).join('\n');
+    const picture = (el, w, h) => {
+      const c = d.createElement('canvas');
+      c.width = w; c.height = h;
+      c.getContext('2d').drawImage(el, 0, 0);
+      return c.toDataURL();
+    };
+    d.documentElement.querySelectorAll(live).forEach((el, i) => {
+      const to = copies[i];
+      try {
+        if (el.localName === 'canvas') {
+          const img = still.createElement('img');
+          for (const a of el.attributes) img.setAttribute(a.name, a.value);
+          img.src = el.toDataURL();
+          to.replaceWith(img);
+        } else if (el.localName === 'img') {
+          to.removeAttribute('loading');
+          if (/^blob:/.test(el.currentSrc)) { to.removeAttribute('srcset'); to.src = picture(el, el.naturalWidth, el.naturalHeight); }
+        } else if (el.localName === 'textarea') {
+          to.textContent = el.value;
+        } else if (el.localName === 'select') {
+          Array.from(to.options).forEach((o, n) => o.toggleAttribute('selected', el.options[n].selected));
+        } else if (el.localName === 'style') {
+          if (el.sheet && !el.textContent.trim()) to.textContent = rules(el.sheet);
+        } else if (el.type === 'checkbox' || el.type === 'radio') {
+          to.toggleAttribute('checked', el.checked);
+        } else if (el.type !== 'password' && el.type !== 'file') {
+          to.setAttribute('value', el.value);
+        }
+      } catch (e) {}
+    });
+    copy.querySelectorAll('script, noscript, base, meta[http-equiv]').forEach((n) => n.remove());
+    const head = copy.querySelector('head') || copy;
+    const base = still.createElement('base');
+    base.href = d.baseURI;
+    head.prepend(base);
+    for (const sheet of d.adoptedStyleSheets || []) {
+      try { const st = still.createElement('style'); st.textContent = rules(sheet); head.append(st); } catch (e) {}
+    }
+    return (d.doctype ? '<!DOCTYPE html>' : '') + copy.outerHTML;
+  }
+
+  // The elements an event went through, innermost first. For one from inside a web component
+  // e.target is only the component itself. Empty once the event is over.
+  const pathOf = (e) => e.composedPath().filter((n) => n.nodeType === 1);
+  const inPath = (e, sel) => pathOf(e).find((n) => n.matches(sel)) || null;
 
   // ---- Blob downloads --------------------------------------------------------------------------
   // WebView reports a blob: download after the click, and the browser reads the blob then: pages
@@ -124,7 +233,7 @@
       const click = HTMLElement.prototype.click;
       HTMLElement.prototype.click = new Proxy(click, { apply: (t, self, args) => { if (self instanceof HTMLAnchorElement) remember(self); return Reflect.apply(t, self, args); } });
     });
-    document.addEventListener('click', (e) => { remember(e.target && e.target.closest ? e.target.closest('a[download]') : null); }, true);
+    document.addEventListener('click', (e) => { remember(inPath(e, 'a[download]')); }, true);
     Object.defineProperty(window, '__BRIDGE__dlname', { value: (u) => names.get(u) || '' });
     Object.defineProperty(window, '__BRIDGE__blobof', { value: (u) => blobs.get(u) || null });
   } catch (e) {}
@@ -133,11 +242,11 @@
   // The page gets the contextmenu event first; if it doesn't handle it, the browser's menu opens.
   document.addEventListener('contextmenu', (e) => {
     if (!e.isTrusted) return;
+    const t = pathOf(e)[0] || null;
+    const a = inPath(e, 'a[href]');
+    const img = inPath(e, 'img');
     setTimeout(() => {
       if (e.defaultPrevented) return;
-      const t = e.target && e.target.nodeType === 1 ? e.target : null;
-      const a = t && t.closest ? t.closest('a[href]') : null;
-      const img = t && t.closest ? t.closest('img') : null;
       const tag = t ? t.tagName : '';
       const editable = !!t && (t.isContentEditable || ((tag === 'INPUT' || tag === 'TEXTAREA') && !t.readOnly && !t.disabled &&
         !/^(button|checkbox|radio|submit|reset|file|image|range|color)$/i.test(t.type || '')));
@@ -174,8 +283,7 @@
 
   // ---- Modifier clicks on links (mouse) ---------------------------------------------------------
   const linkOf = (e) => {
-    const t = e.target && e.target.nodeType === 1 ? e.target : (e.target && e.target.parentElement);
-    const a = t && t.closest ? t.closest('a[href]') : null;
+    const a = inPath(e, 'a[href]');
     return a && /^https?:/i.test(a.href) ? a : null;
   };
   document.addEventListener('click', (e) => {
@@ -762,19 +870,49 @@
   // and are remembered while they play out of the document.
   const played = new Set();
   const onPlayedElementEvent = [];
+  const isOutside = (m) => m.getRootNode() !== document;
   document.addEventListener('play', (e) => {
     const m = e.target;
     if (!isMedia(m) || played.has(m)) return;
     played.add(m);
     for (const ev of ['pause', 'ended', 'emptied', 'volumechange']) {
-      m.addEventListener(ev, () => { if (!m.isConnected) for (const fn of onPlayedElementEvent) fn(m); });
+      m.addEventListener(ev, () => { if (isOutside(m)) for (const fn of onPlayedElementEvent) fn(m); });
     }
   }, true);
+  // Players the document never hears: made with new Audio() and not added to the page, or inside a
+  // web component (media events don't leave it). They are met when the page calls play(), and count
+  // once they have played for two seconds or are long: a chat's ping or a click sound doesn't.
+  const outside = new Set();
+  const met = new WeakSet();
+  const meet = (m) => {
+    if (met.has(m)) return;
+    met.add(m);
+    let timer = 0;
+    const tell = () => { for (const fn of onPlayedElementEvent) fn(m); };
+    const count = () => { if (isOutside(m) && audible(m)) { outside.add(m); tell(); } };
+    const onChange = () => {
+      clearTimeout(timer);
+      if (outside.has(m)) tell();
+      else if (m.duration > 30) count();
+      else if (audible(m)) timer = setTimeout(count, 2000);
+    };
+    for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange']) m.addEventListener(ev, onChange);
+  };
+  onUse.push(() => {
+    HTMLMediaElement.prototype.play = new Proxy(HTMLMediaElement.prototype.play, {
+      apply: (t, self, args) => { try { if (isOutside(self)) meet(self); } catch (e) {} return Reflect.apply(t, self, args); },
+    });
+  });
   const mediaElements = () => {
     const out = Array.from(document.querySelectorAll('video, audio'));
     for (const m of played) {
-      if (m.isConnected) continue;
+      if (!isOutside(m)) continue;
       if (m.paused) played.delete(m); else out.push(m);
+    }
+    for (const m of outside) {
+      if (!isOutside(m) || out.includes(m)) continue;
+      // One that is nowhere in the page stays while Play can resume it (not ended, not emptied by the page).
+      if (m.paused && !m.isConnected && (m.ended || !m.networkState || m !== lastAudible)) outside.delete(m); else out.push(m);
     }
     return out;
   };
@@ -875,7 +1013,10 @@
     if (!mediaTimer) mediaTimer = setTimeout(reportMedia, 150);
   };
   ['play', 'pause', 'ended', 'volumechange', 'emptied'].forEach((ev) => document.addEventListener(ev, onMedia, true));
-  onPlayedElementEvent.push(() => { if (!mediaTimer) mediaTimer = setTimeout(reportMedia, 150); });
+  onPlayedElementEvent.push((m) => {
+    if (audible(m)) lastAudible = m;
+    if (!mediaTimer) mediaTimer = setTimeout(reportMedia, 150);
+  });
 
   // Commands from the notification, headset buttons and Now Playing. evaluateJavascript reaches
   // only the top document, so every frame passes them on to its own frames. Play acts only in
@@ -927,28 +1068,111 @@
 
   // ---- Link status (desktop-style hover URL) ----------------------------------------------
   let lastHover = null;
-  document.addEventListener('pointerover', (e) => {
+  const hoverRoots = new WeakSet();
+  const onHover = (e) => {
     if (e.pointerType !== 'mouse') return;
-    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    // Moves within a web component never reach the document: its own root is listened to as well.
+    for (const n of e.composedPath()) {
+      if (n instanceof ShadowRoot && !hoverRoots.has(n)) { hoverRoots.add(n); n.addEventListener('pointerover', onHover, true); }
+    }
+    const a = inPath(e, 'a[href]');
     const href = a ? a.href : null;
     if (href !== lastHover) { lastHover = href; try { B.hover(href || ''); } catch (err) {} }
-  }, true);
+  };
+  document.addEventListener('pointerover', onHover, true);
   document.addEventListener('pointerleave', () => {
     if (lastHover) { lastHover = null; try { B.hover(''); } catch (err) {} }
   }, true);
 
   // ---- Page zoom --------------------------------------------------------------------------
-  // The style element is kept here, not found by an id: the bridge name never goes into the DOM.
-  let zoomStyle = null;
+  // Zooming in gives the page a smaller viewport, as a browser's zoom does: the viewport meta gets
+  // the page's width divided by the zoom, shown at that scale. (CSS zoom enlarges vh and vw with
+  // everything else and leaves media queries alone: the bottom of an app laid out at 100vh went below
+  // the screen, out of reach.) Zooming out stays with CSS zoom, as a page laid out wider than the
+  // window gets double-tap zoom, which delays every tap; so does a page where the meta has no effect.
+  let zoom = 1;
+  let zoomSheet = null;
+  const cssZoom = (z) => {
+    if (!zoomSheet) { if (z === 1) return; zoomSheet = hideSheet(); }
+    zoomSheet.set(z === 1 ? [] : ['html{zoom:' + z + '!important}']);
+  };
+  const metas = new Map(); // the page's viewport metas we changed -> { own: its content, ours: what we wrote }
+  let addedMeta = null; // ours, on a page without one (removing it would change nothing: it stays, at 100% too)
+  let metaZoom = false;
+  let rewrites = 0;
+  let rewritesSince = 0;
+  let windowWidth = 0;
+  const viewportFor = (content, z) => {
+    // The window's own width: unlike innerWidth, the visible width times its scale doesn't depend on
+    // the zoom (or a pinch). A page that isn't on screen yet has none.
+    const v = window.visualViewport;
+    const w = (v && v.width * v.scale) || window.outerWidth || screen.width;
+    if (Math.abs(w - windowWidth) >= 1) windowWidth = Math.round(w);
+    const own = {};
+    for (const m of content.matchAll(/([\w-]+)\s*=\s*([^\s,;]+)/g)) own[m[1].toLowerCase()] = m[2];
+    const scale = parseFloat(own['initial-scale']) || 0;
+    const byScale = scale ? windowWidth / scale : 0;
+    const layout = Math.max(own.width ? parseFloat(own.width) || windowWidth : byScale || Math.max(980, windowWidth), byScale);
+    const width = Math.max(1, Math.floor(layout / z));
+    const at = windowWidth / width;
+    const out = ['width=' + width, 'initial-scale=' + at, 'minimum-scale=' + at];
+    const max = parseFloat(own['maximum-scale']);
+    if (max) out.push('maximum-scale=' + Math.max(at, max * at / (scale || windowWidth / layout)));
+    for (const k of ['user-scalable', 'viewport-fit', 'interactive-widget']) if (own[k]) out.push(k + '=' + own[k]);
+    return { content: out.join(','), width };
+  };
+  const write = (m, content) => { if (m.content !== content) m.content = content; }; // writing wakes the observer below
+  const restoreMetas = () => {
+    metaZoom = false;
+    for (const [m, was] of metas) if (m.content === was.ours) write(m, was.own);
+    metas.clear();
+    if (addedMeta) write(addedMeta, viewportFor('', 1).content);
+  };
+  // [changed]: the zoom or the window's size did, not just the document (measuring costs a layout).
+  const placeZoom = (changed) => {
+    const page = Array.from(document.querySelectorAll('meta[name="viewport" i]')).filter((m) => m !== addedMeta);
+    if (!metaZoom) {
+      if (addedMeta && !page.length) write(addedMeta, viewportFor('', 1).content);
+      return;
+    }
+    let meta = page[page.length - 1]; // the last one counts
+    if (!meta) {
+      if (!document.body) return; // still to come
+      if (addedMeta && addedMeta.isConnected && !changed) return;
+      if (!addedMeta) { addedMeta = document.createElement('meta'); addedMeta.name = 'viewport'; }
+      if (!addedMeta.isConnected) (document.head || root()).appendChild(addedMeta);
+      meta = addedMeta;
+    } else if (meta.content !== (metas.get(meta) || {}).ours) {
+      metas.set(meta, { own: meta.content }); // new, or the page wrote its own again
+      if (performance.now() - rewritesSince > 1000) { rewritesSince = performance.now(); rewrites = 0; }
+      rewrites++;
+    } else if (!changed) return;
+    const next = viewportFor(meta === addedMeta ? '' : metas.get(meta).own, zoom);
+    if (meta !== addedMeta) metas.get(meta).ours = next.content;
+    write(meta, next.content);
+    // Not taken (very narrow widths are not), or a page that keeps putting its own back.
+    const taken = !window.visualViewport || !visualViewport.width || document.fullscreenElement || matchMedia('(max-width:' + (next.width + 2) + 'px)').matches;
+    if (!taken || rewrites > 30) { restoreMetas(); cssZoom(zoom); }
+  };
+  let zoomWatched = false;
+  const watchZoom = () => {
+    if (zoomWatched) return;
+    zoomWatched = true;
+    window.addEventListener('resize', () => placeZoom(true));
+    const mo = new MutationObserver(() => placeZoom(false));
+    const what = { childList: true, subtree: true, attributes: true, attributeFilter: ['content', 'name'] };
+    const parsed = () => { mo.disconnect(); placeZoom(false); if (document.head) mo.observe(document.head, what); };
+    if (document.readyState === 'loading') { mo.observe(document, what); document.addEventListener('DOMContentLoaded', parsed, { once: true }); } else parsed();
+  };
+  const setZoom = (percent) => {
+    zoom = percent / 100;
+    if (zoom > 1) { cssZoom(1); metaZoom = true; placeZoom(true); watchZoom(); } else { restoreMetas(); cssZoom(zoom); }
+  };
   try {
     const z = B.zoom(location.href);
-    if (z && z !== 100) zoomStyle = addStyle('html{zoom:' + (z / 100) + ' !important}') || null;
+    if (z && z !== 100) setZoom(z);
   } catch (e) {}
-  hideGlobal('__BRIDGE__setZoom', function (z) {
-    let st = zoomStyle && zoomStyle.isConnected ? zoomStyle : null;
-    if (!st) { st = document.createElement('style'); root().appendChild(st); zoomStyle = st; }
-    st.textContent = z === 100 ? '' : 'html{zoom:' + (z / 100) + ' !important}';
-  });
+  hideGlobal('__BRIDGE__setZoom', setZoom);
 
   // ---- Page info: theme color and best icon ---------------------------------------------
   const pageInfo = () => {

@@ -85,6 +85,8 @@ interface WindowHost {
     fun openLinkFromPage(session: TabSession, url: String, background: Boolean)
     /** A page asked to print itself (its own Print button). */
     fun print(session: TabSession) {}
+    /** A page's Print button that prints a document of its own: a frame, or one written into a pop-up. */
+    fun printDocument(session: TabSession, html: String, baseUrl: String?, title: String) {}
     /** An in-app browser view (Custom Tab) in another app's task. */
     val isCustomTab: Boolean get() = false
     /** A page closed itself (window.close). Returns false when the window doesn't handle it. */
@@ -822,6 +824,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
         override fun onPrintRequest(session: TabSession) {
             hostFor(session)?.print(session)
+        }
+
+        override fun onPrintDocument(session: TabSession, html: String, baseUrl: String?, title: String) {
+            if (html.length > MAX_PRINT_CHARS) {
+                android.widget.Toast.makeText(app, "This document is too large to print from the page", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            hostFor(session)?.printDocument(session, html, baseUrl, title)
         }
 
         override fun onBlobDownloaded(session: TabSession, base64: String, mime: String, fileName: String) {
@@ -1629,7 +1639,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     internal fun siteZoom(s: TabSession, url: String?): Int {
         val default = app.settings.current.defaultZoom
         if (!Urls.isHttp(url)) return if (url == s.url) s.zoom else default
-        val host = Urls.host(url) ?: return default
+        val host = Urls.host(url)?.takeIf { it.length <= 253 } ?: return default
         val storage = spaceOf(s.tabId)?.storageId ?: return default
         return app.history.siteSettings(storage, host)[SITE_ZOOM]?.toIntOrNull()?.coerceIn(25, 500) ?: default
     }
@@ -2169,6 +2179,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 val code = app.blocker.scriptlets(s.levelCache, url)
                 if (code.isNotEmpty() && bridge != null) view.evaluateJavascript(runOnce(code, bridge.name), null)
             }
+            // After a redirect the page may have asked before the tab knew its address, and got another zoom.
+            if ((bridgeOf(view)?.zoomGiven ?: 0) !in setOf(0, s.zoom)) applyZoom(s, s.zoom)
             app.store.updateTab(s.tabId) { it.copy(url = url) }
         }
 
@@ -2634,15 +2646,57 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.evaluateJavascript(js, null)
     }
 
-    /** Injects the Block Element picker into the page. */
-    fun startElementPicker(tabId: String) {
-        val wv = sessions[tabId]?.webView ?: return
-        val bridge = wv.getTag(BRIDGE_TAG) as? JsBridge ?: return
+    /** Injects the Block Element picker into the page. [onFailed]: there is no page, or it couldn't start there. */
+    fun startElementPicker(tabId: String, onFailed: () -> Unit) {
+        val wv = sessions[tabId]?.webView ?: return onFailed()
+        val bridge = wv.getTag(BRIDGE_TAG) as? JsBridge ?: return onFailed()
         val nonce = JsBridge.token("p")
         bridge.pickerNonce = nonce
         val script = app.assets.open("js/picker.js").bufferedReader().use { it.readText() }
             .replace("__BRIDGE__", bridge.name).replace("__NONCE__", nonce)
-        wv.evaluateJavascript(script, null)
+        wv.evaluateJavascript(script) { if (it != "true") onFailed() }
+    }
+
+    /**
+     * A document a page handed over for printing (content.js, printout), in a WebView of its own that is
+     * never shown: in the tab's Space and identity, with the tab's blocking, scripts off. [onReady] gets it
+     * once, when it has loaded with its images (or after a while without them), and destroys it when done.
+     */
+    fun openForPrinting(tabId: String, context: Context, html: String, baseUrl: String?, onReady: (WebView) -> Unit): WebView {
+        val s = session(tabId)
+        val space = spaceOf(tabId)
+        val wv = WebView(context)
+        if (space != null) Profiles.apply(wv, space)
+        wv.settings.javaScriptEnabled = false
+        wv.settings.allowContentAccess = false
+        if (space?.isPrivate == true) wv.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet())
+        }
+        UserAgents.apply(wv, s.desktop, s.phoneIdentity, s.compatIdentity, native = s.nativeIdentity && !s.compatIdentity)
+        var waiting = true
+        val ready = Runnable { if (waiting) { waiting = false; onReady(wv) } }
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                if (request.isForMainFrame) null else try { intercept(s, request) } catch (t: Throwable) { null }
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+
+            override fun onPageFinished(view: WebView, url: String) {
+                main.removeCallbacks(ready)
+                ready.run()
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
+                main.removeCallbacks(ready)
+                waiting = false
+                view.destroy()
+                return true
+            }
+        }
+        main.postDelayed(ready, PRINT_LOAD_MS)
+        wv.loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null)
+        return wv
     }
 
     fun runReader(tabId: String, callback: (String?) -> Unit) {
@@ -2758,7 +2812,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 if (p != null) append("e.show('$p');")
             }
             if (selectAt != null) {
-                append("var d=window.devicePixelRatio||1,el=document.elementFromPoint(${selectAt.first}/d,${selectAt.second}/d);")
+                // The page's own coordinates: a zoomed page is shown at a scale (content.js, setZoom).
+                append("var v=window.visualViewport,d=(window.devicePixelRatio||1)*(v?v.scale:1),el=document.elementFromPoint(${selectAt.first}/d,${selectAt.second}/d);")
                 append("if(el){e.show();e.show('elements');try{e.get('elements').select(el)}catch(x){}}")
             }
             append("}catch(err){console.error('Developer tools: '+err)}})();")
@@ -2798,6 +2853,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         private const val BLOCKED_BADGE_DELAY_MS = 250L
         /** A subresource whose request doesn't tell XHR/fetch from script (see verdictFor). */
         private const val TYPE_AMBIGUOUS = -1
+        /** WebView refuses more than 20 MB of base64 in loadDataWithBaseURL. */
+        private const val MAX_PRINT_CHARS = 14_000_000
+        private const val PRINT_LOAD_MS = 10_000L
         /** Stands in for a blocked page that was requested anyway (the Blocked notice covers it). */
         private val BLOCKED_PAGE = "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><title>Blocked</title>".toByteArray()
 

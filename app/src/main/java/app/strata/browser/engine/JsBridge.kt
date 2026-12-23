@@ -37,6 +37,7 @@ class JsBridge(
         fun onContextMenuRequest(session: TabSession, link: String?, linkText: String?, image: String?, selection: String?, editable: Boolean) {}
         fun onLinkAction(session: TabSession, action: String, url: String) {}
         fun onPrintRequest(session: TabSession) {}
+        fun onPrintDocument(session: TabSession, html: String, baseUrl: String?, title: String) {}
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -44,12 +45,21 @@ class JsBridge(
     /** One nonce per blob download in flight ("download all" starts several at once); each is used once. */
     val blobNonces: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    /**
+     * [address] if it is on the tab's own site, else the tab's page: pages can ask about any site, and an
+     * answer that depends on what is saved for it would tell them the user goes there.
+     */
+    private fun ownPage(address: String?): String {
+        val page = session.pageUrlForBlocking
+        return address?.take(MAX_URL)?.takeIf { Urls.isHttp(it) && Urls.host(it) == Urls.host(page) } ?: page
+    }
+
     /** Cosmetic resources for a frame at [url], at the blocking level of the top-level page [top]. */
     @JavascriptInterface
     fun cosmetic(url: String?, top: String?): String? {
         // Pages call this too, with any strings: the rules depend only on the start of an address.
         val frame = url?.take(MAX_URL) ?: return null
-        val level = levelFor(top?.takeIf { it.startsWith("http") }?.take(MAX_URL) ?: session.pageUrlForBlocking.ifEmpty { frame })
+        val level = levelFor(ownPage(top).ifEmpty { frame })
         if (level == BlockingLevel.OFF) return null
         return blocker.cosmetic(level, frame)
     }
@@ -121,8 +131,13 @@ class JsBridge(
         main.post { session.edited = true }
     }
 
+    /** The zoom last answered (0: never asked). The tab checks it against its page once that has started. */
+    @Volatile var zoomGiven = 0
+        private set
+
     @JavascriptInterface
-    fun zoom(url: String?): Int = zoomFor(url ?: session.pageUrlForBlocking)
+    fun zoom(url: String?): Int =
+        zoomFor(if (url != null && !Urls.isHttp(url)) url else ownPage(url)).also { zoomGiven = it }
 
     /** Whether media may keep playing while the page is hidden (see content.js). */
     @JavascriptInterface
@@ -173,11 +188,26 @@ class JsBridge(
      */
     @JavascriptInterface
     fun print() {
-        val wv = session.webView ?: return
-        val at = wv.lastInputAt
-        if (at == 0L || at == printedForInputAt || android.os.SystemClock.uptimeMillis() - at > 5000) return
+        if (mayPrint()) main.post { events.onPrintRequest(session) }
+    }
+
+    /**
+     * print() of a frame, or of a document the page wrote into a pop-up (content.js, printout): that
+     * document as HTML, to be printed on its own. Under the same limit as [print].
+     */
+    @JavascriptInterface
+    fun printPage(html: String?, baseUrl: String?, title: String?) {
+        if (html == null || !mayPrint()) return
+        // Any page can call this: the document counts as the site's own only at an address of the tab's site.
+        val base = baseUrl?.takeIf { it.length <= MAX_URL && Urls.isHttp(it) && Urls.originOf(it) == Urls.originOf(session.pageUrlForBlocking) }
+        main.post { events.onPrintDocument(session, html, base, title.orEmpty().take(200)) }
+    }
+
+    private fun mayPrint(): Boolean {
+        val at = (session.webView ?: return false).lastInputAt
+        if (at == 0L || at == printedForInputAt || android.os.SystemClock.uptimeMillis() - at > 5000) return false
         printedForInputAt = at
-        main.post { events.onPrintRequest(session) }
+        return true
     }
 
     @Volatile private var linkedForInputAt = 0L

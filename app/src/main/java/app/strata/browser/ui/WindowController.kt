@@ -565,6 +565,29 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     /**
+     * Ctrl+[keyCode] in a page, as if typed there (Cut, Paste and Select All in its menu): the page edits
+     * the field with the cursor, in whichever frame it is. Sent once the menu's own window has gone and
+     * this one has the keyboard again; before that the page counts as unfocused.
+     */
+    fun pressInPage(tabId: String, keyCode: Int) {
+        val v = engine.peekSession(tabId)?.webView ?: return
+        val until = android.os.SystemClock.uptimeMillis() + 1_000
+        fun send() {
+            if (!v.isAttachedToWindow) return
+            if (!v.hasWindowFocus() && android.os.SystemClock.uptimeMillis() < until) { v.postDelayed({ send() }, 16); return }
+            if (!pageHasKeyboard(v)) requestPageFocus(v)
+            v.post {
+                val now = android.os.SystemClock.uptimeMillis()
+                val ctrl = android.view.KeyEvent.META_CTRL_ON or android.view.KeyEvent.META_CTRL_LEFT_ON
+                for (action in listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP)) {
+                    v.dispatchKeyEvent(android.view.KeyEvent(now, now, action, keyCode, 0, ctrl))
+                }
+            }
+        }
+        v.post { send() }
+    }
+
+    /**
      * Focuses [v], or, if it has no size yet, once a layout gives it one: Android drops a focus
      * request for a view without a size, and a page can be laid out empty before its first real
      * layout (PageContainer).
@@ -1029,7 +1052,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
     // ---- Page actions ---------------------------------------------------------------------
 
     /**
-     * Back (toolbar, trackpad swipe, mouse back button): through the page's history, then, on the
+     * Back (toolbar, trackpad swipe): through the page's history, then, on the
      * first page of a tab a link opened, to the tab that opened it (this one closes), as system Back.
      */
     fun back(tabId: String? = focusedTabId()) {
@@ -1186,6 +1209,28 @@ class WindowController(val app: StrataApp, val windowId: String) {
             app.downloads.startPicked(url, userAgent, Profiles.cookieManager(space), referer, space.storageId, tabId, image)
         }
 
+    /** Prints a document a page handed over (a frame's, or one it wrote into a pop-up) instead of the tab. */
+    fun printDocument(tabId: String, html: String, baseUrl: String?, title: String) {
+        val act = activity ?: return
+        val name = title.ifBlank { engine.session(tabId).title }.ifBlank { "Page" }
+        engine.openForPrinting(tabId, act, html, baseUrl) { wv ->
+            val page = wv.createPrintDocumentAdapter(name)
+            // The document lives until the print dialog is done with it.
+            val adapter = object : android.print.PrintDocumentAdapter() {
+                override fun onStart() = page.onStart()
+                override fun onLayout(
+                    old: PrintAttributes?, new: PrintAttributes?, cancel: android.os.CancellationSignal?, callback: LayoutResultCallback?, extras: android.os.Bundle?,
+                ) = page.onLayout(old, new, cancel, callback, extras)
+                override fun onWrite(
+                    pages: Array<out android.print.PageRange>?, to: android.os.ParcelFileDescriptor?, cancel: android.os.CancellationSignal?, callback: WriteResultCallback?,
+                ) = page.onWrite(pages, to, cancel, callback)
+                override fun onFinish() { page.onFinish(); wv.destroy() }
+            }
+            val pm = act.getSystemService(Context.PRINT_SERVICE) as PrintManager
+            runCatching { pm.print(name, adapter, PrintAttributes.Builder().build()) }.onFailure { wv.destroy() } // the window closed meanwhile
+        }
+    }
+
     fun saveWebArchive() = engine.withDownloadPermission(activity) { writeWebArchive() }
 
     private fun writeWebArchive() {
@@ -1242,10 +1287,12 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     fun blockElement() {
         siteControls = false
-        focusedTabId()?.let { engine.startElementPicker(it) }
+        focusedTabId()?.let { id -> engine.startElementPicker(id) { notice = Notice("Block Element doesn't work on this page") } }
     }
 
-    fun onElementPicked(selector: String, host: String) {
+    fun onElementPicked(selector: String, host: String, tabId: String) {
+        // The picker has hidden it in the page already. A rule would leave a private site's name in Settings.
+        if (engine.isPrivate(tabId)) { notice = Notice("Element hidden until this page reloads"); return }
         app.blocker.addCustomFilter("$host##$selector")
         notice = Notice("Element hidden on $host")
     }
