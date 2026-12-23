@@ -218,4 +218,24 @@ class WindowsAndLocksTest {
         shadowOf(inApp.get()).setIsTaskRoot(false)
         assertEquals(0, shadowOf(inApp.create().get()).nextStartedActivity.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+
+    @Test
+    fun aMainWindowBroughtForwardOnlyToPassOnACustomTabGoesBack() {
+        val link = customTab("https://ct.test/").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val main = Robolectric.buildActivity(BrowserActivity::class.java).create().start().resume()
+        // In front (split screen, a floating window): it stays where it is.
+        main.pause().newIntent(link).resume()
+        assertFalse(shadowOf(main.get()).isTaskMovedToBack)
+        // In the background: started again only for this link.
+        main.pause().stop().restart().start().newIntent(link)
+        assertTrue(shadowOf(main.get()).isTaskMovedToBack)
+        // Its activity was destroyed meanwhile, and is made again for the link.
+        val saved = Bundle().also { main.saveInstanceState(it).destroy() }
+        val again = Robolectric.buildActivity(BrowserActivity::class.java).create(saved).start().newIntent(link)
+        assertTrue(shadowOf(again.get()).isTaskMovedToBack)
+        // An ordinary link shows in it, of course.
+        val other = Robolectric.buildActivity(BrowserActivity::class.java).create().start().resume()
+        other.pause().stop().restart().start().newIntent(view("https://link.test/"))
+        assertFalse(shadowOf(other.get()).isTaskMovedToBack)
+    }
 }

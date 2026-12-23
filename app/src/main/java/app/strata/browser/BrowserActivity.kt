@@ -74,6 +74,8 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     private var permissionCallback: ((Boolean) -> Unit)? = null
     private val pendingPermissions = ArrayDeque<Pair<Array<String>, (Boolean) -> Unit>>()
     private var immersive = false
+    /** Off screen (or not shown yet): still true in onNewIntent when the new intent is what brought the window forward. */
+    private var wasStopped = true
 
     private val fileChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val picked = pickedFiles(result.resultCode, result.data, captureUri, captureFile)
@@ -471,7 +473,9 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         intent ?: return
         if (CustomTabConfig.isCustomTab(intent) && this !is CustomTabActivity) {
             // Started with NEW_TASK, so it reached a running window: give it a task of its own.
-            runCatching { startActivity(customTabInOwnTask(intent)) }
+            val opened = runCatching { startActivity(customTabInOwnTask(intent)) }.isSuccess
+            // Only this link brought the window forward: closing the Custom Tab shows the app it came from, not this.
+            if (opened && wasStopped) moveTaskToBack(true)
             return
         }
         when (intent.action) {
@@ -800,6 +804,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun onResume() {
         super.onResume()
+        wasStopped = false
         // The device's Material You colors may have changed (new wallpaper) while away.
         SystemPalette.refresh(this)
         updateWindowShape()
@@ -811,6 +816,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun onStop() {
         super.onStop()
+        wasStopped = true
         app.store.flush()
     }
 
