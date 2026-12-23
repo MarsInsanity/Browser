@@ -565,6 +565,29 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     /**
+     * Ctrl+[keyCode] in a page, as if typed there (Cut, Paste and Select All in its menu): the page edits
+     * the field with the cursor, in whichever frame it is. Sent once the menu's own window has gone and
+     * this one has the keyboard again; before that the page counts as unfocused.
+     */
+    fun pressInPage(tabId: String, keyCode: Int) {
+        val v = engine.peekSession(tabId)?.webView ?: return
+        val until = android.os.SystemClock.uptimeMillis() + 1_000
+        fun send() {
+            if (!v.isAttachedToWindow) return
+            if (!v.hasWindowFocus() && android.os.SystemClock.uptimeMillis() < until) { v.postDelayed({ send() }, 16); return }
+            if (!pageHasKeyboard(v)) requestPageFocus(v)
+            v.post {
+                val now = android.os.SystemClock.uptimeMillis()
+                val ctrl = android.view.KeyEvent.META_CTRL_ON or android.view.KeyEvent.META_CTRL_LEFT_ON
+                for (action in listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP)) {
+                    v.dispatchKeyEvent(android.view.KeyEvent(now, now, action, keyCode, 0, ctrl))
+                }
+            }
+        }
+        v.post { send() }
+    }
+
+    /**
      * Focuses [v], or, if it has no size yet, once a layout gives it one: Android drops a focus
      * request for a view without a size, and a page can be laid out empty before its first real
      * layout (PageContainer).

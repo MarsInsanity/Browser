@@ -257,14 +257,9 @@ private fun ContextMenuItems(c: WindowController, session: TabSession, info: Con
     }
     if (info.editable) {
         if (link != null || image != null || selection != null) HorizontalDivider()
-        val js = { cmd: String -> c.engine.evaluate(tabId, "document.execCommand('$cmd')") }
-        if (selection != null) MenuEntry("Cut", Icons.Rounded.ContentCut, onClick = done { c.copy(selection, "Cut"); js("delete") })
-        MenuEntry("Paste", Icons.Rounded.ContentPaste, onClick = done {
-            val clip = c.app.getSystemService(android.content.ClipboardManager::class.java).primaryClip
-            val text = clip?.getItemAt(0)?.coerceToText(c.app)?.toString()
-            if (!text.isNullOrEmpty()) c.engine.evaluate(tabId, "document.execCommand('insertText', false, ${org.json.JSONObject.quote(text)})")
-        })
-        MenuEntry("Select All", Icons.Rounded.SelectAll, onClick = done { js("selectAll") })
+        if (selection != null) MenuEntry("Cut", Icons.Rounded.ContentCut, onClick = done { c.pressInPage(tabId, android.view.KeyEvent.KEYCODE_X) })
+        MenuEntry("Paste", Icons.Rounded.ContentPaste, onClick = done { c.pressInPage(tabId, android.view.KeyEvent.KEYCODE_V) })
+        MenuEntry("Select All", Icons.Rounded.SelectAll, onClick = done { c.pressInPage(tabId, android.view.KeyEvent.KEYCODE_A) })
     }
     if (link == null && image == null && selection == null && !info.editable) {
         MenuEntry("Copy Page Link", Icons.Rounded.Link, onClick = done { c.copyLink(tabId = tabId) })
