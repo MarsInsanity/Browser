@@ -85,6 +85,11 @@
     }
   });
 
+  // The elements an event went through, innermost first. For one from inside a web component
+  // e.target is only the component itself. Empty once the event is over.
+  const pathOf = (e) => e.composedPath().filter((n) => n.nodeType === 1);
+  const inPath = (e, sel) => pathOf(e).find((n) => n.matches(sel)) || null;
+
   // ---- Blob downloads --------------------------------------------------------------------------
   // WebView reports a blob: download after the click, and the browser reads the blob then: pages
   // that revoke the URL right after clicking (a.click(); URL.revokeObjectURL(u)) keep it readable
@@ -106,7 +111,7 @@
       const click = HTMLElement.prototype.click;
       HTMLElement.prototype.click = new Proxy(click, { apply: (t, self, args) => { if (self instanceof HTMLAnchorElement) remember(self); return Reflect.apply(t, self, args); } });
     });
-    document.addEventListener('click', (e) => { remember(e.target && e.target.closest ? e.target.closest('a[download]') : null); }, true);
+    document.addEventListener('click', (e) => { remember(inPath(e, 'a[download]')); }, true);
     Object.defineProperty(window, '__BRIDGE__dlname', { value: (u) => names.get(u) || '' });
   } catch (e) {}
 
@@ -114,11 +119,11 @@
   // The page gets the contextmenu event first; if it doesn't handle it, the browser's menu opens.
   document.addEventListener('contextmenu', (e) => {
     if (!e.isTrusted) return;
+    const t = pathOf(e)[0] || null;
+    const a = inPath(e, 'a[href]');
+    const img = inPath(e, 'img');
     setTimeout(() => {
       if (e.defaultPrevented) return;
-      const t = e.target && e.target.nodeType === 1 ? e.target : null;
-      const a = t && t.closest ? t.closest('a[href]') : null;
-      const img = t && t.closest ? t.closest('img') : null;
       const tag = t ? t.tagName : '';
       const editable = !!t && (t.isContentEditable || ((tag === 'INPUT' || tag === 'TEXTAREA') && !t.readOnly && !t.disabled &&
         !/^(button|checkbox|radio|submit|reset|file|image|range|color)$/i.test(t.type || '')));
@@ -141,8 +146,7 @@
 
   // ---- Modifier clicks on links (mouse) ---------------------------------------------------------
   const linkOf = (e) => {
-    const t = e.target && e.target.nodeType === 1 ? e.target : (e.target && e.target.parentElement);
-    const a = t && t.closest ? t.closest('a[href]') : null;
+    const a = inPath(e, 'a[href]');
     return a && /^https?:/i.test(a.href) ? a : null;
   };
   document.addEventListener('click', (e) => {
@@ -927,12 +931,18 @@
 
   // ---- Link status (desktop-style hover URL) ----------------------------------------------
   let lastHover = null;
-  document.addEventListener('pointerover', (e) => {
+  const hoverRoots = new WeakSet();
+  const onHover = (e) => {
     if (e.pointerType !== 'mouse') return;
-    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    // Moves within a web component never reach the document: its own root is listened to as well.
+    for (const n of e.composedPath()) {
+      if (n instanceof ShadowRoot && !hoverRoots.has(n)) { hoverRoots.add(n); n.addEventListener('pointerover', onHover, true); }
+    }
+    const a = inPath(e, 'a[href]');
     const href = a ? a.href : null;
     if (href !== lastHover) { lastHover = href; try { B.hover(href || ''); } catch (err) {} }
-  }, true);
+  };
+  document.addEventListener('pointerover', onHover, true);
   document.addEventListener('pointerleave', () => {
     if (lastHover) { lastHover = null; try { B.hover(''); } catch (err) {} }
   }, true);
