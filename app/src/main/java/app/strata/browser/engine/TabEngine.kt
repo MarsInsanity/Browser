@@ -2351,15 +2351,15 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.evaluateJavascript(js, null)
     }
 
-    /** Injects the Block Element picker into the page. */
-    fun startElementPicker(tabId: String) {
-        val wv = sessions[tabId]?.webView ?: return
-        val bridge = wv.getTag(BRIDGE_TAG) as? JsBridge ?: return
+    /** Injects the Block Element picker into the page. [onFailed]: there is no page, or it couldn't start there. */
+    fun startElementPicker(tabId: String, onFailed: () -> Unit) {
+        val wv = sessions[tabId]?.webView ?: return onFailed()
+        val bridge = wv.getTag(BRIDGE_TAG) as? JsBridge ?: return onFailed()
         val nonce = JsBridge.token("p")
         bridge.pickerNonce = nonce
         val script = app.assets.open("js/picker.js").bufferedReader().use { it.readText() }
             .replace("__BRIDGE__", bridge.name).replace("__NONCE__", nonce)
-        wv.evaluateJavascript(script, null)
+        wv.evaluateJavascript(script) { if (it != "true") onFailed() }
     }
 
     /**

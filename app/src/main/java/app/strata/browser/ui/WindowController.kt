@@ -1235,7 +1235,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     fun blockElement() {
         siteControls = false
-        focusedTabId()?.let { engine.startElementPicker(it) }
+        focusedTabId()?.let { id -> engine.startElementPicker(id) { notice = Notice("Block Element doesn't work on this page") } }
     }
 
     fun onElementPicked(selector: String, host: String) {
