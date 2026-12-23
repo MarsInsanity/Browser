@@ -361,9 +361,9 @@ fun SyncSettings(app: StrataApp) {
     )
 }
 
-/** Tabs open on your other devices (Zen, Firefox), shown in the sidebar's utility panel. */
+/** Tabs open on your other devices (Zen, Firefox), shown in the sidebar's utility panel. [query]: only matching ones. */
 @Composable
-fun DevicesList(c: WindowController) {
+fun DevicesList(c: WindowController, query: String = "") {
     val clients by c.app.sync.remoteClients.collectAsState()
     val account by c.app.sync.account.collectAsState()
     val status by c.app.sync.status.collectAsState()
@@ -386,13 +386,23 @@ fun DevicesList(c: WindowController) {
         }
         return
     }
+    val listed = remember(clients, query) {
+        clients.map { cl ->
+            // One row per page: a device with two tabs on one URL would otherwise reuse a key and crash the list.
+            cl to cl.tabs.sortedByDescending { it.lastUsed }.distinctBy { it.url }
+                .filter { query.isBlank() || it.title.contains(query, true) || it.url.contains(query, true) }.take(50)
+        }.filter { (_, tabs) -> query.isBlank() || tabs.isNotEmpty() }
+    }
+    if (listed.isEmpty()) {
+        app.strata.browser.ui.panels.EmptyState("No matches", "No tab on your other devices matches “$query”.")
+        return
+    }
     LazyColumn(Modifier.fillMaxSize()) {
         // The tabs below are from the last sync that worked.
         if (status.needsSignIn) item(key = "sign-in") { SyncProblem(c, status) }
-        for (cl in clients) {
+        for ((cl, tabs) in listed) {
             item(key = "c:${cl.id}") { DeviceHeader(cl) }
-            // One row per page: a device with two tabs on one URL would otherwise reuse a key and crash the list.
-            for (tab in cl.tabs.sortedByDescending { it.lastUsed }.distinctBy { it.url }.take(50)) {
+            for (tab in tabs) {
                 item(key = "t:${cl.id}:${tab.url}") {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 46.dp).clip(RoundedCornerShape(12.dp))

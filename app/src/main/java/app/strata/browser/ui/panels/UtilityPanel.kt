@@ -70,6 +70,8 @@ import kotlinx.coroutines.withContext
 fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Modifier) {
     val colors = LocalSpaceColors.current
     var query by remember(utility) { mutableStateOf("") }
+    val account by c.app.sync.account.collectAsState()
+    val devices by c.app.sync.remoteClients.collectAsState()
     Column(modifier) {
         Text(
             utility.title,
@@ -101,7 +103,8 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
             }
             ChromeButton(Icons.Rounded.Close, "Close", { c.utility = null })
         }
-        Row(
+        // Signed out, or before the first sync, Other Devices lists nothing to search.
+        if (utility != Utility.DEVICES || (account != null && devices.isNotEmpty())) Row(
             Modifier.padding(8.dp).fillMaxWidth().height(40.dp).clip(RoundedCornerShape(12.dp)).background(colors.content.copy(alpha = 0.08f)).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -121,7 +124,7 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
             Utility.ARCHIVE -> ArchiveList(c, query)
             Utility.HISTORY -> HistoryList(c, query)
             Utility.DOWNLOADS -> DownloadList(c, query)
-            Utility.DEVICES -> app.strata.browser.ui.sync.DevicesList(c)
+            Utility.DEVICES -> app.strata.browser.ui.sync.DevicesList(c, query)
         }
     }
 }
@@ -131,7 +134,7 @@ private val Utility.title: String get() = when (this) {
 }
 
 @Composable
-private fun EmptyState(title: String, body: String) {
+internal fun EmptyState(title: String, body: String) {
     val colors = LocalSpaceColors.current
     Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
