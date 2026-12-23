@@ -178,6 +178,32 @@ class KeysAndPaletteTest {
     }
 
     @Test
+    fun plusAndMinusZoomWhereverTheLayoutHasThem() {
+        val (c, space) = window("layouts")
+        val tabs = (1..7).map { open(space, "https://t$it.test/", "T$it") }
+        c.select(tabs.first().id)
+        val zoom = { app.engine.session(tabs.first().id).zoom }
+        val ctrl = meta(ctrl = true, shift = false, alt = false)
+        val start = zoom()
+        // "+" on German, Portuguese and Swedish keyboards; "-" on Swedish and French ones.
+        for (code in listOf(KeyEvent.KEYCODE_RIGHT_BRACKET, KeyEvent.KEYCODE_LEFT_BRACKET, KeyEvent.KEYCODE_MINUS)) {
+            val before = zoom()
+            assertTrue(Shortcuts.handle(c, LayoutKey(code, '+', ctrl)))
+            assertTrue("${KeyEvent.keyCodeToString(code)} zooms in: $before to ${zoom()}", zoom() > before)
+            for (minus in listOf(KeyEvent.KEYCODE_SLASH, KeyEvent.KEYCODE_6).take(if (code == KeyEvent.KEYCODE_MINUS) 2 else 1)) {
+                val from = zoom()
+                assertTrue(Shortcuts.handle(c, LayoutKey(minus, '-', ctrl)))
+                assertTrue("${KeyEvent.keyCodeToString(minus)} zooms out: $from to ${zoom()}", zoom() < from)
+            }
+        }
+        assertTrue(zoom() < start)
+        assertEquals("no tab was picked", tabs.first().id, c.selectedTabId())
+        // Under the Reader they wait like the other zoom keys, and never go Back or Forward instead.
+        c.reader = ReaderContent(tabs.first().id, "T1", null, "<p>Text</p>", null)
+        assertFalse(Shortcuts.handle(c, LayoutKey(KeyEvent.KEYCODE_RIGHT_BRACKET, '+', ctrl)))
+    }
+
+    @Test
     fun aLockedSpaceKeepsItsPageAndTabsFromTheKeyboard() {
         val (c, space) = window("locked")
         val other = open(space, "https://other.test/", "Other")
