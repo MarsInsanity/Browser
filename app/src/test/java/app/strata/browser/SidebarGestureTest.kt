@@ -238,6 +238,41 @@ class SidebarGestureTest {
         compose.waitForIdle()
     }
 
+    @Test
+    fun pressingATabWithTheTrackpadAndMovingDragsIt() {
+        val c = window("One", "Two", "Three", "Four")
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val from = row("One").fetchSemanticsNode().boundsInWindow.center
+        trackpad(MotionEvent.ACTION_DOWN, from, 0)
+        repeat(4) { trackpad(MotionEvent.ACTION_MOVE, from + Offset(0f, 10f * (it + 1)), 16L * (it + 1)) }
+        val to = row("Three").fetchSemanticsNode().boundsInWindow.let { Offset(it.center.x, it.bottom - 4f) }
+        trackpad(MotionEvent.ACTION_MOVE, to, 100)
+        trackpad(MotionEvent.ACTION_UP, to, 200, buttons = 0)
+        assertEquals(listOf("Two", "Three", "One", "Four"), c.titles())
+    }
+
+    @Test
+    fun clickingTheSpeakerBadgeWithTheTrackpadMutesTheTab() {
+        val c = window("Quiet page", "Radio")
+        val radio = tab("Radio")
+        app.engine.session(radio.id).media = MediaState(has = true, playing = true, muted = false)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val badge = compose.onNodeWithContentDescription("Mute tab", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+        fun click(at: Offset) {
+            trackpad(MotionEvent.ACTION_DOWN, at, 0)
+            trackpad(MotionEvent.ACTION_UP, at, 60, buttons = 0)
+        }
+        click(badge.center)
+        assertTrue(app.engine.session(radio.id).audioMuted)
+        assertNotEquals("the click went to the row", radio.id, c.selectedTabId())
+        // Beside the 13dp badge, within the 48dp Compose widens it to: the row's.
+        click(Offset(badge.right + 10f, badge.center.y))
+        assertTrue(app.engine.session(radio.id).audioMuted)
+        assertEquals(radio.id, c.selectedTabId())
+    }
+
     // ---- The sidebar revealed by hovering ----------------------------------------------------
 
     private fun hoverRevealed(c: WindowController) {

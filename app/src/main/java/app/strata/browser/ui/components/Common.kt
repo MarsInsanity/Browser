@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -202,6 +203,13 @@ private fun Modifier.tapGesture(
         }
     }
 
+/**
+ * [down] is a mouse's or a trackpad's click. Android sends a trackpad's pointer as a finger's, but with the
+ * button it clicked; a finger on the screen presses none.
+ */
+internal fun androidx.compose.ui.input.pointer.PointerEvent.isMousePress(down: androidx.compose.ui.input.pointer.PointerInputChange): Boolean =
+    down.type == PointerType.Mouse || (down.type == PointerType.Touch && buttons.isPrimaryPressed)
+
 private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
     clickRef: androidx.compose.runtime.State<() -> Unit>,
     menuRef: androidx.compose.runtime.State<((Offset) -> Unit)?>,
@@ -238,7 +246,7 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
                 (onMiddleClick ?: onClick).invoke()
                 return@awaitEachGesture
             }
-            val isMouse = down.type == PointerType.Mouse
+            val isMouse = event.isMousePress(down)
             // One handler for the whole gesture, even if the row recomposes meanwhile.
             val onDrag = dragRef.value
             val waitsForLongPress = !isMouse && (onContextMenu != null || onDrag != null)

@@ -95,6 +95,7 @@ import app.strata.browser.ui.components.PickerDialog
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.SpaceIcon
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.isMousePress
 import app.strata.browser.ui.components.disclosure
 import app.strata.browser.ui.components.rememberHover
 import app.strata.browser.ui.panels.UtilityPanel
@@ -885,9 +886,10 @@ fun TabRowItem(c: WindowController, tab: Tab, depth: Int, selected: Boolean, inS
 }
 
 /**
- * The speaker badge on a playing tab's favicon: a mouse click or an accessibility action toggles
- * mute. Touch is left to the row: Compose widens a 13dp touch target to 48dp, so it took taps
- * on the favicon and the start of the title (Mute Tab stays in the row's menu).
+ * The speaker badge on a playing tab's favicon: a mouse or trackpad click or an accessibility action
+ * toggles mute. Touch is left to the row: Compose widens a 13dp touch target to 48dp, so it took taps
+ * on the favicon and the start of the title (Mute Tab stays in the row's menu). A trackpad's target is
+ * widened too: only a click on the badge itself counts.
  */
 private fun Modifier.muteBadgeClick(label: String, toggle: () -> Unit): Modifier = composed {
     val onToggle by androidx.compose.runtime.rememberUpdatedState(toggle)
@@ -900,7 +902,8 @@ private fun Modifier.muteBadgeClick(label: String, toggle: () -> Unit): Modifier
         .pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown()
-                if (down.type != androidx.compose.ui.input.pointer.PointerType.Mouse || !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+                if (!currentEvent.isMousePress(down) || !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+                if (down.position.x !in 0f..size.width.toFloat() || down.position.y !in 0f..size.height.toFloat()) return@awaitEachGesture
                 down.consume()
                 val up = waitForUpOrCancellation() ?: return@awaitEachGesture
                 up.consume()
