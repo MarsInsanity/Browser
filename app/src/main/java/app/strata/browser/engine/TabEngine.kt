@@ -1407,12 +1407,39 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     fun canGoBack(tabId: String): Boolean {
         val s = sessions[tabId] ?: return false
         val wv = s.webView ?: return s.canGoBack
-        return coversPage(s) || wv.canGoBack()
+        return coversPage(s) || historySteps(s, wv, -1) != 0
     }
 
     private fun updateBackForward(s: TabSession, wv: WebView) {
-        s.canGoBack = coversPage(s) || wv.canGoBack()
-        s.canGoForward = wv.canGoForward()
+        s.canGoBack = coversPage(s) || historySteps(s, wv, -1) != 0
+        s.canGoForward = historySteps(s, wv, 1) != 0
+    }
+
+    /**
+     * How far Back ([direction] -1) or Forward (1) goes in the back/forward list, 0 when there is
+     * nothing there. The https:// address of a site that only works over HTTP left an error page in
+     * the list: after "Continue to http://" it is not a page to go back to.
+     */
+    private fun historySteps(s: TabSession, wv: WebView, direction: Int): Int {
+        if (!(if (direction < 0) wv.canGoBack() else wv.canGoForward())) return 0
+        if (s.failedUpgrades.isEmpty()) return direction
+        val list = wv.copyBackForwardList()
+        var i = list.currentIndex + direction
+        while (i in 0 until list.size && addressKey(list.getItemAtIndex(i)?.url) in s.failedUpgrades) i += direction
+        return if (i in 0 until list.size) i - list.currentIndex else 0
+    }
+
+    /** One step goes through WebView's own Back and Forward, which pass a page's redirectors. */
+    private fun step(s: TabSession, wv: WebView, direction: Int) {
+        val steps = historySteps(s, wv, direction)
+        if (steps == 0) return
+        val list = wv.copyBackForwardList()
+        prepareIdentity(s, wv, runCatching { list.getItemAtIndex(list.currentIndex + steps)?.url }.getOrNull())
+        when (steps) {
+            -1 -> wv.goBack()
+            1 -> wv.goForward()
+            else -> wv.goBackOrForward(steps)
+        }
     }
 
     // Chromium skips entries added without a user gesture (client-side redirectors such as t.co), so
@@ -1422,18 +1449,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = sessions[tabId]?.webView ?: return
         val list = wv.copyBackForwardList()
         prepareHistory(session(tabId), list, (list.currentIndex - 1 downTo maxOf(0, list.currentIndex - HISTORY_STEP_ENTRIES)))
-        if (!wv.canGoBack()) return
-        prepareIdentity(session(tabId), wv, runCatching { list.getItemAtIndex(list.currentIndex - 1)?.url }.getOrNull())
-        wv.goBack()
+        step(session(tabId), wv, -1)
     }
 
     fun goForward(tabId: String) {
         val wv = sessions[tabId]?.webView ?: return
         val list = wv.copyBackForwardList()
         prepareHistory(session(tabId), list, (list.currentIndex + 1..minOf(list.size - 1, list.currentIndex + HISTORY_STEP_ENTRIES)))
-        if (!wv.canGoForward()) return
-        prepareIdentity(session(tabId), wv, runCatching { list.getItemAtIndex(list.currentIndex + 1)?.url }.getOrNull())
-        wv.goForward()
+        step(session(tabId), wv, 1)
     }
 
     fun reload(tabId: String, bypassCache: Boolean = false) {
@@ -1826,7 +1849,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         override fun canSwipeNavigate(back: Boolean): Boolean {
             val wv = s.webView ?: return false
             // On a link-opened tab's first page, swiping back returns to the tab that opened it.
-            return if (back) canGoBack(s.tabId) || hostFor(s)?.returnsToOpener(s) == true else wv.canGoForward()
+            return if (back) canGoBack(s.tabId) || hostFor(s)?.returnsToOpener(s) == true else historySteps(s, wv, 1) != 0
         }
 
         override fun onSwipeProgress(progress: Float) {
@@ -2036,6 +2059,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             // The old document's media is gone with it: release the page and update the notification.
             if (media.has) bridgeEvents.onMediaChanged(s, media)
             s.automaticReload = false
+            s.failedUpgrades -= addressKey(url).orEmpty()
             s.recovered = sameAddress(url, s.failedMainUrl)
             s.failedMainUrl = null
             s.levelCache = levelFor(s.tabId, url)
@@ -2108,6 +2132,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             if (!failed.startsWith("https://") || Urls.host(failed) != Urls.host(original)) return false
             if (code != Int.MIN_VALUE && code !in setOf(0, ERROR_CONNECT, ERROR_FAILED_SSL_HANDSHAKE, ERROR_TIMEOUT, ERROR_UNKNOWN)) return false
             s.upgradedFrom = null
+            if (code != Int.MIN_VALUE) addressKey(failed)?.let { s.failedUpgrades += it }
             main.post {
                 showNotice(s, PageError.Insecure(original))
                 s.loading = false

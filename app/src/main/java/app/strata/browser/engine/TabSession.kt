@@ -161,6 +161,8 @@ class TabSession(val tabId: String) {
     internal val strippedInChain = HashSet<String>()
     /** The http:// address last upgraded to https, to fall back to when HTTPS doesn't work. */
     internal var upgradedFrom: String? = null
+    /** Upgraded addresses whose error page is in the back/forward list (HTTPS refused): Back and Forward pass them. Main thread. */
+    internal val failedUpgrades = HashSet<String>()
     /** Asks about http when an upgraded address doesn't answer (TabEngine.watchUpgrade). Main thread. */
     internal var upgradeWatch: Runnable? = null
     /** Hosts without working HTTPS (they redirect back to http, or refuse it): never upgraded again. */
