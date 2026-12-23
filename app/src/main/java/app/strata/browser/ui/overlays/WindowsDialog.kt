@@ -74,7 +74,8 @@ fun WindowsDialog(c: WindowController) {
                             WindowRow(
                                 state, w, "Closed $ago",
                                 onOpen = { dismiss(); c.activity?.switchToWindow(w.id) },
-                                onClose = { c.store.removeWindow(w.id) },
+                                // The launcher opens the main window again, so it isn't forgotten.
+                                onClose = if (c.activity?.isMainWindow(w.id) == true) null else ({ c.store.removeWindow(w.id) }),
                             )
                         }
                     }

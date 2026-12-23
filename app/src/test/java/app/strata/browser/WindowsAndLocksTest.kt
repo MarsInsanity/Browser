@@ -16,14 +16,21 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.model.Space
+import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.settings.Page
 import app.strata.browser.ui.settings.SettingsRoot
+import app.strata.browser.util.AppIcons
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
@@ -81,5 +88,57 @@ class WindowsAndLocksTest {
         toggle.performClick()
         compose.waitForIdle()
         assertFalse(app.settings.current.lockPrivate)
+    }
+
+    @Test
+    fun allWindowsReopensAClosedMainWindowAsTheMainWindow() {
+        val first = Robolectric.buildActivity(BrowserActivity::class.java).create()
+        val id = first.get().windowId
+        val extra = Robolectric.buildActivity(WindowActivity::class.java, BrowserActivity.windowIntent(app, app, null, windowId = "extra")).create().get()
+        first.get().finish()
+        first.destroy()
+        assertNotNull("listed as closed, not open", app.store.current.window(id)!!.closedAt)
+        // Its own activity, not a window slot showing a second copy of it.
+        extra.switchToWindow(id)
+        val started = shadowOf(extra).nextStartedActivity
+        assertEquals(BrowserActivity::class.java.name, started.component?.className)
+        assertEquals("in its own task, or the one it has", 0, started.flags and Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        val again = Robolectric.buildActivity(BrowserActivity::class.java, started).create()
+        assertEquals(id, again.get().windowId)
+        assertNull(app.store.current.window(id)!!.closedAt)
+        again.destroy()
+    }
+
+    @Test
+    fun allWindowsFindsTheMainWindowsTaskInRecents() {
+        val first = Robolectric.buildActivity(BrowserActivity::class.java).create()
+        val id = first.get().windowId
+        val extra = Robolectric.buildActivity(WindowActivity::class.java, BrowserActivity.windowIntent(app, app, null, windowId = "extra")).create().get()
+        // Destroyed in the background: its task, started by the launcher icon, is still in Recents. So is
+        // what is left of a Custom Tab link that Strata's activity passed on.
+        first.destroy()
+        val launcher = Intent(Intent.ACTION_MAIN).setClassName(app, AppIcons.Choice.COLORFUL.alias)
+        val (passedOn, main) = recents(customTab("https://ct.test/").setClass(app, BrowserActivity::class.java), launcher)
+        extra.switchToWindow(id)
+        assertTrue(main.hasMovedToFront())
+        assertFalse(passedOn.hasMovedToFront())
+        assertNull(shadowOf(extra).nextStartedActivity)
+        // Closing it from there takes that task away and lists the window as closed, with its tabs.
+        extra.closeWindow(id)
+        assertTrue(main.isFinishedAndRemoved)
+        assertNotNull(app.store.current.window(id)?.closedAt)
+    }
+
+    @Test
+    fun noTwoWindowsAreTheMainWindow() {
+        // An extra window opened first (the launcher's New Window shortcut): the main window is another one.
+        val extra = Robolectric.buildActivity(WindowActivity::class.java, BrowserActivity.windowIntent(app, app, null, windowId = "extra")).create().get()
+        val main = Robolectric.buildActivity(BrowserActivity::class.java).create().get()
+        assertNotEquals(extra.windowId, main.windowId)
+        // A window slot left with the main window's id goes to the main window instead of copying it.
+        val copy = Robolectric.buildActivity(WindowActivity2::class.java, Intent(app, WindowActivity2::class.java).putExtra(BrowserActivity.EXTRA_WINDOW, main.windowId)).create().get()
+        assertTrue(copy.isFinishing)
+        assertEquals(BrowserActivity::class.java.name, shadowOf(copy).nextStartedActivity?.component?.className)
+        assertTrue(app.engine.host(main.windowId) === main)
     }
 }

@@ -45,6 +45,7 @@ import app.strata.browser.ui.customtab.CustomTabConfig
 import app.strata.browser.ui.customtab.SheetMode
 import app.strata.browser.model.Space
 import app.strata.browser.ui.settings.SettingsActivity
+import app.strata.browser.util.AppIcons
 import app.strata.browser.util.Urls
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -129,9 +130,17 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
             finishAndRemoveTask()
             return
         }
-        windowId = savedInstanceState?.getString(EXTRA_WINDOW)
+        val id = savedInstanceState?.getString(EXTRA_WINDOW)
             ?: intent.getStringExtra(EXTRA_WINDOW)
             ?: launcherWindowId()
+        if (this is WindowActivity && isMainWindow(id)) {
+            // The main window has its own activity. Here it would be a second copy of it: one page
+            // between two windows, each switching the other's tabs.
+            runCatching { startActivity(toMainWindow(Intent(Intent.ACTION_MAIN))) }
+            finishAndRemoveTask()
+            return
+        }
+        windowId = id
         val blank = intent.getBooleanExtra(EXTRA_BLANK, false)
         app.store.ensureWindow(windowId, isBlank = blank)
         controller = WindowController(app, windowId).also { it.activity = this }
@@ -340,7 +349,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         val main = mainWindowIdOrNull()
         val now = System.currentTimeMillis()
         for (w in app.store.current.windows) {
-            if (w.id == main || w.id == windowId || w.closedAt != null || w.customTab) continue
+            if (w.id == windowId || w.closedAt != null || w.customTab) continue
             if (app.engine.host(w.id) == null && w.id !in inRecents) app.store.updateWindow(w.id) { it.copy(closedAt = now) }
         }
         val closed = app.store.current.windows.filter { it.id != main && !it.customTab }.mapNotNull { w -> w.closedAt?.let { w.id to it } }
@@ -350,9 +359,20 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     /** Window ids of this app's tasks in Recents (from their launch intents). */
     private fun recentWindowIds(): Set<String> = runCatching {
         getSystemService(ActivityManager::class.java).appTasks.mapNotNull { t ->
-            runCatching { t.taskInfo.baseIntent.getStringExtra(EXTRA_WINDOW) }.getOrNull()
+            runCatching { windowInTask(t.taskInfo.baseIntent) }.getOrNull()
         }.toSet()
     }.getOrDefault(emptySet())
+
+    /**
+     * The window a task of this app shows, from the intent that started it. The main window's names
+     * none: it comes from a launcher entry or a link (not from a Custom Tab link, which is passed on).
+     */
+    private fun windowInTask(base: Intent): String? {
+        base.getStringExtra(EXTRA_WINDOW)?.let { return it }
+        val cls = base.component?.className
+        val main = cls == BrowserActivity::class.java.name || AppIcons.Choice.entries.any { it.alias == cls }
+        return if (main && !CustomTabConfig.isCustomTab(base)) mainWindowIdOrNull() else null
+    }
 
     private fun taskIdOf(info: ActivityManager.RecentTaskInfo): Int =
         if (Build.VERSION.SDK_INT >= 29) info.taskId else @Suppress("DEPRECATION") info.persistentId
@@ -364,30 +384,33 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         val task = runCatching {
             getSystemService(ActivityManager::class.java).appTasks.firstOrNull { t ->
                 val info = t.taskInfo
-                (host != null && taskIdOf(info) == host.taskId) || info.baseIntent.getStringExtra(EXTRA_WINDOW) == id
+                (host != null && taskIdOf(info) == host.taskId) || windowInTask(info.baseIntent) == id
             }
         }.getOrNull()
         if (task != null && runCatching { task.moveToFront() }.isSuccess) return
+        if (isMainWindow(id)) { launchWindow(toMainWindow(Intent(Intent.ACTION_MAIN))); return }
         if (!checkWindowLimit()) return
         launchWindow(windowIntent(this, app, null, windowId = id))
     }
 
-    /** Closes another window (and forgets it). */
+    /** Closes another window (and forgets it, unless it is the main window: the launcher opens that one again). */
     fun closeWindow(id: String) {
         if (id == windowId) return
         (app.engine.host(id) as? BrowserActivity)?.let { runCatching { it.finishAndRemoveTask() } }
         runCatching {
             getSystemService(ActivityManager::class.java).appTasks
-                .filter { it.taskInfo.baseIntent.getStringExtra(EXTRA_WINDOW) == id }
+                .filter { windowInTask(it.taskInfo.baseIntent) == id }
                 .forEach { it.finishAndRemoveTask() }
         }
-        if (id != mainWindowIdOrNull()) app.store.removeWindow(id)
+        if (isMainWindow(id)) app.store.updateWindow(id) { it.copy(closedAt = System.currentTimeMillis()) } else app.store.removeWindow(id)
     }
 
     private fun mainWindowId(): String {
         val prefs = getSharedPreferences("strata_windows", MODE_PRIVATE)
         prefs.getString("main", null)?.let { return it }
-        val id = app.store.current.windows.firstOrNull()?.id ?: newId()
+        // Not a window with a task already: an extra one opened first (New Window from the launcher), or a Custom Tab.
+        val inRecents = recentWindowIds()
+        val id = app.store.current.windows.firstOrNull { !it.customTab && app.engine.host(it.id) == null && it.id !in inRecents }?.id ?: newId()
         prefs.edit().putString("main", id).apply()
         return id
     }
@@ -787,8 +810,8 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
                 if (pages.isNotEmpty()) app.store.removeTabs(pages.toSet())
                 app.store.removeWindow(windowId)
             }
-        } else if (isFinishing && !isChangingConfigurations && windowId != mainWindowIdOrNull()) {
-            // A closed window is kept (listed in All Windows) so it can be reopened.
+        } else if (isFinishing && !isChangingConfigurations && app.engine.host(windowId) == null) {
+            // A closed window is kept (listed in All Windows) so it can be reopened. Not one that is already open again.
             app.store.current.window(windowId)?.let { app.store.updateWindow(windowId) { it.copy(closedAt = System.currentTimeMillis()) } }
         }
         controller.dispose()
@@ -797,6 +820,9 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     }
 
     private fun mainWindowIdOrNull() = getSharedPreferences("strata_windows", MODE_PRIVATE).getString("main", null)
+
+    /** The window the launcher and links from other apps open: [BrowserActivity] itself, never a [WindowActivity]. */
+    fun isMainWindow(id: String): Boolean = id == mainWindowIdOrNull()
 
     companion object {
         const val EXTRA_WINDOW = "app.strata.browser.WINDOW"
