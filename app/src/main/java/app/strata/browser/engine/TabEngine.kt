@@ -215,6 +215,16 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     private fun hostFor(s: TabSession): WindowHost? = s.hostWindowId?.let { hosts[it] } ?: hosts.values.lastOrNull()
 
+    /** On screen in a window, or about to be: a tab a window has selected, before it is drawn. */
+    private fun isShown(s: TabSession): Boolean {
+        if (s.hostWindowId != null || peekSpaces.containsKey(s.tabId)) return true
+        val st = app.store.current
+        return st.windows.any { w ->
+            val selected = w.selectedTabs[w.spaceId]
+            w.id in hosts && selected != null && (selected == s.tabId || st.split(st.tab(selected)?.splitGroupId)?.tabIds?.contains(s.tabId) == true)
+        }
+    }
+
     private fun spaceOf(tabId: String): Space? {
         val st = app.store.current
         return st.space(st.tab(tabId)?.spaceId) ?: peekSpaces[tabId]?.let { st.space(it) }
@@ -2180,10 +2190,27 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             return true
         }
 
+        /**
+         * A dialog of a page no window shows is answered at once: alert() goes on, a question is a no.
+         * The page waits for the answer, and with it every tab of its Space (they share a process).
+         */
+        private fun answeredUnseen(result: JsResult, alert: Boolean = false): Boolean {
+            if (isShown(s)) return false
+            if (alert) result.confirm() else result.cancel()
+            return true
+        }
+
         /** From a page's second dialog on, the dialog offers to stop more (pages that loop alert()). */
         private fun stopOffer(): (() -> Unit)? = if (s.jsDialogs > 1) ({ s.dialogsSuppressed = true }) else null
 
         override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
+            if (answeredUnseen(result, alert = true)) {
+                // What it said waits for the user instead.
+                if (s.prompt == null && !s.dialogsSuppressed) {
+                    s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.ALERT, Urls.displayHost(url), message, null) { _, _ -> s.prompt = null }
+                }
+                return true
+            }
             if (dialogsStopped(result)) return true
             s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.ALERT, Urls.displayHost(url), message, null, stopOffer()) { _, _ ->
                 s.prompt = null; result.confirm()
@@ -2192,7 +2219,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
-            if (dialogsStopped(result)) return true
+            if (answeredUnseen(result) || dialogsStopped(result)) return true
             s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.CONFIRM, Urls.displayHost(url), message, null, stopOffer()) { ok, _ ->
                 s.prompt = null; if (ok) result.confirm() else result.cancel()
             }
@@ -2200,7 +2227,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String?, result: JsPromptResult): Boolean {
-            if (dialogsStopped(result)) return true
+            if (answeredUnseen(result) || dialogsStopped(result)) return true
             s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.PROMPT, Urls.displayHost(url), message, defaultValue, stopOffer()) { ok, text ->
                 s.prompt = null; if (ok) result.confirm(text ?: "") else result.cancel()
             }
@@ -2208,7 +2235,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onJsBeforeUnload(view: WebView, url: String, message: String, result: JsResult): Boolean {
-            if (dialogsStopped(result, leave = true)) return true
+            if (answeredUnseen(result) || dialogsStopped(result, leave = true)) return true
             s.prompt = PagePrompt.JsDialog(PagePrompt.JsDialog.Kind.BEFORE_UNLOAD, Urls.displayHost(url), message, null, stopOffer()) { ok, _ ->
                 s.prompt = null; if (ok) result.confirm() else result.cancel()
             }
