@@ -10,7 +10,7 @@ or brand assets.
 ```bash
 ./scripts/fetch-filters.sh                                   # filter lists + uBO resources into app/src/main/assets/filters (needed once)
 ./gradlew :app:assembleDebug -PrustAbis=arm64-v8a            # one ABI is much faster locally
-./gradlew :sync:test                                          # Firefox Sync client (pure JVM, 49 tests)
+./gradlew :sync:test                                          # Firefox Sync client (pure JVM, 59 tests)
 ./gradlew :app:testDebugUnitTest                              # Robolectric logic + UI tests
 ./gradlew :app:recordRoborazziDebug                           # renders the real UI to app/screenshots/*.png
 (cd rust/adblock-jni && cargo test --release --lib)           # adblock-rust bridge
@@ -53,8 +53,11 @@ Version = `0.1.<run number>`.
   get folded into the current task on some systems, and HyperOS drops a task from Recents whenever another
   with the same affinity comes to the front; `windowSlot` picks a free slot) host `BrowserScreen`.
   Closed windows keep their `WindowState` (`closedAt`) and are reopened from All Windows (`WindowsDialog`).
+  The main window is never forgotten and only ever runs in `BrowserActivity`: `switchToWindow` starts it with
+  `toMainWindow`, never `windowIntent`.
   Custom Tabs (links apps open in an in-app view): `CustomTabsServiceImpl` advertises support; a VIEW
-  intent with the Custom Tabs session extra is redirected to `CustomTabActivity` in the caller's task, a
+  intent with the Custom Tabs session extra is redirected to `CustomTabActivity` in the caller's task (with
+  NEW_TASK, in a task of its own: `customTabInOwnTask`), a
   `BrowserActivity` in Custom Tab mode (`WindowController.customTab`, `CustomTabLayout`, bottom/side sheets
   via window size). Its pages are `Tab.hidden` (never listed; `tabsIn` skips them) until "Open in Strata". Each window has
   a `WindowController` (UI state + every browser action). Wide (≥600dp) = `Sidebar` + page card;
@@ -74,6 +77,22 @@ Version = `0.1.<run number>`.
 - Anything callable from page JavaScript must be harmless; side effects need a nonce (see `JsBridge`).
   Pages can read the bridge's name, so it is per WebView (`bridge.name`), never one shared value.
 - Keep the main thread free of disk/network work (favicons, history queries, list builds are async).
+- HistoryDb writes go through its `write { }` helper, never `writer.execute`: a write that fails (storage full)
+  is logged and counted instead of closing the app. `BrowserStore` saves 400 ms after the last change and at
+  most 2 s after the first; a failed save keeps the last good file and is tried again. A page's title goes to
+  the store at once for its first three changes, then at most every 5 s: show `TabSession.title` for a loaded
+  tab.
+- Tab history: `TabEngine` writes each tab's back/forward state on its own thread, about 3 s after a page
+  commits, when a tab is unloaded and when the app leaves. Only private tabs' states stay in memory. Drop one
+  with `forgetState`, never by deleting the file.
+- Delete a folder through `StrataApp.deleteFolder`, not the store, so its pages close too. Deleted Spaces'
+  WebView profiles are recorded by name and removed at the next start (`Profiles.deleteAtNextStart`): never
+  purge every unowned `space-*` profile. Clearing a site's data covers its whole registrable domain, and the
+  notice must say so.
+- Page settings an open tab can follow belong in `TabEngine.applyPageSettings`. Bridge answers that depend on
+  saved site settings are given only for the tab's own site (`JsBridge.ownPage`).
+- The window activities take every configuration change themselves (`configChanges`): a rebuilt window reloads
+  its page and loses typed text. Keep the 8 entries the same, and `SettingsActivity` close to them.
 - Page WebViews live in a `PageContainer` (`ui/page`): while the page area keeps resizing (sidebar or
   Split View drag, sidebar slide, keyboard animation, window resize) it holds the WebView's size,
   clipped and pinned to the edge that isn't moving, and applies the new size once changes stop for
@@ -81,6 +100,9 @@ Version = `0.1.<run number>`.
 - `AndroidView(update = …)` re-runs whenever snapshot state read inside it changes. `PageSlot` reads only
   `hostWindowId` and `error` on purpose; `TabEngine.attach` runs under `Snapshot.withoutReadObservation`.
   A crashed page is never recreated automatically more than once a minute (`onRenderProcessGone`).
+- Tests: the blocker always counts as ready on the JVM; hold the first page with `TabEngine.blockerReady`.
+  Robolectric fakes `Activity.currentFocus` (read `window.currentFocus`), and its key map is US only (subclass
+  `KeyEvent` for other layouts).
 - A page the palette opens or switches to takes the keyboard (`WindowController.focusPage`; one not on
   screen yet gets it from `pageAttached`, which `PageSlot`'s update calls without reading state), and so
   does the page under a Peek that had the keyboard when it closes (or the tab it becomes).
@@ -93,6 +115,14 @@ Version = `0.1.<run number>`.
 - Locks: `StrataApp.lockRequired` (a Space's `lockWithBiometrics`, shared by its Sub-Space group; private
   browsing by `AppSettings.lockPrivate`) and `isLocked` (not unlocked since the app last went to the
   background: `unlockedSpaces` holds storage ids). Entering private browsing with no private tabs unlocks it.
+- Text naming a page outside its own Space asks `WindowController.hidesPagesOf(space)` (media bars, All
+  Windows); the media notification hides Spaces with a lock even while they are unlocked. Sync never lists a
+  locked Space's open tabs.
+- Settings > Appearance is also the app's night mode (`StrataApp.applyThemeMode`, Android 12+): pages take
+  `prefers-color-scheme` and Dark pages from it.
+- The sync account is read in the background at start: `sync.account` is null until then, and code that needs it
+  joins `savedAccount`. A pass saves the account last, after the downloaded history is written, so an
+  interrupted pass is downloaded again.
 - Crash reports (`util/CrashReports`): uncaught exceptions are written to `filesDir/crashes`, and Android's
   `ApplicationExitInfo` adds native crashes, ANRs and low-memory kills; Settings > About lists them with
   Copy. Local only, never sent. Ask for one when a crash can't be reproduced. Release builds shorten names:
@@ -105,7 +135,10 @@ Version = `0.1.<run number>`.
   playing tab in the window's `mediaHolder` instead of removing it. Don't call `onPause()` on those.
 - Never rely on `resolveActivity` for external links (Android 11+ package visibility); try and catch.
 - Window extras (`EXTRA_WINDOW`, `EXTRA_PRIVATE`, …) go only to the non-exported `WindowActivity` slots: the
-  exported `BrowserActivity` drops them, and `ShortcutActivity` reopens a named window only with `BrowserActivity.TOKEN`.
+  exported `BrowserActivity` drops them, and `ShortcutActivity` reopens a named window only with
+  `BrowserActivity.TOKEN`. `windowIntent` also puts the id in the data (`strata-window:<id>`), because Android
+  keeps tasks over a restart without their extras: read a window's id with `namedWindow(intent)`, a task's with
+  `windowInTask(baseIntent)`.
 - Motion: overlays use `OverlayTransition` (backdrop fades; sheets slide up in compact, spring from their
   anchor in wide; `rememberLast` keeps content while leaving). The compact tab swipe (`TabSwipe`) slides
   page + address with the neighbour's snapshot (`TabEngine.snapshot`, captured on detach in compact
@@ -130,10 +163,14 @@ Version = `0.1.<run number>`.
 - `LocalSpaceColors` is a dynamic composition local fed by `animateSpaceColors`: switching Spaces fades
   the colors (backgrounds are always three stops while animating).
 - Space themes with `paletteId == Palettes.MATERIAL_ID` follow the device's Material You colors
-  (`SystemPalette`, refreshed on start/resume) and the app's dark mode; pass `dark` to
-  `SpaceThemes.resolve` and key `remember` on `SystemPalette.tones`.
-- Desktop mode Automatic follows the window: `TabEngine.refreshDesktopModes` runs when a window crosses
-  600dp and reloads pages in the other mode (from the original address, minus `m.`/`mobile.`).
+  (`SystemPalette`, refreshed on start, resume and configuration changes) and the app's dark mode; pass `dark`
+  to `SpaceThemes.resolve` and key `remember` on `SystemPalette.tones`.
+- Desktop mode Automatic follows the window: `TabEngine.refreshDesktopModes` runs when a window crosses 600dp
+  and reloads the page on screen in the other mode, at its own address (`desktopVersion`: only a page on a
+  mobile host moves to the site's desktop host; the address it was first requested at can be a one-time link). A
+  page with playing media, fullscreen video or something typed (`TabSession.edited`, reported once by
+  content.js) isn't reloaded: it switches on its next navigation. A site's Desktop choice is stored only while
+  it differs from the window's default.
 - Password managers (Bitwarden) fill pages through the Android autofill framework. Compose's semantic
   autofill stays off (`ComposeUiFlags.isSemanticAutofillEnabled = false` in `StrataApp`): with it on, the
   Compose host reports its text fields as virtual children and Android skips the WebViews entirely.
@@ -169,29 +206,70 @@ Version = `0.1.<run number>`.
   compiler emits an invalid `<anonymous>` method and the class fails to load.
 - `browserClickable` ignores events a child consumed. Sheets close on a backdrop tap, so this is what
   keeps taps inside a sheet (or inside an embedded WebView) from closing it — don't loosen it.
+- Once a touch hold registers, `browserClickable` owns the rest of that touch (it consumes it in the Initial
+  pass), so a button inside the element isn't pressed when the finger lifts. A drag that ends with an already
+  consumed lift was cancelled (system gesture, element gone) and must change nothing.
+- A trackpad's click arrives as a finger with the primary button pressed: use `PointerEvent.isMousePress(down)`,
+  not `PointerType.Mouse`, to tell a mouse or trackpad from a touch. A mouse wheel never drags a sheet
+  (`watchWheel`): it ends without a fling, so nothing would let the sheet go.
+- Menus and dialogs opened from the sidebar compose `KeepSidebar(c)`: a sidebar revealed by hovering stays while
+  there are any. Open a list (History, Archive, Downloads, Devices) from outside the sidebar with
+  `WindowController.showUtility`, which brings the sidebar or tab viewer on screen.
+- `WindowController.select` puts away what covers the page (`clearCovers`, `closePeek`), and anything that opens
+  a page from outside the window (links, shares, notifications) calls `closeOverlays()` first. Tabs a page opens
+  are shown through `showOpened`: opened from the Peek, the Peek's page becomes a tab first (same id, so
+  `openerId` holds).
+- `BrowserScreen` is always laid out left to right (Custom Tabs keep the device's direction): gestures use
+  screen coordinates and the sidebar's edge is a setting.
+- A host shown on one line is cut at its start with `hostOverflow(url)`, never at its end: the end names the
+  site.
+- Shortcuts: `Shortcuts.handle` gives a website with the keyboard every shortcut whose key isn't in
+  `browserKeys` first (`WindowController.giveToPage`); one it doesn't use comes back through
+  `WebViewClient.onUnhandledKeyEvent` and `takeBack` lets it run once. Arrow and zoom keys must stay in
+  `browserKeys` (WebView acts on them itself). `whileLocked` and `inCustomTab` name bindings by label: rename
+  them together. `HeldKeys` keeps what is typed while the palette opens and replays it into its field.
+- `Urls.fixup` takes a dotted name for an address only with a known ending (`TopLevelDomains`, IANA's list from
+  npm `tlds`; refresh it now and then); `Urls.address` where an address is certain.
+- Trackpad swipe navigation: the page scrolls first. `BrowserWebView` navigates only after the page reports a
+  sideways overscroll in that gesture (`onOverScrolled` with clampedX), as pull to refresh does vertically.
+- Page zoom: above 100% through the page's viewport meta tag, below 100% (and where the meta tag has no effect)
+  as CSS zoom from a constructed style sheet. View pixels to page pixels must divide by `visualViewport.scale`
+  too.
+- Printing: the page's own print() prints the tab; a frame or a written pop-up hands its document over as HTML
+  (`printPage`), printed from an off-screen, scriptless WebView (`TabEngine.openForPrinting`). `picker.js` must
+  not use innerHTML or a style element (Trusted Types, strict style policies).
 - `browserClickable` exposes OnClick/OnLongClick to accessibility services, so scrims and sheet surfaces use
   pointer-only `absorbTaps`; its `keyboard = true` (focus, Enter/Space, ring) is for windows without a page.
   It merges its children into one node: icons inside take a null description, and `state`/`selected` say the rest.
-- Identity (`engine/UserAgents`) must look exactly like Google Chrome: brand list from Chromium's
-  GREASE algorithm with "Google Chrome", the current stable version (versionhistory API, cached),
-  `window.chrome` from `content.js`, no `X-Requested-With`. Embedded-looking identities get captchas
-  and "This browser or app may not be secure". Google sign-in falls back to a Firefox identity once.
-  Match what Chrome on Android really reports (checked against Chromium's source): `window.chrome` is
-  only `loadTimes` + `csi` (anonymous natives, no `chrome.app`); tablets report form factor Desktop;
-  desktop-site mode reports Linux/x86/64-bit (`platformHints`). Bot checks (Cloudflare) treat a wrapped
-  built-in as automation, because a Proxy prints as `function () { [native code] }`, without its name. So `content.js`
-  wraps natives (print, click, revokeObjectURL, `document.hidden`) only after the first real input or
-  audible playback, and never on a challenge page or in a captcha frame. Service workers always send
-  WebView's own user agent (no API changes it): a site that challenges the same tab again within
-  5 minutes of a solve gets WebView's own identity (`SITE_IDENTITY`=`webview`, per base domain and
-  Space, `UserAgents.apply(native = true)`), and Site Controls switches it either way.
-- Downloads show where they went: `Downloads.start`/`saveBytes` (pass the tab id) announce
-  `Downloads.started` (a toast only when no window listens); the window showing that tab
-  (`WindowController.onDownloadStarted`) flies a card (`ui/overlays/DownloadFlight.kt`) from the tap (or the page's
-  middle) to the button registered with `Modifier.downloadTarget` ("archive", else the compact "tabs"; off-screen
-  bounds are empty, so a closed tab viewer or hidden sidebar doesn't count). It lands as `newDownloads`
-  (the Archive badge, cleared by opening Downloads; Archive opens on Downloads while it shows). No target:
-  a notice with Show. Robolectric: call `waitForIdle()` between `advanceTimeBy` steps or the card never lays out.
+- Identity (`engine/UserAgents`) must look exactly like Google Chrome: brand list from Chromium's GREASE
+  algorithm with "Google Chrome", the current stable version (versionhistory API, cached), `window.chrome` from
+  `content.js`, no `X-Requested-With`. Embedded-looking identities get captchas and "This browser or app may not
+  be secure". Google sign-in falls back to a Firefox identity once. Match what Chrome on Android really reports
+  (checked against Chromium's source): `window.chrome` is only `loadTimes` + `csi` (anonymous natives, no
+  `chrome.app`); tablets report form factor Desktop; desktop-site mode reports Linux/x86/64-bit
+  (`platformHints`). Bot checks (Cloudflare) treat a wrapped built-in as automation, because a Proxy prints as
+  `function () { [native code] }`, without its name. So `content.js` wraps natives (print, open, click,
+  createObjectURL, revokeObjectURL, media `play`, `document.hidden`) only after the first real input or audible
+  playback, and never on a challenge page or in a captcha frame. It lends print() to same-origin frames and
+  blank pop-ups the same way, but an empty about:blank frame keeps its natives (it gets print() only while the
+  running script lasts): Cloudflare makes one to look at untouched built-ins. Service workers always send
+  WebView's own user agent (no API changes it): a site that challenges the same tab again within 5 minutes of a
+  solve gets WebView's own identity (`SITE_IDENTITY`=`webview`, per base domain and Space,
+  `UserAgents.apply(native = true)`), and Site Controls switches it either way. Only the challenged tab reloads;
+  the site's other tabs switch when they next load a page. Back, Forward and Reload never reach `load` or
+  `shouldOverrideUrlLoading`: `prepareIdentity` sets the target site's identity first.
+- Downloads show where they went: `Downloads.start`/`saveBytes` (pass the tab id and the Space's storage id;
+  without a storage id a saved file isn't listed) announce `Downloads.started` (a toast only when no window
+  listens); the window showing that tab (`WindowController.onDownloadStarted`) flies a card
+  (`ui/overlays/DownloadFlight.kt`) from the tap (or the page's middle) to the button registered with
+  `Modifier.downloadTarget` ("archive", else the compact "tabs"; off-screen bounds are empty, so a closed tab
+  viewer or hidden sidebar doesn't count). It lands as `newDownloads` (the Archive badge, cleared by opening
+  Downloads; Archive opens on Downloads while it shows). No target: a notice with Show. Robolectric: call
+  `waitForIdle()` between `advanceTimeBy` steps or the card never lays out. Files Strata saves itself (blob:,
+  data:, web archives) are recorded under MediaStore's id, negated: DownloadManager must never get a negative
+  id. The name in a page's `<a download>` reaches it through `JsBridge.downloadName`; the server's own file name
+  wins. Save Image and Download Linked File go through `WindowController.downloadPicked`, which asks the address
+  for its type (HEAD) when it doesn't show one.
 - Tidy (`tidy/`, Settings › Tabs, off by default): `TidyModel` is Model2Vec potion-base-8M (MIT) packed to int8
   by `scripts/build-tidy-model.mjs` into `assets/tidy` (fetched, pinned and checked by `fetch-filters.sh`; not
   in git; a build without it hides Tidy). Its WordPiece tokenizer matches Hugging Face's token for token
@@ -202,8 +280,12 @@ Version = `0.1.<run number>`.
   `Folder.tidy`; a later Tidy fills those (by similarity or name) and never folders the user made.
 - The address field shows `TabSession.url`, which the page callbacks keep current. `TabEngine.syncFromPage`
   re-reads the committed back/forward entry (not `getUrl()`, which names a typed address still loading) when a
-  page is shown, finishes loading or its window resumes. A restored page shows what was on screen and the
-  field follows it; only an address given while the tab was unloaded (`navigateTo`, `pendingUrl`) goes ahead.
+  page is shown, finishes loading, is unloaded or its window resumes. A restored page shows what was on screen
+  and the field follows it; only an address given while the tab was unloaded or its first page still waited for
+  the blocker (`navigateTo`, `pendingUrl`) goes ahead, or, for history read from disk, a newer stored address
+  (the app died in use). A tab's stored address changes only when a page opens, never from `onPageFinished`,
+  which WebView also calls for loads that opened nothing (Stop, a 204, a link handed to an app). Failed loads
+  aren't visits: `doUpdateVisitedHistory` and `onReceivedTitle` also run for error pages.
 - Developer tools: Eruda (`assets/js/eruda.js`, MIT, bundled) injected with `evaluateJavascript` by
   `TabEngine.setDevTools`; `TabSession.devTools` re-injects it (closed) after each navigation. Eruda's
   `show(name)` only switches panels: call `show()` first. Its UMD wrapper gets no define/module/exports, so a
@@ -211,10 +293,14 @@ Version = `0.1.<run number>`.
 - Don't add analytics or network calls beyond the page, filter list updates, search suggestions (opt-in)
   and sync.
 - HTTPS-First (`AppSettings.httpsUpgrade`, on by default): `TabEngine.httpsFirst` upgrades every http://
-  address, from `load` (apps, restored tabs, history) and `shouldOverrideUrlLoading` (links), except local
-  hosts (`isLocalHost`) and sites the user chose to open over HTTP (site setting `SITE_HTTP`). When the
-  upgrade fails (no connection, bad certificate, or a redirect back to http) the page shows
-  `PageError.Insecure` instead of falling back silently. Cleartext is allowed in the manifest for that.
+  address, from `load` (apps, restored tabs, history) and `shouldOverrideUrlLoading` (links), except local hosts
+  (`isLocalHost`) and sites the user chose to open over HTTP (site setting `SITE_HTTP`). When the upgrade fails
+  (no connection, no answer within 8 s, bad certificate, or a redirect back to http) the page shows
+  `PageError.Insecure` instead of falling back silently. Cleartext is allowed in the manifest for that. A bad
+  certificate, a redirect, a timeout or a blocked link opens nothing, so the page underneath is still there and
+  Back returns to it (`coversPage`); a refused connection leaves an error page in the back/forward list
+  (`failedMainUrl`, `failedUpgrades`), which Back and Forward skip. Ask `TabEngine.canGoBack`, never
+  `webView.canGoBack()`.
 - A tab's blocking context (page URL, level, blocked count) switches on its main-frame request in
   `TabEngine.intercept` (network thread), not in the posted page callbacks; every top-level navigation is
   also matched as a document (`$document` rules and bare `||host^` rules block the page, as uBO does).

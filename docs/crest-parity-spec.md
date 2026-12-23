@@ -1261,7 +1261,7 @@ cosmetic + scriptlets via `WebViewCompat.addDocumentStartJavaScript` (androidx.w
   Private keeps it in memory): every page of the site opens at it and its open pages follow a change;
   zooming back to the default or Actual Size forgets it; a page without a host keeps its zoom while it
   shows (Crest #1367). Steps 50–300% (§3.6 list), default zoom setting; Android: `WebSettings.textZoom` is
-  text-only — use `setInitialScale`/`zoomBy` or CSS `zoom` for page zoom.
+  text-only — Strata zooms in through the viewport meta tag and out with CSS `zoom`.
 - **Closing the shown tab** returns to the tab the window showed before; with none, the tab beside it in
   the sidebar (its Split View partner, else the next row below, else the nearest above; never wrapping,
   never inside a collapsed folder or section). Opening links in background tabs and closing them walks
