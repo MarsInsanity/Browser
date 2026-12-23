@@ -106,6 +106,7 @@ import app.strata.browser.model.SessionState
 import app.strata.browser.ui.components.ConfirmDialog
 import app.strata.browser.ui.components.RETENTION_CHOICES
 import app.strata.browser.ui.components.ShorterRetentionDialog
+import app.strata.browser.ui.components.sharedClearNote
 import app.strata.browser.ui.components.shortensRetention
 import app.strata.browser.ui.sync.SyncSettings
 import app.strata.browser.ui.theme.Palettes
@@ -643,10 +644,12 @@ private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: 
             }
         }
     }
+    // Spaces that share sign-ins and history are cleared together: named here and in the dialog.
+    val shared = sharedClearNote(session, space)
     Section("Clear browsing data") {
-        ActionItem("Clear History…", "Other Spaces aren't affected.", danger = true) { confirm = "history" }
+        ActionItem("Clear History…", shared.trim().ifEmpty { "Other Spaces aren't affected." }, danger = true) { confirm = "history" }
         Divider()
-        ActionItem("Clear Cookies and Site Data…", "You'll be signed out of every site in this Space.", danger = true) { confirm = "cookies" }
+        ActionItem("Clear Cookies and Site Data…", "You'll be signed out of every site in this Space.$shared", danger = true) { confirm = "cookies" }
         Divider()
         ActionItem("Clear Cached Images and Files", null) {
             scope.launch {
@@ -681,7 +684,7 @@ private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: 
     confirm?.let { what ->
         ConfirmDialog(
             if (what == "history") "Clear history in ${space.name}?" else "Clear cookies and site data in ${space.name}?",
-            if (what == "history") "Completed visits in this Space (and its Sub-Spaces) are deleted." else "You'll be signed out of every site in this Space.",
+            (if (what == "history") "Completed visits in this Space are deleted." else "You'll be signed out of every site in this Space.") + shared,
             confirm = "Clear", danger = true,
             onConfirm = { if (what == "history") app.history.clearHistory(space.storageId) else Profiles.clearData(space) },
             onDismiss = { confirm = null },
