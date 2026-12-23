@@ -2011,6 +2011,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             // The old document's media is gone with it: release the page and update the notification.
             if (media.has) bridgeEvents.onMediaChanged(s, media)
             s.automaticReload = false
+            s.recovered = sameAddress(url, s.failedMainUrl)
             s.failedMainUrl = null
             s.levelCache = levelFor(s.tabId, url)
             s.loading = true
@@ -2050,7 +2051,11 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             app.store.updateTab(s.tabId) { it.copy(url = url) }
             val space = spaceOf(s.tabId)
             val blocked = (s.error as? PageError.Blocked)?.url == url
-            if (!isReload && !blocked && space != null && !space.isPrivate && Urls.isHttp(url) && app.store.current.tab(s.tabId) != null) {
+            // An error page has a place in the back/forward list, but it isn't a visit.
+            val failed = sameAddress(url, s.failedMainUrl)
+            val visit = !isReload || s.recovered
+            s.recovered = false
+            if (visit && !failed && !blocked && space != null && !space.isPrivate && Urls.isHttp(url) && app.store.current.tab(s.tabId) != null) {
                 app.history.recordVisit(space.storageId, url, view.title ?: "")
             }
         }
@@ -2190,7 +2195,9 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.title = t
             app.store.updateTab(s.tabId) { it.copy(title = t) }
             val space = spaceOf(s.tabId)
-            if (space != null && !space.isPrivate) app.history.updateTitle(space.storageId, s.url, t)
+            // The error page's title ("Webpage not available") isn't the site's.
+            val failed = sameAddress(s.url, s.failedMainUrl)
+            if (!failed && space != null && !space.isPrivate) app.history.updateTitle(space.storageId, s.url, t)
         }
 
         override fun onReceivedIcon(view: WebView, icon: Bitmap?) {

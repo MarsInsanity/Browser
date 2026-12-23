@@ -165,8 +165,10 @@ class TabSession(val tabId: String) {
     internal val httpOnlyHosts = HashSet<String>()
     /** The address the main frame is loading (or last loaded): certificate errors from other hosts are subresources. */
     internal var pendingMainUrl: String? = null
-    /** The address whose error page is the current entry of the back/forward list. Main thread. */
+    /** The address whose error page is on screen: not a visit, and its title isn't the site's. Main thread. */
     internal var failedMainUrl: String? = null
+    /** The page opening now is one that had failed before (a Reload that worked: the first real visit). */
+    internal var recovered = false
     /** The Activity the WebView was built in: Chromium ties its autofill and passkey plumbing to it for good. */
     internal var webViewActivity: java.lang.ref.WeakReference<android.content.Context>? = null
     /** JavaScript dialogs the current page showed, and whether the user stopped it from showing more. */
