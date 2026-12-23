@@ -297,26 +297,23 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.gesture(
                 PHASE_MOVED -> if (isMouse && onDrag != null) dragLoop(onDrag, down.position)
                 PHASE_TIMEOUT -> {
                     onLongPressed()
-                    if (onDrag == null) {
-                        onContextMenu?.invoke(down.position)
-                        return@awaitEachGesture
-                    }
-                    // Armed. Where the menu can be closed again, it opens now, under the still-held
-                    // finger (moving on closes it and drags); otherwise it opens on lifting.
+                    // Armed. Where nothing can be dragged, or the menu can be closed again, it opens now, under
+                    // the still-held finger (moving on closes it and drags); otherwise it opens on lifting.
                     val dismiss = dismissMenuRef.value
-                    val menuNow = onContextMenu != null && dismiss != null
+                    val menuNow = onContextMenu != null && (onDrag == null || dismiss != null)
                     if (menuNow) onContextMenu?.invoke(down.position)
+                    // The rest of this touch belongs to the hold. It is taken in the Initial pass, before a
+                    // button inside sees it: holding a tab by its Close button also closed the tab on lifting.
                     while (true) {
-                        val e = awaitPointerEvent()
+                        val e = awaitPointerEvent(PointerEventPass.Initial)
                         val ch = e.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
                         if (ch.isConsumed) return@awaitEachGesture
+                        ch.consume()
                         if (!ch.pressed) {
-                            ch.consume()
                             if (!menuNow) onContextMenu?.invoke(down.position)
                             return@awaitEachGesture
                         }
-                        if ((ch.position - down.position).getDistance() > slop) {
-                            ch.consume()
+                        if (onDrag != null && (ch.position - down.position).getDistance() > slop) {
                             if (menuNow) dismiss?.invoke()
                             dragLoop(onDrag, down.position)
                             return@awaitEachGesture

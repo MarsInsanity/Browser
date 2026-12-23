@@ -157,6 +157,39 @@ class SidebarGestureTest {
 
     // ---- Holds, clicks and drags -------------------------------------------------------------
 
+    @Test
+    fun holdingATabByItsCloseButtonOnlyOpensTheMenu() {
+        val c = window("First page", "Second page")
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val button = compose.onAllNodesWithContentDescription("Close tab").onFirst().fetchSemanticsNode().boundsInRoot.center
+        val open = c.titles()
+        compose.onRoot().performTouchInput { down(button) }
+        compose.mainClock.advanceTimeBy(800)
+        compose.waitForIdle()
+        compose.onNodeWithText("Mute Tab").assertExists()
+        main().performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals("lifting the finger closed the tab", open, c.titles())
+        compose.onNodeWithText("Mute Tab").assertExists()
+    }
+
+    @Test
+    fun holdingAButtonInTheCompactAddressBarOnlyOpensANewTab() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = window("First page")
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val button = bounds("Page actions").center
+        compose.onRoot().performTouchInput { down(button) }
+        compose.mainClock.advanceTimeBy(800)
+        compose.waitForIdle()
+        assertEquals(PaletteMode.NEW_TAB, c.palette)
+        main().performTouchInput { up() }
+        compose.waitForIdle()
+        assertFalse("the button under the finger was pressed too", c.siteControls)
+    }
+
     /** What Android's touchpad driver sends: a finger's pointer from a mouse source, with the button it clicked. */
     private fun trackpad(action: Int, at: Offset, time: Long, buttons: Int = MotionEvent.BUTTON_PRIMARY) {
         val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER })
