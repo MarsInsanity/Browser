@@ -805,7 +805,9 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         if (controller.inPictureInPicture) return
         controller.floatingWindow = controller.customTab == null && isFloatingWindow()
         // Known before the first composition, so a restored page loads in the right mode first time.
-        controller.phoneSized = resources.configuration.screenWidthDp < 600
+        // A side sheet Custom Tab is narrower than its screen (the width applyCustomTabWindow gave it).
+        val sheet = window.attributes.width.takeIf { it > 0 && controller.customTab?.mode == SheetMode.SIDE && !controller.customTabExpanded }
+        controller.phoneSized = (sheet?.let { it / resources.displayMetrics.density } ?: resources.configuration.screenWidthDp.toFloat()) < 600
         controller.compact = app.settings.current.compactLayout || controller.phoneSized
     }
 

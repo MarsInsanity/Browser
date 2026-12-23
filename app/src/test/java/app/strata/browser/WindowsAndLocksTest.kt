@@ -472,4 +472,16 @@ class WindowsAndLocksTest {
         assertEquals(500, activity.window.attributes.width)
         assertEquals(WindowManager.LayoutParams.MATCH_PARENT, activity.window.attributes.height)
     }
+
+    @Test
+    fun aNarrowSideSheetGetsMobileSites() {
+        val link = customTab("https://ct.test/") { setInitialActivityWidthPx(430) }
+        val ct = Robolectric.buildActivity(CustomTabActivity::class.java, link).create().start().resume().get()
+        assertEquals(SheetMode.SIDE, ct.controller.customTab!!.mode)
+        // Before the first composition, so the first page already loads as the mobile site.
+        assertTrue(ct.isPhoneSized)
+        val page = ct.controller.customTabStack.single()
+        app.engine.attach(page, android.widget.FrameLayout(app), ct)
+        assertFalse(app.engine.session(page).desktop)
+    }
 }
