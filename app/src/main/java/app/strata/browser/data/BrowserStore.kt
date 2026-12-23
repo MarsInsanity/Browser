@@ -386,16 +386,16 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         val tabs = s.tabs.filter { it.id !in ids }.map { if (it.splitGroupId != null && it.splitGroupId !in splitIds) it.copy(splitGroupId = null) else it }
         s.copy(
             tabs = tabs,
-            folders = withoutEmptiedCurrentFolders(s, tabs, ids),
+            folders = withoutEmptiedCurrentFolders(s.folders, tabs, s.tabs.filter { it.id in ids }.map { it.folderId }),
             splits = splits,
             windows = s.windows.map { w -> w.copy(selectedTabs = w.selectedTabs.filterValues { it !in ids }) },
         )
     }
 
-    /** Folders of open tabs go when their last tab does, and so does a parent that leaves empty. */
-    private fun withoutEmptiedCurrentFolders(s: SessionState, tabs: List<Tab>, removed: Set<String>): List<Folder> {
-        var folders = s.folders
-        val check = ArrayDeque(s.tabs.filter { it.id in removed }.mapNotNull { it.folderId }.distinct())
+    /** Folders of open tabs go when the last thing in them does ([left]: the folders something left), and so does a parent that leaves empty. */
+    private fun withoutEmptiedCurrentFolders(from: List<Folder>, tabs: List<Tab>, left: List<String?>): List<Folder> {
+        var folders = from
+        val check = ArrayDeque(left.filterNotNull().distinct())
         while (check.isNotEmpty()) {
             val id = check.removeFirst()
             val f = folders.firstOrNull { it.id == id } ?: continue
@@ -424,8 +424,10 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
             homeUrl = if (kind == TabKind.TEMP) null else (tab.homeUrl ?: tab.url),
             splitGroupId = if (leavesSplit) null else tab.splitGroupId,
         )
+        val tabs = base.tabs.map { if (it.id == id) moved else it }
         base.copy(
-            tabs = base.tabs.map { if (it.id == id) moved else it },
+            tabs = tabs,
+            folders = withoutEmptiedCurrentFolders(base.folders, tabs, listOf(tab.folderId)),
             // Any window still showing it in the Space it left would open it there, with that Space's address and colors.
             windows = if (targetSpace == tab.spaceId) base.windows
             else base.windows.map { w -> w.copy(selectedTabs = w.selectedTabs.filter { (space, t) -> t != id || space == targetSpace }) },
@@ -497,9 +499,10 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         val tab = s.tab(id) ?: return@update s
         val (base, order) = placeBeside(s, tab.spaceId, folderId, saved, id, anchorId, after)
         val kind = if (saved) TabKind.SAVED else TabKind.TEMP
-        base.copy(tabs = base.tabs.map {
+        val tabs = base.tabs.map {
             if (it.id == id) it.copy(kind = kind, folderId = folderId, order = order, homeUrl = if (saved) (it.homeUrl ?: it.url) else null) else it
-        })
+        }
+        base.copy(tabs = tabs, folders = withoutEmptiedCurrentFolders(base.folders, tabs, listOf(tab.folderId)))
     }
 
     /** Places a folder (with its contents) next to an anchor, possibly changing section. */
@@ -508,14 +511,15 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         if (parentId == id || (parentId != null && parentId in descendantFolders(id, s))) return@update s
         val (base, order) = placeBeside(s, folder.spaceId, parentId, saved, id, anchorId, after)
         val subtree = descendantFolders(id, s) + id
+        val folders = base.folders.map {
+            when {
+                it.id == id -> it.copy(parentId = parentId, saved = saved, order = order)
+                it.id in subtree -> it.copy(saved = saved)
+                else -> it
+            }
+        }
         base.copy(
-            folders = base.folders.map {
-                when {
-                    it.id == id -> it.copy(parentId = parentId, saved = saved, order = order)
-                    it.id in subtree -> it.copy(saved = saved)
-                    else -> it
-                }
-            },
+            folders = withoutEmptiedCurrentFolders(folders, base.tabs, listOf(folder.parentId)),
             tabs = if (folder.saved == saved) base.tabs else base.tabs.map {
                 if (it.folderId in subtree) it.copy(kind = if (saved) TabKind.SAVED else TabKind.TEMP, homeUrl = if (saved) (it.homeUrl ?: it.url) else null) else it
             },
