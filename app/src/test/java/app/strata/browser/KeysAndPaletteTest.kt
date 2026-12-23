@@ -15,6 +15,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
 import androidx.test.core.app.ApplicationProvider
@@ -375,6 +376,44 @@ class KeysAndPaletteWindowTest {
             assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_DPAD_LEFT, ctrl = true, shift = true)))
         }
         assertEquals(before.reversed(), order())
+    }
+
+    @Test
+    fun ctrlFGoesBackToTheFindFieldWithItsTextSelected() {
+        open("https://find.test/", "Find")
+        compose.runOnUiThread { c.openFind() }
+        compose.waitForIdle()
+        field.performTextInput("foo")
+        compose.waitForIdle()
+        // The keyboard goes elsewhere (the palette here; a click in the page on the tablet).
+        compose.runOnUiThread { c.editAddress() }
+        compose.waitForIdle()
+        compose.runOnUiThread { c.palette = null }
+        compose.waitForIdle()
+        compose.runOnUiThread { assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_F, ctrl = true))) }
+        compose.waitForIdle()
+        field.assertIsFocused()
+        field.performTextInput("bar")
+        compose.waitForIdle()
+        assertEquals("the old search is replaced", "bar", typed())
+    }
+
+    @Test
+    fun aTabLeftWithTheFindBarOpenLosesItsHighlights() {
+        val a = open("https://a.test/", "A")
+        val b = open("https://b.test/", "B")
+        compose.runOnUiThread { c.select(a) }
+        compose.waitForIdle()
+        compose.runOnUiThread { c.openFind() }
+        compose.waitForIdle()
+        field.performTextInput("foo")
+        compose.waitForIdle()
+        assertEquals("foo", app.engine.session(a).find?.query)
+        compose.runOnUiThread { c.select(b) }
+        compose.waitForIdle()
+        compose.runOnUiThread { c.closeFind() }
+        compose.waitForIdle()
+        assertNull(app.engine.session(a).find)
     }
 
     @Test

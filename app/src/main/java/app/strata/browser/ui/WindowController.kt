@@ -1177,7 +1177,11 @@ class WindowController(val app: StrataApp, val windowId: String) {
         return false
     }
 
-    fun openFind() { findOpen = true }
+    /** Counts Ctrl+F: with the find bar already open, its field takes the keyboard back, its text selected. */
+    var findRequest by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
+    fun openFind() { findOpen = true; findRequest++ }
     fun closeFind() {
         findOpen = false
         focusedTabId()?.let { engine.find(it, null) }
