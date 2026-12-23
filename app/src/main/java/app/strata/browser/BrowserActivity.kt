@@ -689,6 +689,10 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (::controller.isInitialized && Shortcuts.handle(controller, event)) return true
+        if (::controller.isInitialized && controller.heldKeys.active) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_ESCAPE) { controller.palette = null; return true }
+            if (holdKey(event)) return true
+        }
         if (super.dispatchKeyEvent(event)) return true
         // The page had this shortcut first and answered at once that it has no use for it.
         if (::controller.isInitialized && controller.takeBack(event)) return Shortcuts.handle(controller, event, pageFirst = false)
@@ -696,6 +700,11 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         return ::controller.isInitialized && controller.palette != null && event.action == KeyEvent.ACTION_DOWN &&
             event.keyCode == KeyEvent.KEYCODE_ESCAPE && controller.handleBack()
     }
+
+    override fun holdKey(event: KeyEvent): Boolean = controller.heldKeys.hold(event)
+
+    /** Hands a held key to whatever has the keyboard now: the palette's field. */
+    fun deliverKey(event: KeyEvent): Boolean = super.dispatchKeyEvent(event)
 
     override fun onKeyUnusedByPage(session: TabSession, event: KeyEvent): Boolean {
         if (!controller.takeBack(event)) return false

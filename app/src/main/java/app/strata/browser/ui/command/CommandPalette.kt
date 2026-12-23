@@ -290,7 +290,7 @@ fun CommandPalette(c: WindowController) {
 private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float, sheet: Modifier) {
     val colors = LocalSpaceColors.current
     val space = c.currentSpace()
-    var field by remember(mode) { mutableStateOf(TextFieldValue(c.paletteText, TextRange(0, c.paletteText.length))) }
+    var field by remember(mode, c.paletteOpenings) { mutableStateOf(TextFieldValue(c.paletteText, TextRange(0, c.paletteText.length))) }
     var history by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     var selectedIndex by remember { mutableIntStateOf(0) }
@@ -299,7 +299,7 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
     val query = field.text
     val typedSinceOpen = query != c.paletteText
     // Esc or Delete rejects the gray completion (Return then runs what was typed); typing brings it back.
-    var allowCompletion by remember(mode) { mutableStateOf(true) }
+    var allowCompletion by remember(mode, c.paletteOpenings) { mutableStateOf(true) }
 
     LaunchedEffect(query, space.storageId) {
         history = if (query.isBlank() || space.isPrivate) emptyList()
@@ -321,7 +321,17 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
             }.getOrDefault(emptyList())
         }
     }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(c.paletteOpenings) {
+        val focused = runCatching { focus.requestFocus() }.getOrDefault(false)
+        // What was typed while it opened, a frame apart: each key acts on the text and rows the one before left.
+        while (focused) {
+            val keys = c.heldKeys.next()
+            if (keys.isEmpty()) break
+            keys.forEach { c.activity?.deliverKey(it) }
+            androidx.compose.runtime.withFrameNanos { }
+        }
+        c.heldKeys.stop()
+    }
 
     // The rows follow the tabs and Spaces while the palette is open (one closed in another window leaves them).
     val session by c.store.state.collectAsState()

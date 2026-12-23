@@ -32,6 +32,8 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
         fun onContextMenu(view: BrowserWebView, x: Float, y: Float, fromMouse: Boolean): Boolean
         fun onUserInput()
         fun onKeyShortcut(event: KeyEvent): Boolean
+        /** Whether a typed key belongs to the palette, which is about to take the keyboard from the page. */
+        fun holdKey(event: KeyEvent): Boolean = false
         fun canPullToRefresh(): Boolean = false
         /** Whether the page must stay "visible" to WebView (media playing, or just played). */
         fun keepVisibleForMedia(): Boolean = false
@@ -359,6 +361,12 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
 
     override fun showContextMenu(x: Float, y: Float): Boolean =
         input?.onContextMenu(this, x, y, fromMouse = true) ?: super.showContextMenu(x, y)
+
+    /** The keyboard app gets keys before the activity does: one typed for the opening palette mustn't become text in the page. */
+    override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+        if (!event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed && input?.holdKey(event) == true) return true
+        return super.dispatchKeyEventPreIme(event)
+    }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && (event.isCtrlPressed || event.isMetaPressed || event.isAltPressed)) {

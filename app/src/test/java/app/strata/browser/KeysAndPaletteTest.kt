@@ -22,6 +22,7 @@ import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.command.PaletteItem
 import app.strata.browser.ui.command.PaletteSection
 import app.strata.browser.ui.command.buildSections
+import app.strata.browser.util.Urls
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -246,6 +247,45 @@ class KeysAndPaletteWindowTest {
 
     private fun stroke(code: Int, shift: Boolean = false) =
         arrayOf(key(code, shift = shift), key(code, shift = shift, action = KeyEvent.ACTION_UP))
+
+    @Test
+    fun keysTypedRightAfterCtrlTReachThePalette() {
+        open("https://page.test/", "Page")
+        press(key(KeyEvent.KEYCODE_T, ctrl = true), key(KeyEvent.KEYCODE_T, action = KeyEvent.ACTION_UP), *stroke(KeyEvent.KEYCODE_A), *stroke(KeyEvent.KEYCODE_B, shift = true), *stroke(KeyEvent.KEYCODE_C), *stroke(KeyEvent.KEYCODE_DEL))
+        compose.waitForIdle()
+        assertEquals("aB", typed())
+        // The field has the keyboard now: nothing is held any more.
+        press(*stroke(KeyEvent.KEYCODE_D))
+        compose.waitForIdle()
+        assertEquals("aBd", typed())
+
+        // Ctrl+L right after closing it, while it is still on its way out: the letters replace the address.
+        compose.runOnUiThread { c.palette = null }
+        press(key(KeyEvent.KEYCODE_L, ctrl = true), *stroke(KeyEvent.KEYCODE_X))
+        compose.waitForIdle()
+        assertEquals("x", typed())
+
+        // Esc closes it before it has the keyboard too, and nothing typed then is left for the next one.
+        compose.runOnUiThread { c.palette = null }
+        compose.waitForIdle()
+        press(key(KeyEvent.KEYCODE_T, ctrl = true), *stroke(KeyEvent.KEYCODE_Y), key(KeyEvent.KEYCODE_ESCAPE))
+        compose.waitForIdle()
+        assertNull(c.palette)
+        press(key(KeyEvent.KEYCODE_T, ctrl = true), *stroke(KeyEvent.KEYCODE_Z))
+        compose.waitForIdle()
+        assertEquals("z", typed())
+    }
+
+    @Test
+    fun returnTypedRightAfterCtrlTOpensWhatWasTyped() {
+        val page = open("https://page.test/", "Page")
+        press(key(KeyEvent.KEYCODE_T, ctrl = true), *stroke(KeyEvent.KEYCODE_Q), *stroke(KeyEvent.KEYCODE_J), *stroke(KeyEvent.KEYCODE_ENTER))
+        compose.waitForIdle()
+        assertNull(c.palette)
+        val opened = c.selectedTabId()!!
+        assertTrue(opened != page)
+        assertEquals(Urls.searchUrl("qj", c.searchTemplate()), app.store.current.tab(opened)!!.url)
+    }
 
     @Test
     fun aWebsiteGetsItsOwnShortcutsFirst() {

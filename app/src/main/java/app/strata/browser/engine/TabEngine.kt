@@ -87,6 +87,8 @@ interface WindowHost {
     fun print(session: TabSession) {}
     /** An in-app browser view (Custom Tab) in another app's task. */
     val isCustomTab: Boolean get() = false
+    /** A key on its way to the page that is meant for the palette, which just opened. */
+    fun holdKey(event: android.view.KeyEvent): Boolean = false
     /** A key the page didn't use. Returns true when it is one of the window's shortcuts, which the page got first. */
     fun onKeyUnusedByPage(session: TabSession, event: android.view.KeyEvent): Boolean = false
     /** A page closed itself (window.close). Returns false when the window doesn't handle it. */
@@ -1714,6 +1716,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         }
 
         override fun onKeyShortcut(event: android.view.KeyEvent): Boolean = false
+
+        override fun holdKey(event: android.view.KeyEvent): Boolean = hostFor(s)?.holdKey(event) == true
 
         override fun keepVisibleForMedia(): Boolean = keepsPlaying(s)
 

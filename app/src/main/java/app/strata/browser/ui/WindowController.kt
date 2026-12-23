@@ -23,6 +23,7 @@ import app.strata.browser.StrataApp
 import app.strata.browser.engine.ContextInfo
 import app.strata.browser.engine.Profiles
 import app.strata.browser.engine.TabSession
+import app.strata.browser.input.HeldKeys
 import app.strata.browser.model.BlockingLevel
 import app.strata.browser.model.Folder
 import app.strata.browser.model.Space
@@ -77,7 +78,25 @@ class WindowController(val app: StrataApp, val windowId: String) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     var activity: BrowserActivity? = null
 
-    var palette by mutableStateOf<PaletteMode?>(null)
+    private var shownPalette by mutableStateOf<PaletteMode?>(null)
+
+    /** Counts the times the palette opened: opened again while it was still closing, its field takes the keyboard again. */
+    var paletteOpenings by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
+    /** Keys typed before the palette's field has the keyboard, for that field. */
+    val heldKeys = HeldKeys()
+
+    var palette: PaletteMode?
+        get() = shownPalette
+        set(value) {
+            if (value == null) heldKeys.stop()
+            else if (shownPalette == null) {
+                paletteOpenings++
+                heldKeys.start()
+            }
+            shownPalette = value
+        }
     var paletteText by mutableStateOf("")
     var peek by mutableStateOf<PeekState?>(null)
     var contextMenu by mutableStateOf<Pair<TabSession, ContextInfo>?>(null)
