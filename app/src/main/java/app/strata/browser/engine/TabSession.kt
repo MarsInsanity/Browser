@@ -170,6 +170,8 @@ class TabSession(val tabId: String) {
     internal var dialogsSuppressed = false
     /** The page reported its theme colour and icon (content.js does once per document; main thread). */
     internal var pageInfoTaken = false
+    /** The user typed or chose something on this page (JsBridge.edited): it isn't reloaded on its own. Main thread. */
+    internal var edited = false
     /** The page's own description (meta description), for Tidy. In memory only, gone with the page. */
     @Volatile var description: String? = null
 
@@ -192,6 +194,7 @@ class TabSession(val tabId: String) {
         dialogsSuppressed = false
         downloadsThisPage = 0
         pageInfoTaken = false
+        edited = false
         description = null
     }
 }

@@ -139,6 +139,20 @@
     }, 0);
   }, true);
 
+  // ---- Typed text -------------------------------------------------------------------------------
+  // The browser reloads a page when its window changes between phone and wide size: never one the
+  // user has filled something in on (a comment, a form). A search box doesn't count.
+  let edited = false;
+  const report = () => { edited = true; try { B.edited(); } catch (e) {} };
+  document.addEventListener('input', (e) => {
+    if (edited || !e.isTrusted) return;
+    const t = e.composedPath()[0];
+    if (!t || !t.closest || /^(search|range)$/.test(t.type) || t.closest('search,[role=search],[role=searchbox],[role=combobox]')) return;
+    report();
+  }, true);
+  // Back on a page kept in memory: what was typed is still in it.
+  window.addEventListener('pageshow', (e) => { if (e.persisted && edited) report(); }, true);
+
   // ---- Modifier clicks on links (mouse) ---------------------------------------------------------
   const linkOf = (e) => {
     const t = e.target && e.target.nodeType === 1 ? e.target : (e.target && e.target.parentElement);

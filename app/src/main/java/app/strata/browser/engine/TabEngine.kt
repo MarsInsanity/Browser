@@ -1485,7 +1485,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = s.webView ?: return
         // Never reload a page that plays or shows a fullscreen video (e.g. while it is in picture-in-picture):
         // the mode is applied the next time the tab is shown or the window resized.
-        if (s.fullscreenView != null || s.media.playing) return
+        // Nor one with text the user typed, which a reload would lose: it switches on its next navigation.
+        if (s.fullscreenView != null || s.media.playing || s.edited) return
         val desktop = desktopFor(s, host)
         // A mobile identity is a phone's or a tablet's, by window size: that changes it too.
         if (desktop == s.desktop && (desktop || host.isPhoneSized == s.phoneIdentity)) return
