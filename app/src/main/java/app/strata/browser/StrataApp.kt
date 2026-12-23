@@ -146,6 +146,7 @@ open class StrataApp : Application() {
             UserAgents.init(this)
             // Nothing private survives a restart: no WebView exists yet, so every private profile can go.
             Profiles.purgePrivate(emptySet())
+            Profiles.purgeDeleted(this, store.current.spaces)
             // Private browsing never survives a restart.
             store.current.spaces.filter { it.isPrivate }.forEach { sp ->
                 store.removeTabs(store.current.tabsIn(sp.id).map { it.id }.toSet())
@@ -231,8 +232,8 @@ open class StrataApp : Application() {
     }
 
     /**
-     * Deletes a Space with its tabs, pins and folders, and, unless a Sub-Space shares them, its
-     * history, Archive and website data. Windows on it move to another Space.
+     * Deletes a Space with its tabs, pins, folders and Archive, and, unless a Sub-Space shares them,
+     * its history and website data. Windows on it move to another Space.
      */
     fun deleteSpace(spaceId: String): Boolean {
         if (!canDeleteSpace(spaceId)) return false
@@ -244,7 +245,17 @@ open class StrataApp : Application() {
         if (!shared) {
             history.wipeStorage(space.storageId)
             Profiles.clearData(space)
-            Profiles.delete(space)
+            Profiles.deleteAtNextStart(this, space)
+        }
+        history.clearArchive(space.id)
+        // What a Sub-Space had of its own before it shared another's: nothing else could list or clear it.
+        if (space.storageId != space.id && store.current.spaces.none { it.storageId == space.id }) {
+            history.wipeStorage(space.id)
+            val own = space.copy(storageId = space.id)
+            if (Profiles.exists(own)) {
+                Profiles.clearData(own)
+                Profiles.deleteAtNextStart(this, own)
+            }
         }
         return true
     }

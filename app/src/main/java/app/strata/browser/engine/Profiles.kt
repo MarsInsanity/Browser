@@ -1,5 +1,6 @@
 package app.strata.browser.engine
 
+import android.content.Context
 import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebStorage
@@ -43,6 +44,36 @@ object Profiles {
         return runCatching { ProfileStore.getInstance().deleteProfile(name) }.getOrDefault(false)
     }
 
+    /** Whether [space]'s own profile was ever made; asking doesn't make one. */
+    fun exists(space: Space): Boolean = supported && runCatching { nameFor(space) in ProfileStore.getInstance().allProfileNames }.getOrDefault(false)
+
+    /**
+     * The profile of a deleted Space: WebView can't delete one used since Strata started, so its name is
+     * kept and the profile goes at the next start ([purgeDeleted]).
+     */
+    fun deleteAtNextStart(context: Context, space: Space) {
+        val name = nameFor(space)
+        if (!supported || name == Profile.DEFAULT_PROFILE_NAME) return
+        val prefs = context.getSharedPreferences(DELETED, Context.MODE_PRIVATE)
+        prefs.edit().putStringSet(DELETED, prefs.getStringSet(DELETED, null).orEmpty() + name).apply()
+    }
+
+    /** At start, before any page: removes the profiles of Spaces deleted earlier, exactly those, and forgets them once gone. */
+    fun purgeDeleted(context: Context, spaces: List<Space>) {
+        val prefs = context.getSharedPreferences(DELETED, Context.MODE_PRIVATE)
+        val names = prefs.getStringSet(DELETED, null).orEmpty()
+        if (!supported || names.isEmpty()) return
+        val left = deletable(names, spaces).filter { name ->
+            // In use after all (it throws then): at the next start.
+            runCatching { ProfileStore.getInstance().deleteProfile(name) }.isFailure
+        }
+        prefs.edit().putStringSet(DELETED, left.toSet()).apply()
+    }
+
+    /** The recorded [names] no Space uses (one may have come back, from sync). */
+    internal fun deletable(names: Set<String>, spaces: List<Space>): Set<String> =
+        names - spaces.map { nameFor(it) }.toSet() - Profile.DEFAULT_PROFILE_NAME
+
     /** Removes leftovers of private Spaces from a previous run. */
     fun purgePrivate(liveStorageIds: Set<String>) {
         if (!supported) return
@@ -62,4 +93,5 @@ object Profiles {
     }
 
     const val DEFAULT_SPACE_STORAGE = "__default__"
+    private const val DELETED = "strata_deleted_profiles"
 }
