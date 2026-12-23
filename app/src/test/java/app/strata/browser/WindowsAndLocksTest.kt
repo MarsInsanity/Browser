@@ -19,6 +19,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.model.Space
 import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
+import app.strata.browser.ui.PaletteMode
+import app.strata.browser.ui.PeekState
+import app.strata.browser.ui.ReaderContent
 import app.strata.browser.ui.settings.Page
 import app.strata.browser.ui.settings.SettingsRoot
 import app.strata.browser.util.AppIcons
@@ -157,5 +160,39 @@ class WindowsAndLocksTest {
         // Another app can start the main window's activity, but not name a window that way.
         val named = Robolectric.buildActivity(BrowserActivity::class.java, Intent().setData(BrowserActivity.windowIntent(app, app, null, windowId = "w2").data)).create().get()
         assertNotEquals("w2", named.windowId)
+    }
+
+    @Test
+    fun whatAnotherAppOpensIsntHiddenBehindAnOverlay() {
+        val main = Robolectric.buildActivity(BrowserActivity::class.java).create()
+        val c = main.get().controller
+        val shown = app.store.openTab(home().id, "https://playing.test/", TabKind.TEMP)
+        fun opens(what: String, intent: Intent, page: String?) {
+            c.peek = PeekState(app.engine.session("peek-$what"), null, home().id)
+            c.reader = ReaderContent("t", "An article", null, "<p></p>", null)
+            c.siteControls = true
+            c.studioSpaceId = home().id
+            c.windowsDialog = true
+            c.palette = PaletteMode.EDIT
+            main.newIntent(intent)
+            assertNull("$what: Reader", c.reader)
+            assertNull("$what: Peek", c.peek)
+            assertNull("$what: Space editor", c.studioSpaceId)
+            assertFalse("$what: Site Controls", c.siteControls)
+            assertFalse("$what: All Windows", c.windowsDialog)
+            if (page == null) return assertEquals(PaletteMode.NEW_TAB, c.palette)
+            assertNull("$what: palette", c.palette)
+            assertTrue(what, app.store.current.tab(c.focusedTabId())!!.url.contains(page))
+        }
+        opens("link", view("https://link.test/"), "link.test")
+        opens("share", Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "https://share.test/"), "share.test")
+        opens("search", Intent(Intent.ACTION_WEB_SEARCH).putExtra("query", "swallows"), "swallows")
+        opens("selected text", Intent(Intent.ACTION_PROCESS_TEXT).putExtra(Intent.EXTRA_PROCESS_TEXT, "herons"), "herons")
+        opens("media notification", Intent(BrowserActivity.ACTION_SHOW_TAB).putExtra(BrowserActivity.EXTRA_TAB, shown.id), "playing.test")
+        opens("New Tab shortcut", Intent(BrowserActivity.ACTION_NEW_TAB), null)
+        // A sign-in waiting for a code from a mail stays.
+        c.syncDialog = true
+        main.newIntent(view("https://mail-link.test/"))
+        assertTrue(c.syncDialog)
     }
 }

@@ -472,20 +472,20 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
                 // Not to a Custom Tab handing its page over with "Open in Strata": it is closing.
                 val shownIn = app.engine.openWindowShowing(id, except = windowId)
                 if (shownIn != null) switchToWindow(shownIn)
-                else app.store.current.tab(id)?.let { t -> controller.switchSpace(t.spaceId); controller.select(id) }
+                else app.store.current.tab(id)?.let { t -> controller.closeOverlays(); controller.switchSpace(t.spaceId); controller.select(id) }
             }
             // Web addresses only, as the intent filters say: an app's own content:// page or a file:// one
             // has no business in a tab (with the page bridge and a Space's cookies).
             Intent.ACTION_VIEW -> intent.dataString?.takeIf { Urls.isHttp(it) }?.let { openExternalLink(it) }
-            Intent.ACTION_WEB_SEARCH -> intent.getStringExtra("query")?.let { controller.open(it, OpenIn.NEW_TAB) }
+            Intent.ACTION_WEB_SEARCH -> intent.getStringExtra("query")?.let { openExternalText(it) }
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
                 val url = Regex("https?://\\S+").find(text)?.value
-                controller.open(url ?: text, OpenIn.NEW_TAB)
+                openExternalText(url ?: text)
             }
-            Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.let { controller.open(it, OpenIn.NEW_TAB) }
-            ACTION_NEW_TAB -> controller.newTab()
+            Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.let { openExternalText(it) }
+            ACTION_NEW_TAB -> { controller.closeOverlays(); controller.newTab() }
             ACTION_NEW_WINDOW -> openWindow(null)
-            ACTION_PRIVATE -> if (!controller.isPrivate()) controller.togglePrivate()
+            ACTION_PRIVATE -> if (!controller.isPrivate()) { controller.closeOverlays(); controller.togglePrivate() }
             ACTION_SYNC_SIGNIN -> controller.syncDialog = true
         }
     }
@@ -498,9 +498,16 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
             controller.syncDialog = true
             return
         }
+        controller.closeOverlays()
         val space = spaceForExternalLink(url)
         if (space.id != controller.currentSpace().id) controller.switchSpace(space.id)
         controller.openNew(url, space, select = true)
+    }
+
+    /** Text from another app: shared, selected or searched for. */
+    private fun openExternalText(text: String) {
+        controller.closeOverlays()
+        controller.open(text, OpenIn.NEW_TAB)
     }
 
     /**

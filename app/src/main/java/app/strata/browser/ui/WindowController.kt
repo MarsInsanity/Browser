@@ -471,6 +471,23 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     // ---- Opening --------------------------------------------------------------------------
 
+    /**
+     * Puts away what covers the page area, before something from outside the window (a link from another
+     * app, a share, the media notification) shows there: it opened unseen behind Reader or a Peek. The
+     * sign-in stays: it may be waiting for a code from the app the link came from.
+     */
+    fun closeOverlays() {
+        closePeek()
+        reader = null
+        palette = null
+        siteControls = false
+        studioSpaceId = null
+        windowsDialog = false
+        contextMenu = null
+        itemMenu = null
+        if (findOpen) closeFind()
+    }
+
     fun newTab() {
         if (compact) {
             val tab = store.openTab(currentSpace().id, Urls.NEW_TAB, TabKind.TEMP, nextToOpener = false, atTop = app.settings.current.newTabsAtTop)
