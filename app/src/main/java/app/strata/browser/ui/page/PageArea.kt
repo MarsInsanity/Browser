@@ -551,7 +551,8 @@ private fun LinkStatus(url: String?, modifier: Modifier) {
 @Composable
 internal fun ErrorOverlay(error: PageError, onRetry: () -> Unit, onBack: () -> Unit = {}, onContinue: () -> Unit = {}) {
     Column(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(32.dp),
+        // Scrolls in a card too low for it (a Peek, a Split View pane), so its buttons stay in reach.
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).verticalScroll(rememberScrollState()).padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

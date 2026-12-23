@@ -2425,7 +2425,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     return false
                 }
             }
-            val tab = app.store.openTab(space.id, Urls.NEW_TAB, TabKind.TEMP, openerId = app.store.current.tab(s.tabId)?.id)
+            // Also from a Peek, which has no tab yet: it becomes one, with this id, when the window shows this tab.
+            val tab = app.store.openTab(space.id, Urls.NEW_TAB, TabKind.TEMP, openerId = s.tabId)
             val ns = session(tab.id)
             ns.freshPopup = isUserGesture
             val wv = create(ns, host, loadInitial = false)

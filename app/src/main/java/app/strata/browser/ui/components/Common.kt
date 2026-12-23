@@ -67,12 +67,19 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.strata.browser.StrataApp
 import app.strata.browser.ui.theme.SpaceThemes
 import app.strata.browser.util.Urls
 import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * How a page's host is cut when one line is too short for it: at its start, because its end names the site
+ * (accounts.google.com.example.net is example.net's). An address without a host is cut at its end.
+ */
+fun hostOverflow(url: String?): TextOverflow = if (Urls.host(url).isNullOrEmpty()) TextOverflow.Ellipsis else TextOverflow.StartEllipsis
 
 /** Receives a drag that started on a sidebar item. Positions are relative to the item. */
 interface DragHandler {

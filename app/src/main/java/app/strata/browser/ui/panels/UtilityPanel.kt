@@ -70,6 +70,8 @@ import kotlinx.coroutines.withContext
 fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Modifier) {
     val colors = LocalSpaceColors.current
     var query by remember(utility) { mutableStateOf("") }
+    val account by c.app.sync.account.collectAsState()
+    val devices by c.app.sync.remoteClients.collectAsState()
     Column(modifier) {
         Text(
             utility.title,
@@ -101,7 +103,8 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
             }
             ChromeButton(Icons.Rounded.Close, "Close", { c.utility = null })
         }
-        Row(
+        // Signed out, or before the first sync, Other Devices lists nothing to search.
+        if (utility != Utility.DEVICES || (account != null && devices.isNotEmpty())) Row(
             Modifier.padding(8.dp).fillMaxWidth().height(40.dp).clip(RoundedCornerShape(12.dp)).background(colors.content.copy(alpha = 0.08f)).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -121,7 +124,7 @@ fun UtilityPanel(c: WindowController, utility: Utility, modifier: Modifier = Mod
             Utility.ARCHIVE -> ArchiveList(c, query)
             Utility.HISTORY -> HistoryList(c, query)
             Utility.DOWNLOADS -> DownloadList(c, query)
-            Utility.DEVICES -> app.strata.browser.ui.sync.DevicesList(c)
+            Utility.DEVICES -> app.strata.browser.ui.sync.DevicesList(c, query)
         }
     }
 }
@@ -131,7 +134,7 @@ private val Utility.title: String get() = when (this) {
 }
 
 @Composable
-private fun EmptyState(title: String, body: String) {
+internal fun EmptyState(title: String, body: String) {
     val colors = LocalSpaceColors.current
     Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
@@ -140,14 +143,28 @@ private fun EmptyState(title: String, body: String) {
     }
 }
 
+/** A list's rows, the search they answer and how many rows were asked for at most. */
+private class Found<T>(val query: String = "", val limit: Int = 0, val rows: List<T> = emptyList())
+
+/** History and the Archive are read this many rows at a time, and further back near the end of what is shown. */
+private const val FIRST_ROWS = 300
+
+/** In one of the last rows of a list cut at its limit: asks for twice as many. */
+@Composable
+private fun ReadFurtherBack(found: Found<*>, setLimit: (Int) -> Unit) {
+    LaunchedEffect(found) { if (found.rows.size >= found.limit) setLimit(found.limit * 2) }
+}
+
 @Composable
 private fun ArchiveList(c: WindowController, query: String) {
     val space = c.currentSpace()
     var confirmClear by remember { mutableStateOf(false) }
     val version by c.app.history.archiveVersion.collectAsState()
-    val items by produceState(emptyList<ArchivedTab>(), space.id, query, version) {
-        value = withContext(Dispatchers.IO) { c.app.history.archived(space.id, query.ifBlank { null }) }
+    var limit by remember(space.id, query) { mutableIntStateOf(FIRST_ROWS) }
+    val found by produceState(Found<ArchivedTab>(), space.id, query, version, limit) {
+        value = Found(query, limit, withContext(Dispatchers.IO) { c.app.history.archived(space.id, query.ifBlank { null }, limit) })
     }
+    val items = found.rows
     if (items.isEmpty()) {
         EmptyState(if (query.isBlank()) "No Archived Tabs" else "No matches", if (query.isBlank()) "Closed and automatically cleaned tabs from this Space appear here." else "No archived tabs in this Space match “$query”.")
         return
@@ -155,13 +172,14 @@ private fun ArchiveList(c: WindowController, query: String) {
     LazyColumn(Modifier.fillMaxSize()) {
         val headings = TimeSections()
         var last: String? = null
-        for (item in items) {
+        for ((i, item) in items.withIndex()) {
             val section = headings.of(item.closedAt)
             if (section.id != last) {
                 last = section.id
                 item(key = "h:${section.id}") { TimeHeader(section) }
             }
             item(key = item.id) {
+                if (i >= items.size - 40) ReadFurtherBack(found) { limit = it }
                 Row2(item.url, item.title.ifBlank { item.url }, DateUtils.getRelativeTimeSpanString(item.closedAt).toString(),
                     onClick = { c.restoreArchived(item.id) },
                     trailing = { ChromeButton(Icons.Rounded.Close, "Remove", { c.app.history.removeArchived(item.id) }, size = 32.dp, iconSize = 14.dp) })
@@ -187,25 +205,31 @@ private fun HistoryList(c: WindowController, query: String) {
     val space = c.currentSpace()
     var confirmClear by remember { mutableStateOf(false) }
     val version by c.app.history.historyVersion.collectAsState()
-    val items by produceState(emptyList<HistoryItem>(), space.storageId, query, version) {
+    // The rows come with the search they answer. When the field is cleared, that search's rows are still here for
+    // a frame, ranked by visits rather than by date: with headings, a day came up twice and crashed the list.
+    var limit by remember(space.id, query) { mutableIntStateOf(FIRST_ROWS) }
+    val found by produceState(Found<HistoryItem>(), space.storageId, query, version, limit) {
         delay(if (query.isBlank()) 0 else 120)
-        value = withContext(Dispatchers.IO) { c.app.history.recent(space.storageId, 300, query = query.ifBlank { null }) }
+        value = Found(query, limit, withContext(Dispatchers.IO) { c.app.history.recent(space.storageId, limit, query = query.ifBlank { null }) })
     }
+    val items = found.rows
+    val dated = found.query.isBlank()
     if (space.isPrivate) { EmptyState("Private Browsing", "History isn't saved in private browsing."); return }
     if (items.isEmpty()) {
-        EmptyState(if (query.isBlank()) "No History" else "No matches", if (query.isBlank()) "Completed visits from this Space appear here and remain separate from every other Space." else "No history in this Space matches “$query”.")
+        EmptyState(if (dated) "No History" else "No matches", if (dated) "Completed visits from this Space appear here and remain separate from every other Space." else "No history in this Space matches “${found.query}”.")
         return
     }
     LazyColumn(Modifier.fillMaxSize()) {
         val headings = TimeSections()
         var last: String? = null
-        for (item in items) {
+        for ((i, item) in items.withIndex()) {
             val section = headings.of(item.lastVisit)
-            if (section.id != last && query.isBlank()) {
+            if (section.id != last && dated) {
                 last = section.id
                 item(key = "h:${section.id}") { TimeHeader(section) }
             }
             item(key = item.id) {
+                if (i >= items.size - 40) ReadFurtherBack(found) { limit = it }
                 Row2(item.url, item.title.ifBlank { item.url }, Urls.displayHost(item.url),
                     onClick = { c.open(item.url, OpenIn.NEW_TAB) },
                     trailing = { ChromeButton(Icons.Rounded.Close, "Delete", { c.app.history.deleteHistory(space.storageId, item.id) }, size = 32.dp, iconSize = 14.dp) })

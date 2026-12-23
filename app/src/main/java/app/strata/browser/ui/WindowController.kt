@@ -496,10 +496,9 @@ class WindowController(val app: StrataApp, val windowId: String) {
      * Shows [tabId]. Picking a tab also puts away the compact tab viewer and a floating sidebar;
      * [keepTabList]: not when the tab is chosen for the user (the next one after a close, an Undo),
      * so closing tabs one after another in the tab viewer doesn't keep closing it. What covers the page
-     * (Reader, a Peek…) goes too, or the tab would open behind it. [keepPeek]: not the Peek whose own page
-     * opened the tab (a pop-up needs its opener).
+     * (Reader, a Peek…) goes too, or the tab would open behind it.
      */
-    fun select(tabId: String, keepTabList: Boolean = false, keepPeek: Boolean = false) {
+    fun select(tabId: String, keepTabList: Boolean = false) {
         // A plain click (or anything else that opens a tab) ends a multiple selection.
         if (multiSelection.isNotEmpty()) clearMultiSelection()
         val tab = store.current.tab(tabId) ?: return
@@ -507,7 +506,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         tab.splitGroupId?.let { store.focusInSplit(it, tabId) }
         if (keepTabList) return
         clearCovers()
-        if (!keepPeek) closePeek()
+        closePeek()
         tabViewer = false
         if (compact || floatingSticky || sidebarOverlaysPage) hideFloatingSidebar()
         if (palette == PaletteMode.NEW_TAB) palette = null
@@ -775,14 +774,31 @@ class WindowController(val app: StrataApp, val windowId: String) {
         if (customTab != null) {
             // New-tab links inside a Custom Tab stack on top of it, like pop-ups.
             val tab = store.openTab(space.id, url, TabKind.TEMP, openerId = opener, hidden = true)
+            showOpened(tab.id)
             customTabStack += tab.id
-            select(tab.id)
             return tab
         }
         val settings = app.settings.current
         val tab = store.openTab(space.id, url, TabKind.TEMP, openerId = opener, atTop = settings.newTabsAtTop)
-        if (select) select(tab.id) else notice = Notice("Opened in background", "Show") { select(tab.id) }
+        if (select) showOpened(tab.id) else notice = Notice("Opened in background", "Show") { showOpened(tab.id) }
         return tab
+    }
+
+    /**
+     * Shows a tab that a page opened. Opened from the Peek, it would be behind it, and closing the Peek would take
+     * away the page a sign-in pop-up reports to: the Peek's page becomes a tab first (the new tab's opener).
+     */
+    private fun showOpened(tabId: String) {
+        val opener = peek?.session?.tabId
+        if (opener != null && store.current.tab(tabId)?.openerId == opener) {
+            promotePeek()
+            if (customTab != null) {
+                // Under the new page in a Custom Tab's stack, as the pages it opens itself.
+                store.updateTab(opener) { it.copy(hidden = true) }
+                customTabStack += opener
+            }
+        }
+        select(tabId)
     }
 
     /** Hands an app link (mailto:, tel:, intent:, market:…) to its app: a tab can't load it. */
@@ -809,6 +825,24 @@ class WindowController(val app: StrataApp, val windowId: String) {
         if (hadKeyboard) focusPage()
     }
 
+    /**
+     * "Go back" on a notice in the Peek (a blocked page, or a site that only works over HTTP): to the page
+     * the Peek was on. A Peek that opened straight at that address has none and closes.
+     */
+    fun leavePeekNotice() {
+        val p = peek ?: return
+        val failed = when (val e = p.session.error) {
+            is app.strata.browser.engine.PageError.Blocked -> e.url
+            is app.strata.browser.engine.PageError.Insecure -> e.url
+            else -> null
+        }
+        val page = p.session.webView
+        val shown = page?.copyBackForwardList()?.currentItem?.url
+        // The failed address itself, opened over https:// or not, isn't a page to go back to.
+        val onlyFailed = shown == null || (!page.canGoBack() && shown.substringAfter("://") == failed?.substringAfter("://"))
+        if (onlyFailed) closePeek() else engine.leaveBlocked(p.session.tabId)
+    }
+
     fun promotePeek(spaceId: String? = null) {
         val p = peek ?: return
         val hadKeyboard = p.session.webView?.let(pageHasKeyboard) == true
@@ -826,12 +860,12 @@ class WindowController(val app: StrataApp, val windowId: String) {
     fun onTabOpenedFromPage(tabId: String, background: Boolean) {
         if (customTab != null) {
             store.updateTab(tabId) { it.copy(hidden = true) }
+            showOpened(tabId)
             customTabStack += tabId
-            select(tabId, keepPeek = true)
             return
         }
-        if (!background) select(tabId, keepPeek = true)
-        else notice = Notice("Opened in background", "Show") { select(tabId) }
+        if (!background) showOpened(tabId)
+        else notice = Notice("Opened in background", "Show") { showOpened(tabId) }
     }
 
     // ---- Closing --------------------------------------------------------------------------
@@ -880,6 +914,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
      * goes, unarchived, and its opener is shown again.
      */
     fun onPageClosedItself(tabId: String) {
+        if (peek?.session?.tabId == tabId) { closePeek(); return }
         val tab = store.current.tab(tabId)
         // Custom Tab pages leave its stack; pins and saved tabs go back to their home page.
         if (tab == null || tab.hidden || tab.kind != TabKind.TEMP) { app.closeTab(tabId); return }

@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.ChromeButton
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.hostOverflow
 import app.strata.browser.ui.page.PageArea
 import app.strata.browser.ui.sidebar.MenuEntry
 import app.strata.browser.ui.theme.LocalSpaceColors
@@ -157,7 +158,7 @@ private fun Toolbar(c: WindowController, cfg: CustomTabConfig, session: app.stra
                     Spacer(Modifier.width(4.dp))
                 }
                 Text(
-                    Urls.displayHost(url).ifBlank { url }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Urls.displayHost(url).ifBlank { url }, maxLines = 1, overflow = hostOverflow(url),
                     fontSize = if (title != null) 12.sp else 15.sp, lineHeight = 1.25.em,
                     color = LocalContentColor.current.copy(alpha = if (title != null) 0.7f else 1f),
                     fontWeight = if (title != null) FontWeight.Normal else FontWeight.SemiBold,

@@ -10,14 +10,19 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,6 +81,7 @@ import app.strata.browser.ui.theme.Palettes
 import app.strata.browser.ui.theme.isDark
 import app.strata.browser.ui.theme.SpaceThemes
 import app.strata.browser.ui.theme.backgroundBrush
+import app.strata.browser.ui.theme.windowChromeInsets
 import kotlin.math.roundToInt
 
 private val EMOJI = listOf("🏠", "💼", "🎓", "🎨", "🧪", "🎮", "🎵", "📚", "✈️", "🛒", "💰", "📰", "🌿", "🔥", "⭐", "🌙", "☀️", "🚀", "❤️", "🐾", "☕", "🏋️", "🧘", "🍳", "🔒", "🧠", "💡", "📷", "🎬", "⚽", "🌊", "🏔️")
@@ -85,9 +91,12 @@ fun StudioOverlay(c: WindowController) {
     val id = app.strata.browser.ui.components.rememberLast(c.studioSpaceId) ?: return
     val state by c.store.state.collectAsState()
     val space = state.space(id) ?: run { c.studioSpaceId = null; return }
+    // Off the system bars, cutout and window handle, and above the keyboard (counted here only), as the sign-in sheet.
+    val (top, bottom, keyboard) = windowChromeInsets(c.floatingWindow)
     app.strata.browser.ui.components.OverlayTransition(c.studioSpaceId != null, c.compact) { scrim, sheet ->
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f * scrim)).absorbTaps { c.studioSpaceId = null },
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f * scrim)).absorbTaps { c.studioSpaceId = null }
+            .padding(top = top, bottom = bottom + keyboard).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         contentAlignment = Alignment.Center,
     ) {
         Surface(

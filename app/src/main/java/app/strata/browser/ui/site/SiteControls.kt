@@ -118,7 +118,8 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
         Favicon(url, session.favicon, 32.dp, colors.accent)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(host.ifBlank { "New Tab" }, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // The whole host, on as many lines as it takes: its end names the site.
+            Text(host.ifBlank { "New Tab" }, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val secure = Urls.isSecure(url)
                 // HTTPS with a certificate error the user chose to ignore.
@@ -175,7 +176,7 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
         Column(Modifier.weight(1f)) {
             Text(
                 if (blocksNothing) "This Space blocks nothing" else if (enabled) "Blocking on $host" else "Allowed on $host",
-                fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
             )
             Text(
                 if (blocksNothing) "Ads and trackers are allowed on every site in ${space.name}"
@@ -237,8 +238,8 @@ private fun Content(c: WindowController, session: app.strata.browser.engine.TabS
         // A launcher shortcut would keep a private page's address, title and icon, and reopen it outside Private.
         if (!c.engine.isPrivate(session.tabId)) {
             ActionRow(Icons.Rounded.AppShortcut, "Add to Home Screen") { c.siteControls = false; c.activity?.addToHomeScreen(session) }
-        ActionRow(Icons.Rounded.DeveloperMode, if (session.devTools) "Close Developer Tools" else "Developer Tools") { c.siteControls = false; c.toggleDevTools() }
         }
+        ActionRow(Icons.Rounded.DeveloperMode, if (session.devTools) "Close Developer Tools" else "Developer Tools") { c.siteControls = false; c.toggleDevTools() }
     }
     SitePermissions(c, session)
 }

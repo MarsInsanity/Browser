@@ -98,6 +98,7 @@ import app.strata.browser.ui.components.SpaceIcon
 import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.components.isMousePress
 import app.strata.browser.ui.components.disclosure
+import app.strata.browser.ui.components.hostOverflow
 import app.strata.browser.ui.components.rememberHover
 import app.strata.browser.ui.panels.UtilityPanel
 import app.strata.browser.ui.overlays.downloadTarget
@@ -282,7 +283,13 @@ fun AddressField(c: WindowController, modifier: Modifier = Modifier) {
                 val path = runCatching { android.net.Uri.parse(url).let { (it.path ?: "") + (it.query?.let { q -> "?$q" } ?: "") } }.getOrDefault("")
                     .takeIf { it.length > 1 }
                 Column(Modifier.weight(1f)) {
-                    Text(if (settings.addressStyle == AddressStyle.ONE_LINE) host + (path ?: "") else host, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row {
+                        // The host takes its room first; a path gets what is left.
+                        Text(host, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = hostOverflow(url))
+                        if (settings.addressStyle == AddressStyle.ONE_LINE && path != null) {
+                            Text(path, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                     if (settings.addressStyle == AddressStyle.TWO_LINES && path != null) {
                         Text(path, fontSize = 12.sp, color = colors.contentSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -1267,7 +1274,8 @@ private fun BottomChrome(c: WindowController) {
                     (if (c.utility != null) on else Modifier).downloadTarget(c, "archive"),
                     tint = if (c.utility != null) colors.onAccent else LocalContentColor.current, size = button,
                 )
-                app.strata.browser.ui.overlays.DownloadBadge(fresh, Modifier.offset(x = 3.dp, y = (-3).dp))
+                // Up to the capsule's edge, which clips.
+                app.strata.browser.ui.overlays.DownloadBadge(fresh, Modifier.offset(x = 3.dp, y = (-2).dp))
             }
             ChromeButton(Icons.Rounded.Settings, "Settings", { c.activity?.openSettings() }, size = button)
         }

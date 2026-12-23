@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -57,10 +58,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,6 +111,7 @@ import app.strata.browser.model.SessionState
 import app.strata.browser.ui.components.ConfirmDialog
 import app.strata.browser.ui.components.RETENTION_CHOICES
 import app.strata.browser.ui.components.ShorterRetentionDialog
+import app.strata.browser.ui.components.sharedClearNote
 import app.strata.browser.ui.components.shortensRetention
 import app.strata.browser.ui.sync.SyncSettings
 import app.strata.browser.ui.theme.Palettes
@@ -153,9 +158,11 @@ class SettingsActivity : ComponentActivity() {
 
 @Composable
 internal fun SettingsRoot(app: StrataApp, start: Page?, onClose: () -> Unit) {
-    var page by remember { mutableStateOf(start) }
+    // Kept when the system recreates the window: Advanced must also be back for a file picker's answer to reach it.
+    var page by rememberSaveable { mutableStateOf(start) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding()) {
+        // Edge to edge, nothing resizes the window for the keyboard: the page ends above it, so a field stays in view.
+        BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
             val wide = maxWidth >= 720.dp
             if (wide) {
                 Row(Modifier.fillMaxSize()) {
@@ -164,7 +171,9 @@ internal fun SettingsRoot(app: StrataApp, start: Page?, onClose: () -> Unit) {
                         Destinations(page ?: Page.GENERAL) { page = it }
                     }
                     Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp, bottom = 12.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surface)) {
-                        PageContent(app, page ?: Page.GENERAL)
+                        val shown = page ?: Page.GENERAL
+                        // Each page starts at its top, not where the one before it was scrolled to.
+                        key(shown) { PageContent(app, shown) }
                     }
                 }
             } else {
@@ -643,10 +652,12 @@ private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: 
             }
         }
     }
+    // Spaces that share sign-ins and history are cleared together: named here and in the dialog.
+    val shared = sharedClearNote(session, space)
     Section("Clear browsing data") {
-        ActionItem("Clear History…", "Other Spaces aren't affected.", danger = true) { confirm = "history" }
+        ActionItem("Clear History…", shared.trim().ifEmpty { "Other Spaces aren't affected." }, danger = true) { confirm = "history" }
         Divider()
-        ActionItem("Clear Cookies and Site Data…", "You'll be signed out of every site in this Space.", danger = true) { confirm = "cookies" }
+        ActionItem("Clear Cookies and Site Data…", "You'll be signed out of every site in this Space.$shared", danger = true) { confirm = "cookies" }
         Divider()
         ActionItem("Clear Cached Images and Files", null) {
             scope.launch {
@@ -685,7 +696,7 @@ private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: 
     confirm?.let { what ->
         ConfirmDialog(
             if (what == "history") "Clear history in ${space.name}?" else "Clear cookies and site data in ${space.name}?",
-            if (what == "history") "Completed visits in this Space (and its Sub-Spaces) are deleted." else "You'll be signed out of every site in this Space.",
+            (if (what == "history") "Completed visits in this Space are deleted." else "You'll be signed out of every site in this Space.") + shared,
             confirm = "Clear", danger = true,
             onConfirm = { if (what == "history") app.history.clearHistory(space.storageId) else Profiles.clearData(space) },
             onDismiss = { confirm = null },
@@ -696,7 +707,10 @@ private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: 
 @Composable
 private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set: ((AppSettings) -> AppSettings) -> Unit) {
     val blocked by app.blocker.blockedFlow.collectAsState()
-    var filters by remember { mutableStateOf(s.customFilters) }
+    // Rules typed but not saved yet (null: none), kept when the system recreates the window. Not a very long
+    // list: the saved state goes through Binder, which fails past about a megabyte for everything in it.
+    val draftSaver = Saver<String?, String>(save = { draft -> draft?.takeIf { it.length <= 50_000 } }, restore = { it })
+    var draft by rememberSaveable(stateSaver = draftSaver) { mutableStateOf<String?>(null) }
     val prefs = app.getSharedPreferences("strata_blocker", 0)
     val updated = prefs.getLong("lists_updated_at", 0)
     Section(null) {
@@ -740,13 +754,17 @@ private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set:
     Section("My filters") {
         Column(Modifier.padding(12.dp)) {
             OutlinedTextField(
-                filters, { filters = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
+                draft ?: s.customFilters, { draft = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 placeholder = { Text("example.com##.annoying-banner\n||tracker.example^") },
             )
             Row {
-                TextButton(onClick = { set { it.copy(customFilters = filters) }; app.blocker.rebuild() }) { Text("Save") }
-                TextButton(onClick = { filters = s.customFilters }) { Text("Revert") }
+                TextButton(onClick = {
+                    draft?.let { text -> set { it.copy(customFilters = text) } }
+                    draft = null
+                    app.blocker.rebuild()
+                }) { Text("Save") }
+                TextButton(onClick = { draft = null }) { Text("Revert") }
             }
         }
     }

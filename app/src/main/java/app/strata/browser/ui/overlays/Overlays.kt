@@ -15,15 +15,20 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -57,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.strata.browser.engine.ContextInfo
+import app.strata.browser.engine.PageError
 import app.strata.browser.engine.TabSession
 import app.strata.browser.ui.OpenIn
 import app.strata.browser.ui.WindowController
@@ -64,8 +70,13 @@ import app.strata.browser.ui.components.ChromeButton
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.absorbTaps
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.hostOverflow
+import app.strata.browser.ui.page.ErrorOverlay
 import app.strata.browser.ui.sidebar.MenuEntry
+import app.strata.browser.ui.theme.LocalAppSettings
 import app.strata.browser.ui.theme.LocalSpaceColors
+import app.strata.browser.ui.theme.isDark
+import app.strata.browser.ui.theme.windowChromeInsets
 import app.strata.browser.util.Urls
 
 @Composable
@@ -96,10 +107,24 @@ fun PeekOverlay(c: WindowController) {
                     androidx.compose.runtime.key(peek.session.tabId) {
                         AndroidView(
                             factory = { ctx -> FrameLayout(ctx) },
-                            update = { frame -> c.engine.attach(peek.session.tabId, frame, host) },
+                            update = { frame ->
+                                // Re-runs when the page crashes, is unloaded or reloads (both are read here), as
+                                // PageSlot's does. Not once the Peek closed or became a tab: its page is gone, or
+                                // the tab's slot has it.
+                                val owner = peek.session.hostWindowId
+                                val crashed = peek.session.error is PageError.Crashed
+                                if (!crashed && c.peek?.session === peek.session && (owner == null || owner == c.windowId)) {
+                                    c.engine.attach(peek.session.tabId, frame, host)
+                                }
+                            },
                             onRelease = { frame -> c.engine.detach(peek.session.tabId, frame) },
                             modifier = Modifier.fillMaxSize(),
                         )
+                    }
+                    // Blocked, only works over HTTP, unreachable or crashed: said here too, with the same choices.
+                    peek.session.error?.let {
+                        val id = peek.session.tabId
+                        ErrorOverlay(it, onRetry = { c.engine.reload(id) }, onBack = { c.leavePeekNotice() }, onContinue = { c.engine.continueBlocked(id) })
                     }
                     if (peek.session.loading) {
                         Box(Modifier.align(Alignment.TopStart).fillMaxWidth(peek.session.progress / 100f).height(3.dp).background(colors.accent))
@@ -205,7 +230,7 @@ private fun ContextMenuItems(c: WindowController, session: TabSession, info: Con
         }
         MenuEntry("Copy Address", Icons.Rounded.Link, onClick = done { c.copy(address, "Address copied") })
     } else if (link != null) {
-        Text(Urls.displayUrl(link), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Text(Urls.displayUrl(link), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = hostOverflow(link),
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp).widthIn(max = 280.dp))
         MenuEntry("Open in New Tab", Icons.Rounded.Tab, onClick = done { c.openNew(link, space, select = true, opener = tabId) })
         MenuEntry("Open in Background", Icons.Rounded.Layers, onClick = done { c.openNew(link, space, select = false, opener = tabId) })
@@ -279,6 +304,18 @@ private fun ContextMenuItems(c: WindowController, session: TabSession, info: Con
     MenuEntry("Inspect", Icons.Rounded.DeveloperMode, onClick = done { c.inspectElement(session.tabId) })
 }
 
+/** Reader's page, and what is loaded in it. */
+private class ReaderView(context: android.content.Context) : WebView(context) {
+    /** The text zoom it was created with (Android's font size), which Reader's own text size adds to. */
+    var baseZoom = 100
+    var article: app.strata.browser.ui.ReaderContent? = null
+    var html: String? = null
+    /** How far down the article to go once it has loaded again, 0..1. */
+    var place = 0f
+}
+
+private const val READER_FONT_SIZE = 19
+
 /** Reader: the article from Readability, rendered in a script-free WebView. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -287,28 +324,46 @@ fun ReaderOverlay(c: WindowController) {
     val shown = c.focusedTabId(c.store.state.collectAsState().value)
     LaunchedEffect(shown, c.reader) { if (c.reader?.tabId != shown) c.reader = null }
     val content = app.strata.browser.ui.components.rememberLast(c.reader) ?: return
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
-    var size by remember { mutableStateOf(19) }
-    var serif by remember { mutableStateOf(true) }
-    val html = remember(content, size, serif, dark) { readerHtml(content.title, content.byline, content.site, content.html, size, serif, dark) }
+    val settings = LocalAppSettings.current
+    val dark = isDark(settings)
+    val html = remember(content, dark) { readerHtml(content.title, content.byline, content.site, content.html, dark) }
+    // The address the article came from: the page underneath may go on to another one.
+    val address = remember(content) { c.engine.session(content.tabId).url }
+    fun resize(by: Int) = c.app.settings.update { it.copy(readerFontSize = (it.readerFontSize + by).coerceIn(13, 30)) }
+    // Its background fills the window; the toolbar and the article stay clear of the system bars, cutout and window handle.
+    val insets = windowChromeInsets(c.floatingWindow)
     app.strata.browser.ui.components.OverlayTransition(c.reader != null, c.compact, fromBottom = true) { _, sheet ->
-    Box(sheet.fillMaxSize().background(MaterialTheme.colorScheme.surface).semantics { paneTitle = "Reader" }) {
+    Box(
+        sheet.fillMaxSize().background(MaterialTheme.colorScheme.surface).semantics { paneTitle = "Reader" }
+            .padding(top = insets.top, bottom = insets.bottom).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+    ) {
         AndroidView(
             factory = { ctx ->
-                WebView(ctx).apply {
+                ReaderView(ctx).apply {
                     // The tab's own profile, before anything loads: a private article's images and
                     // cookies stay in the private profile (wiped with it), never in the default one.
                     val space = c.store.current.let { st -> st.space(st.tab(content.tabId)?.spaceId) } ?: c.currentSpace()
                     app.strata.browser.engine.Profiles.apply(this, space)
-                    if (space.isPrivate) settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
-                    settings.javaScriptEnabled = false
-                    settings.allowFileAccess = false
-                    settings.blockNetworkLoads = false
+                    if (space.isPrivate) this.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+                    this.settings.javaScriptEnabled = false
+                    this.settings.allowFileAccess = false
+                    this.settings.blockNetworkLoads = false
+                    baseZoom = this.settings.textZoom
                     webViewClient = object : android.webkit.WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
                             c.reader = null
                             c.open(request.url.toString())
                             return true
+                        }
+
+                        override fun onPageFinished(view: WebView, url: String?) {
+                            val at = place
+                            if (at <= 0f) return
+                            place = 0f
+                            // Once the article is laid out: until then it has no height to scroll through.
+                            view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+                                override fun onComplete(requestId: Long) = view.scrollTo(0, (at * view.contentHeight * view.resources.displayMetrics.density).toInt())
+                            })
                         }
 
                         override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
@@ -318,31 +373,43 @@ fun ReaderOverlay(c: WindowController) {
                     }
                 }
             },
-            update = { wv -> wv.loadDataWithBaseURL(c.engine.session(content.tabId).url, html, "text/html", "utf-8", null) },
+            update = { wv ->
+                // Size and font change in the loaded article, which keeps the place: loading it again starts at the top.
+                wv.settings.textZoom = wv.baseZoom * settings.readerFontSize / READER_FONT_SIZE
+                wv.settings.standardFontFamily = if (settings.readerSerif) "serif" else "sans-serif"
+                if (wv.html != html) {
+                    // The same article in other colors (Android went light or dark): back to where it was.
+                    val height = wv.contentHeight * wv.resources.displayMetrics.density
+                    wv.place = if (wv.article == content && height > 0f) wv.scrollY / height else 0f
+                    wv.article = content
+                    wv.html = html
+                    wv.loadDataWithBaseURL(address, html, "text/html", "utf-8", null)
+                }
+            },
             onRelease = { wv -> wv.destroy() },
             modifier = Modifier.fillMaxSize().padding(top = 52.dp),
         )
         Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             ChromeButton(Icons.Rounded.Close, "Close Reader", { c.reader = null }, tint = MaterialTheme.colorScheme.onSurface)
-            Text(content.site ?: Urls.displayHost(c.engine.session(content.tabId).url), Modifier.weight(1f).padding(start = 8.dp), fontWeight = FontWeight.SemiBold, maxLines = 1)
-            ChromeButton(Icons.Rounded.TextDecrease, "Smaller text", { size = (size - 1).coerceAtLeast(13) }, tint = MaterialTheme.colorScheme.onSurface)
-            ChromeButton(Icons.Rounded.TextIncrease, "Larger text", { size = (size + 1).coerceAtMost(30) }, tint = MaterialTheme.colorScheme.onSurface)
-            ChromeButton(Icons.Rounded.FontDownload, "Toggle font", { serif = !serif }, tint = MaterialTheme.colorScheme.onSurface)
+            Text(content.site ?: Urls.displayHost(address), Modifier.weight(1f).padding(start = 8.dp), fontWeight = FontWeight.SemiBold, maxLines = 1)
+            ChromeButton(Icons.Rounded.TextDecrease, "Smaller text", { resize(-1) }, tint = MaterialTheme.colorScheme.onSurface)
+            ChromeButton(Icons.Rounded.TextIncrease, "Larger text", { resize(1) }, tint = MaterialTheme.colorScheme.onSurface)
+            ChromeButton(Icons.Rounded.FontDownload, "Toggle font", { c.app.settings.update { it.copy(readerSerif = !it.readerSerif) } }, tint = MaterialTheme.colorScheme.onSurface)
         }
     }
     }
 }
 
-private fun readerHtml(title: String, byline: String?, site: String?, body: String, size: Int, serif: Boolean, dark: Boolean): String {
+/** Its text is in the WebView's standard font at [READER_FONT_SIZE]: ReaderOverlay sets the font, and the size as a zoom. */
+private fun readerHtml(title: String, byline: String?, site: String?, body: String, dark: Boolean): String {
     val bg = if (dark) "#181612" else "#FFFDF7"
     val fg = if (dark) "#EDE6D6" else "#28251F"
     val link = if (dark) "#7AAAEB" else "#225CAC"
-    val font = if (serif) "Georgia, 'Noto Serif', serif" else "system-ui, Roboto, sans-serif"
     fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="script-src 'none'">
 <style>
-body{background:$bg;color:$fg;font:${size}px/1.65 $font;margin:0;padding:24px 22px 80px;}
+body{background:$bg;color:$fg;font-size:${READER_FONT_SIZE}px;line-height:1.65;margin:0;padding:24px 22px 80px;}
 main{max-width:720px;margin:0 auto}
 h1{font:700 1.7em/1.2 system-ui,Roboto,sans-serif;margin:.3em 0 .2em}
 .meta{font:14px system-ui,Roboto,sans-serif;opacity:.65;margin-bottom:2em}
