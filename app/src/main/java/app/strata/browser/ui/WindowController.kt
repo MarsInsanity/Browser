@@ -1052,7 +1052,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
     // ---- Page actions ---------------------------------------------------------------------
 
     /**
-     * Back (toolbar, trackpad swipe, mouse back button): through the page's history, then, on the
+     * Back (toolbar, trackpad swipe): through the page's history, then, on the
      * first page of a tab a link opened, to the tab that opened it (this one closes), as system Back.
      */
     fun back(tabId: String? = focusedTabId()) {

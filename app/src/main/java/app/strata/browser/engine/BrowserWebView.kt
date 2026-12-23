@@ -332,9 +332,13 @@ class BrowserWebView(context: MutableContextWrapper, val tabId: String) : WebVie
             lastTouchX = event.x; lastTouchY = event.y
             input?.onUserInput()
             if (event.actionButton == MotionEvent.BUTTON_SECONDARY) markSecondary(event.x, event.y)
-            if (event.actionButton == MotionEvent.BUTTON_BACK) { input?.onSwipeNavigate(back = true); return true }
-            if (event.actionButton == MotionEvent.BUTTON_FORWARD) { input?.onSwipeNavigate(back = false); return true }
+            if (event.actionButton == MotionEvent.BUTTON_FORWARD) input?.onSwipeNavigate(back = false)
         }
+        // The side buttons are kept from the page, which would go back or forward as well. Android also sends
+        // the Back key for the back button, so that one is system Back; nothing handles a Forward key.
+        if ((event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS || event.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE) &&
+            (event.actionButton == MotionEvent.BUTTON_BACK || event.actionButton == MotionEvent.BUTTON_FORWARD)
+        ) return true
         if (event.actionMasked == MotionEvent.ACTION_HOVER_MOVE) {
             lastTouchX = event.x; lastTouchY = event.y
         }
