@@ -659,10 +659,14 @@ private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: 
     }
     Section("Private browsing") {
         val secure = remember { context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true }
+        // Switching the lock off would show the tabs it hides now; Settings can't ask for the device lock.
+        val hiding = s.lockPrivate && session.spaces.any { it.isPrivate && app.isLocked(it, session) && session.tabsIn(it.id).isNotEmpty() }
         Toggle(
             "Lock private browsing", s.lockPrivate,
-            if (secure) "Your fingerprint, face or screen lock is needed to see private tabs again after leaving Strata"
+            if (hiding) "Your private tabs are locked. Unlock private browsing in a browser window first"
+            else if (secure) "Your fingerprint, face or screen lock is needed to see private tabs again after leaving Strata"
             else "Set up a screen lock in Android's settings first: without one there is nothing to unlock with",
+            enabled = !hiding,
         ) { v -> set { it.copy(lockPrivate = v) } }
     }
     Section("Protection") {
