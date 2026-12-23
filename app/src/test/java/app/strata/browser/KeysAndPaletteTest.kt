@@ -32,6 +32,7 @@ import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.command.PaletteItem
 import app.strata.browser.ui.command.PaletteSection
 import app.strata.browser.ui.command.buildSections
+import app.strata.browser.ui.command.paletteActions
 import app.strata.browser.ui.customtab.CustomTabConfig
 import app.strata.browser.util.Urls
 import org.junit.Assert.assertEquals
@@ -156,6 +157,21 @@ class KeysAndPaletteTest {
         assertEquals(listOf(PaletteItem.Search("node.js", engine), PaletteItem.Open("https://node.js", "node.js", "Open address")), top)
         val address = buildSections(c, "example.com", emptyList(), emptyList()).first().items
         assertTrue("$address", address[0] is PaletteItem.Open && address[1] is PaletteItem.Search)
+    }
+
+    @Test
+    fun thePaletteNamesTheKeysItsActionsHave() {
+        val (c, space) = window("hints")
+        c.select(open(space, "https://a.test/", "A").id)
+        val wrong = paletteActions(c).mapNotNull { action ->
+            // Letters only: signs ("Ctrl +", "Ctrl ,") and F12 aren't compared.
+            val named = Shortcuts.bindings.filter { it.label == action.name && it.key in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z }
+            val shown = named.map { b ->
+                listOfNotNull("Ctrl".takeIf { b.ctrl }, "Alt".takeIf { b.alt }, "Shift".takeIf { b.shift }, 'A' + (b.key - KeyEvent.KEYCODE_A)).joinToString(" ")
+            }
+            if (shown.isEmpty() || action.keys == null || action.keys == "F12" || action.keys in shown) null else "${action.name}: ${action.keys}, not $shown"
+        }
+        assertEquals(emptyList<String>(), wrong)
     }
 
     // ---- Shortcuts -------------------------------------------------------------------------

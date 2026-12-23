@@ -174,7 +174,7 @@ fun paletteActions(c: WindowController): List<PaletteItem.Action> = buildList {
             if (g.tabIds.size >= 3) add(PaletteItem.Action("Split as Grid", app.strata.browser.ui.page.splitLayoutIcon(app.strata.browser.model.SplitLayout.GRID), null) { c.store.setSplitLayout(g.id, app.strata.browser.model.SplitLayout.GRID) })
         }
         add(PaletteItem.Action("Find in Page", Icons.Rounded.Search, "Ctrl F") { c.openFind() })
-        add(PaletteItem.Action("Show or Hide Reader", Icons.Rounded.ChromeReaderMode, "Ctrl Shift R") { c.toggleReader() })
+        add(PaletteItem.Action("Show or Hide Reader", Icons.Rounded.ChromeReaderMode, "Ctrl Alt R") { c.toggleReader() })
         add(PaletteItem.Action("Toggle Desktop Site", Icons.Rounded.DesktopWindows, null) { c.toggleDesktop() })
         add(PaletteItem.Action("Translate Page", Icons.Rounded.Translate, null) { c.translatePage() })
         add(PaletteItem.Action("Toggle Content Blocking", Icons.Rounded.Shield, null) { c.toggleSiteBlocking() })
