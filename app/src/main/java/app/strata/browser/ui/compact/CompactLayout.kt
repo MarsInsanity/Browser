@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.components.ChromeButton
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.hostOverflow
 import app.strata.browser.ui.page.PageArea
 import app.strata.browser.ui.sidebar.NewMenu
 import app.strata.browser.ui.sidebar.Sidebar
@@ -262,7 +263,7 @@ private fun CompactToolbar(c: WindowController, swipe: TabSwipe, sheet: TabSheet
                         Spacer(Modifier.width(4.dp))
                         Text(
                             if (next.url == Urls.NEW_TAB) "Search or enter address" else Urls.displayHost(next.url),
-                            fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = hostOverflow(next.url),
                         )
                     }
                 }
@@ -284,7 +285,7 @@ private fun CompactToolbar(c: WindowController, swipe: TabSwipe, sheet: TabSheet
                         Row(Modifier.weight(1f), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                             if (Urls.isSecure(url)) Icon(Icons.Rounded.Lock, null, Modifier.size(12.dp), tint = colors.contentSecondary)
                             Spacer(Modifier.width(4.dp))
-                            Text(Urls.displayHost(url), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(Urls.displayHost(url), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = hostOverflow(url))
                         }
                     }
                     if (s?.loading == true) ChromeButton(Icons.Rounded.Close, "Stop", { c.stop() }, size = 36.dp, iconSize = 18.dp)

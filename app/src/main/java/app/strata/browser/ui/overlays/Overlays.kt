@@ -70,6 +70,7 @@ import app.strata.browser.ui.components.ChromeButton
 import app.strata.browser.ui.components.Favicon
 import app.strata.browser.ui.components.absorbTaps
 import app.strata.browser.ui.components.browserClickable
+import app.strata.browser.ui.components.hostOverflow
 import app.strata.browser.ui.page.ErrorOverlay
 import app.strata.browser.ui.sidebar.MenuEntry
 import app.strata.browser.ui.theme.LocalSpaceColors
@@ -227,7 +228,7 @@ private fun ContextMenuItems(c: WindowController, session: TabSession, info: Con
         }
         MenuEntry("Copy Address", Icons.Rounded.Link, onClick = done { c.copy(address, "Address copied") })
     } else if (link != null) {
-        Text(Urls.displayUrl(link), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Text(Urls.displayUrl(link), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = hostOverflow(link),
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp).widthIn(max = 280.dp))
         MenuEntry("Open in New Tab", Icons.Rounded.Tab, onClick = done { c.openNew(link, space, select = true, opener = tabId) })
         MenuEntry("Open in Background", Icons.Rounded.Layers, onClick = done { c.openNew(link, space, select = false, opener = tabId) })
