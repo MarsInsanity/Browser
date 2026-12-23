@@ -109,7 +109,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         }
         // Shares, text selections and links can launch us inside another app's task (or above
         // Settings). Hand those to the existing main window instead of creating a duplicate.
-        if (!isTaskRoot && intent.getStringExtra(EXTRA_WINDOW) == null && savedInstanceState == null) {
+        if (!isTaskRoot && namedWindow(intent) == null && savedInstanceState == null) {
             startActivity(toMainWindow(intent))
             finish()
             return
@@ -131,7 +131,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
             return
         }
         val id = savedInstanceState?.getString(EXTRA_WINDOW)
-            ?: intent.getStringExtra(EXTRA_WINDOW)
+            ?: namedWindow(intent)
             ?: launcherWindowId()
         if (this is WindowActivity && isMainWindow(id)) {
             // The main window has its own activity. Here it would be a second copy of it: one page
@@ -368,7 +368,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
      * none: it comes from a launcher entry or a link (not from a Custom Tab link, which is passed on).
      */
     private fun windowInTask(base: Intent): String? {
-        base.getStringExtra(EXTRA_WINDOW)?.let { return it }
+        namedWindow(base)?.let { return it }
         val cls = base.component?.className
         val main = cls == BrowserActivity::class.java.name || AppIcons.Choice.entries.any { it.alias == cls }
         return if (main && !CustomTabConfig.isCustomTab(base)) mainWindowIdOrNull() else null
@@ -441,7 +441,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
             if (isFinishing) runCatching { startActivity(toMainWindow(intent)) }
             return
         }
-        val target = intent.getStringExtra(EXTRA_WINDOW)
+        val target = namedWindow(intent)
         if (target != null && ::windowId.isInitialized && target != windowId) {
             onMisdeliveredWindow(intent, target)
             return
@@ -826,6 +826,8 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     companion object {
         const val EXTRA_WINDOW = "app.strata.browser.WINDOW"
+        /** The data of a window's intent: its id again (see [namedWindow]). */
+        private const val WINDOW_SCHEME = "strata-window"
         const val EXTRA_TAB = "app.strata.browser.TAB"
         const val EXTRA_BLANK = "app.strata.browser.BLANK"
         const val EXTRA_PRIVATE = "app.strata.browser.PRIVATE_WINDOW"
@@ -903,11 +905,21 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
             app.store.ensureWindow(id, spaceId, blank)
             return Intent(context, windowSlot(context, app) ?: WINDOW_SLOTS.first())
                 .putExtra(EXTRA_WINDOW, id)
+                .setData(Uri.fromParts(WINDOW_SCHEME, id, null))
                 .putExtra(EXTRA_BLANK, blank)
                 .putExtra(EXTRA_PRIVATE, privateWindow)
                 .apply { tabId?.let { putExtra(EXTRA_TAB, it) } }
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
         }
+
+        /**
+         * The window an intent of [windowIntent] is for. Android keeps the tasks in Recents over a
+         * restart, but not their intents' extras: then the data still says it. Only for the window
+         * activities, which no other app can start.
+         */
+        private fun namedWindow(intent: Intent): String? =
+            if (WINDOW_SLOTS.none { it.name == intent.component?.className }) null
+            else intent.getStringExtra(EXTRA_WINDOW) ?: intent.data?.takeIf { it.scheme == WINDOW_SCHEME }?.schemeSpecificPart
 
         /** MIME types an upload field accepts (".pdf" → application/pdf); empty means anything. */
         fun acceptedMimeTypes(accept: Array<String>): List<String> {

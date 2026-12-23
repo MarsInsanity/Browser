@@ -3,6 +3,7 @@ package app.strata.browser
 import android.app.ActivityManager
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.getValue
@@ -140,5 +141,21 @@ class WindowsAndLocksTest {
         assertTrue(copy.isFinishing)
         assertEquals(BrowserActivity::class.java.name, shadowOf(copy).nextStartedActivity?.component?.className)
         assertTrue(app.engine.host(main.windowId) === main)
+    }
+
+    @Test
+    fun windowsKeepTheirTabsWhenOnlyTheSavedTaskIsLeft() {
+        // After a restart Android has a task's intent without its extras.
+        fun saved(id: String) = BrowserActivity.windowIntent(app, app, null, windowId = id).replaceExtras(null as Bundle?)
+        val (_, other) = recents(saved("w1"), saved("w2"))
+        val restored = Robolectric.buildActivity(WindowActivity::class.java, saved("w1")).create().get()
+        assertEquals("w1", restored.windowId)
+        assertNull("still in Recents, so not closed", app.store.current.window("w2")!!.closedAt)
+        restored.switchToWindow("w2")
+        assertTrue(other.hasMovedToFront())
+        assertNull(shadowOf(restored).nextStartedActivity)
+        // Another app can start the main window's activity, but not name a window that way.
+        val named = Robolectric.buildActivity(BrowserActivity::class.java, Intent().setData(BrowserActivity.windowIntent(app, app, null, windowId = "w2").data)).create().get()
+        assertNotEquals("w2", named.windowId)
     }
 }
