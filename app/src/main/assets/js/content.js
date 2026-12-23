@@ -729,19 +729,49 @@
   // and are remembered while they play out of the document.
   const played = new Set();
   const onPlayedElementEvent = [];
+  const isOutside = (m) => m.getRootNode() !== document;
   document.addEventListener('play', (e) => {
     const m = e.target;
     if (!isMedia(m) || played.has(m)) return;
     played.add(m);
     for (const ev of ['pause', 'ended', 'emptied', 'volumechange']) {
-      m.addEventListener(ev, () => { if (!m.isConnected) for (const fn of onPlayedElementEvent) fn(m); });
+      m.addEventListener(ev, () => { if (isOutside(m)) for (const fn of onPlayedElementEvent) fn(m); });
     }
   }, true);
+  // Players the document never hears: made with new Audio() and not added to the page, or inside a
+  // web component (media events don't leave it). They are met when the page calls play(), and count
+  // once they have played for two seconds or are long: a chat's ping or a click sound doesn't.
+  const outside = new Set();
+  const met = new WeakSet();
+  const meet = (m) => {
+    if (met.has(m)) return;
+    met.add(m);
+    let timer = 0;
+    const tell = () => { for (const fn of onPlayedElementEvent) fn(m); };
+    const count = () => { if (isOutside(m) && audible(m)) { outside.add(m); tell(); } };
+    const onChange = () => {
+      clearTimeout(timer);
+      if (outside.has(m)) tell();
+      else if (m.duration > 30) count();
+      else if (audible(m)) timer = setTimeout(count, 2000);
+    };
+    for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange']) m.addEventListener(ev, onChange);
+  };
+  onUse.push(() => {
+    HTMLMediaElement.prototype.play = new Proxy(HTMLMediaElement.prototype.play, {
+      apply: (t, self, args) => { try { if (isOutside(self)) meet(self); } catch (e) {} return Reflect.apply(t, self, args); },
+    });
+  });
   const mediaElements = () => {
     const out = Array.from(document.querySelectorAll('video, audio'));
     for (const m of played) {
-      if (m.isConnected) continue;
+      if (!isOutside(m)) continue;
       if (m.paused) played.delete(m); else out.push(m);
+    }
+    for (const m of outside) {
+      if (!isOutside(m) || out.includes(m)) continue;
+      // One that is nowhere in the page stays while Play can resume it (not ended, not emptied by the page).
+      if (m.paused && !m.isConnected && (m.ended || !m.networkState || m !== lastAudible)) outside.delete(m); else out.push(m);
     }
     return out;
   };
@@ -842,7 +872,10 @@
     if (!mediaTimer) mediaTimer = setTimeout(reportMedia, 150);
   };
   ['play', 'pause', 'ended', 'volumechange', 'emptied'].forEach((ev) => document.addEventListener(ev, onMedia, true));
-  onPlayedElementEvent.push(() => { if (!mediaTimer) mediaTimer = setTimeout(reportMedia, 150); });
+  onPlayedElementEvent.push((m) => {
+    if (audible(m)) lastAudible = m;
+    if (!mediaTimer) mediaTimer = setTimeout(reportMedia, 150);
+  });
 
   // Commands from the notification, headset buttons and Now Playing. evaluateJavascript reaches
   // only the top document, so every frame passes them on to its own frames. Play acts only in
