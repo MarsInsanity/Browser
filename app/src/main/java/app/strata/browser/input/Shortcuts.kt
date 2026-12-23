@@ -104,7 +104,9 @@ object Shortcuts {
         if (e.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 && !shift) {
             val n = e.keyCode - KeyEvent.KEYCODE_1
             if (ctrl && !alt) { c.selectTabIndex(n); return true }
-            if (alt && !ctrl) { c.selectSpaceIndex(n); return true }
+            // Right Alt with a key that types something is AltGr: @, {, [, #… on most European layouts.
+            val types = e.metaState and KeyEvent.META_ALT_RIGHT_ON != 0 && e.getUnicodeChar(e.metaState) != 0
+            if (alt && !ctrl && !types) { c.selectSpaceIndex(n); return true }
         }
         when (e.keyCode) {
             KeyEvent.KEYCODE_F5 -> { c.reload(bypass = ctrl); return true }

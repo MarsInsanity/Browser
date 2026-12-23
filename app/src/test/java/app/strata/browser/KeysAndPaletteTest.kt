@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.data.HistoryItem
+import app.strata.browser.input.Shortcuts
 import app.strata.browser.model.Space
 import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
@@ -110,5 +111,24 @@ class KeysAndPaletteTest {
         assertTrue(other.id in sections.tabIds())
         assertTrue("x.com is listed", x.id in sections.tabIds())
         assertTrue("typing one letter and Return still searches", sections.first().items.first() is PaletteItem.Search)
+    }
+
+    // ---- Shortcuts -------------------------------------------------------------------------
+
+    @Test
+    fun altGrTypesItsCharacterInsteadOfSwitchingSpaces() {
+        val (c, space) = window("altgr")
+        val altGr = KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
+        // Swedish @, German {, French #.
+        for ((code, char) in listOf(KeyEvent.KEYCODE_2 to '@', KeyEvent.KEYCODE_7 to '{', KeyEvent.KEYCODE_1 to '#')) {
+            assertFalse("$char", Shortcuts.handle(c, LayoutKey(code, char, altGr)))
+            assertEquals(space.id, c.currentSpace().id)
+        }
+        // Left Alt still selects Spaces, and so does right Alt where the key types nothing.
+        assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_1, alt = true)))
+        assertEquals(app.store.current.orderedSpaces().first { !it.isPrivate }.id, c.currentSpace().id)
+        c.switchSpace(space.id)
+        assertTrue(Shortcuts.handle(c, LayoutKey(KeyEvent.KEYCODE_1, '\u0000', altGr)))
+        assertEquals(app.store.current.orderedSpaces().first { !it.isPrivate }.id, c.currentSpace().id)
     }
 }
