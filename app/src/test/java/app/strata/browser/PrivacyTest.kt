@@ -264,6 +264,7 @@ class PrivacyTest {
         c.moveToSpace(tab.id, normal.id)
         // Shown again (or saved for the next start), it starts from its address, without the private pages before it.
         app.engine.persistStates()
+        app.engine.awaitStateWrites()
         org.junit.Assert.assertFalse(java.io.File(app.filesDir, "tabstate/${tab.id}.bin").exists())
         app.engine.load(tab.id, "https://secret.example/2")
         org.junit.Assert.assertFalse(app.engine.session(tab.id).webView!!.canGoBack())

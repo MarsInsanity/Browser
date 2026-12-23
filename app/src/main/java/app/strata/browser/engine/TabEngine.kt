@@ -110,8 +110,14 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private val sessions = HashMap<String, TabSession>()
     private val hosts = LinkedHashMap<String, WindowHost>()
     private val loadedOrder = LinkedHashSet<String>()
+    /** Unloaded tabs' back/forward history: private tabs', and others' until it is on disk ([storeState]). */
     private val savedStates = HashMap<String, Bundle>()
     private val stateDir = File(app.filesDir, "tabstate").apply { mkdirs() }
+    private val stateIo by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    /** Each tab's latest write, and the size and hash of what its file holds. Guarded by [stateWrites]. */
+    private val stateWrites = HashMap<String, Any>()
+    private val stateOnDisk = HashMap<String, Long>()
+    private val stateSavesDue = HashSet<String>()
 
     private val docStartSupported by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }
     private val navListenerSupported by lazy { runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER) }.getOrDefault(false) }
@@ -1566,24 +1572,25 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     fun unload(tabId: String) {
         val s = sessions[tabId] ?: return
         val wv = s.webView ?: return
+        // Its address is what this page shows, so that the two agree when it is shown again.
+        syncFromPage(s, wv)
         saveState(tabId, wv)
         destroyWebView(s)
+        storeState(tabId)
     }
 
     /** Unloads a tab and forgets its back/forward history: shown again, it starts from its address. */
     fun unloadAndForget(tabId: String) {
         unload(tabId)
-        savedStates.remove(tabId)
+        forgetState(tabId)
         snapshots.remove(tabId)
-        File(stateDir, "$tabId.bin").delete()
     }
 
     fun close(tabId: String) {
         forgetNowPlaying(tabId)
         snapshots.remove(tabId)
         // Also for a tab not loaded since the last start: its history from then is still on disk.
-        savedStates.remove(tabId)
-        File(stateDir, "$tabId.bin").delete()
+        forgetState(tabId)
         val s = sessions.remove(tabId) ?: return
         destroyWebView(s)
         peekSpaces.remove(tabId)
@@ -1595,8 +1602,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      * loads it again, fresh.
      */
     fun resetToHome(tabId: String) {
-        savedStates.remove(tabId)
-        File(stateDir, "$tabId.bin").delete()
+        forgetState(tabId)
         snapshots.remove(tabId)
         val s = sessions[tabId] ?: return
         s.error = null
@@ -1637,17 +1643,83 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     fun isLoaded(tabId: String) = sessions[tabId]?.webView != null
 
     private fun saveState(tabId: String, wv: WebView) {
-        val bundle = Bundle()
-        val ok = runCatching {
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.SAVE_STATE)) {
-                WebViewCompat.saveState(wv, bundle, 512 * 1024, true)
-                true
-            } else {
-                wv.saveState(bundle) != null
-            }
-        }.getOrDefault(false)
-        if (ok) savedStates[tabId] = bundle
+        stateOf(wv, 512 * 1024, forward = true)?.let { savedStates[tabId] = it }
     }
+
+    /** A page's back/forward history, or null when it has none yet: an empty state never replaces a good one. */
+    private fun stateOf(wv: WebView, maxBytes: Int, forward: Boolean): Bundle? = runCatching {
+        Bundle().also { b ->
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.SAVE_STATE)) WebViewCompat.saveState(wv, b, maxBytes, forward) else wv.saveState(b)
+        }
+    }.getOrNull()?.takeIf { !it.isEmpty }
+
+    /** A listed tab outside private browsing: its history may be written. */
+    private fun keepsStateOnDisk(tabId: String): Boolean =
+        app.store.current.let { st -> st.space(st.tab(tabId)?.spaceId)?.isPrivate == false }
+
+    /** An unloaded tab's history goes to disk, and out of memory once it is there. */
+    private fun storeState(tabId: String) {
+        val bundle = savedStates[tabId] ?: return
+        if (keepsStateOnDisk(tabId)) writeState(tabId, bundle) { if (savedStates[tabId] === bundle) savedStates.remove(tabId) }
+    }
+
+    /** Writes a tab's history in the background, unless its file holds just that; then [done] runs on the main thread. */
+    private fun writeState(tabId: String, bundle: Bundle, done: () -> Unit = {}) {
+        val p = Parcel.obtain()
+        val bytes = try {
+            p.writeBundle(bundle)
+            p.marshall()
+        } catch (t: Throwable) {
+            return
+        } finally {
+            p.recycle()
+        }
+        val write = Any()
+        synchronized(stateWrites) { stateWrites[tabId] = write }
+        stateIo.execute {
+            val file = File(stateDir, "$tabId.bin")
+            val print = (bytes.size.toLong() shl 32) or (bytes.contentHashCode().toLong() and 0xffffffffL)
+            val unchanged = synchronized(stateWrites) { stateOnDisk[tabId] == print } && file.exists()
+            val part = File(stateDir, "$tabId.tmp")
+            val written = unchanged || runCatching {
+                part.writeBytes(bytes)
+                // Whole or not at all, and not for a tab closed (or written anew) since.
+                synchronized(stateWrites) {
+                    (stateWrites[tabId] === write && part.renameTo(file)).also { if (it) stateOnDisk[tabId] = print }
+                }
+            }.getOrDefault(false)
+            part.delete()
+            if (written) main.post(done)
+        }
+    }
+
+    /** Forgets a tab's back/forward history: in memory, on disk and on its way there. */
+    private fun forgetState(tabId: String) {
+        savedStates.remove(tabId)
+        synchronized(stateWrites) {
+            stateWrites.remove(tabId)
+            stateOnDisk.remove(tabId)
+            File(stateDir, "$tabId.bin").delete()
+        }
+    }
+
+    /** The page went on: its history is on disk a few seconds later, as Android may end Strata without a word. */
+    private fun saveStateSoon(s: TabSession) {
+        if (!keepsStateOnDisk(s.tabId) || !stateSavesDue.add(s.tabId)) return
+        main.postDelayed({
+            stateSavesDue.remove(s.tabId)
+            if (sessions[s.tabId] === s) persistState(s)
+        }, STATE_SAVE_MS)
+    }
+
+    private fun persistState(s: TabSession) {
+        if (!keepsStateOnDisk(s.tabId)) return
+        val wv = s.webView ?: return storeState(s.tabId)
+        stateOf(wv, 256 * 1024, forward = false)?.let { writeState(s.tabId, it) }
+    }
+
+    /** Blocks until the histories handed over so far are on disk. */
+    internal fun awaitStateWrites() { stateIo.submit {}.get() }
 
     private fun restoreState(tabId: String): Bundle? {
         savedStates.remove(tabId)?.let { return it }
@@ -1668,30 +1740,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     /** Persists navigation state of loaded tabs so a cold start restores back/forward history. */
     fun persistStates() {
-        val private = app.store.current.spaces.filter { it.isPrivate }.map { it.id }.toSet()
-        for ((id, s) in sessions) {
-            val tab = app.store.current.tab(id) ?: continue
-            if (tab.spaceId in private) continue
-            val wv = s.webView
-            val bundle = if (wv != null) Bundle().also { b ->
-                runCatching {
-                    if (WebViewFeature.isFeatureSupported(WebViewFeature.SAVE_STATE)) WebViewCompat.saveState(wv, b, 256 * 1024, false) else wv.saveState(b)
-                }
-            } else savedStates[id]
-            bundle ?: continue
-            runCatching {
-                val p = Parcel.obtain()
-                try {
-                    p.writeBundle(bundle)
-                    File(stateDir, "$id.bin").writeBytes(p.marshall())
-                } finally {
-                    p.recycle()
-                }
-            }
-        }
-        // Drop state for tabs that no longer exist.
+        sessions.values.forEach { persistState(it) }
+        // Drop state for tabs that no longer exist, and what a write cut short left.
         val live = app.store.current.tabs.map { it.id }.toSet()
-        stateDir.listFiles()?.forEach { if (it.nameWithoutExtension !in live) it.delete() }
+        stateIo.execute { stateDir.listFiles()?.forEach { if (it.nameWithoutExtension !in live || it.extension == "tmp") it.delete() } }
     }
 
     // ---- Peek -----------------------------------------------------------------------------
@@ -1975,6 +2027,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             s.canGoBack = view.canGoBack()
             s.canGoForward = view.canGoForward()
             app.store.updateTab(s.tabId) { it.copy(url = url) }
+            saveStateSoon(s)
             val space = spaceOf(s.tabId)
             val blocked = (s.error as? PageError.Blocked)?.url == url
             if (!isReload && !blocked && space != null && !space.isPrivate && Urls.isHttp(url) && app.store.current.tab(s.tabId) != null) {
@@ -2091,6 +2144,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             val visible = s.hostWindowId != null
             saveState(s.tabId, view)
             destroyWebView(s)
+            storeState(s.tabId)
             // A hidden page Android took back for memory just loads again when it is shown, like any unloaded tab.
             if (visible || detail.didCrash()) s.error = PageError.Crashed(outOfMemory = !detail.didCrash())
             // A page killed for memory comes back once on its own; a page that crashes waits for Reload.
@@ -2452,6 +2506,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
 
     companion object {
         private const val MAX_SNAPSHOTS = 6
+        private const val STATE_SAVE_MS = 3000L
         /** A mobile-site address with the mobile host label removed (en.m.wikipedia.org → en.wikipedia.org). */
         fun desktopAddress(url: String): String {
             val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return url

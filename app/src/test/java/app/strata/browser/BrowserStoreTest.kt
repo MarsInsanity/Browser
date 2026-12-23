@@ -22,6 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import java.io.File
@@ -201,7 +202,10 @@ class BrowserStoreTest {
         for (t in listOf(normal, private)) app.engine.attach(t.id, FrameLayout(app), host)
         ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS)
 
+        for (t in listOf(normal, private)) shadowOf(app.engine.session(t.id).webView!!).pushEntryToHistory(t.url)
+
         app.engine.persistStates()
+        app.engine.awaitStateWrites()
         val states = File(app.filesDir, "tabstate")
         assertTrue("a normal tab's history is kept", File(states, "${normal.id}.bin").exists())
         assertFalse("a private tab's history is never written", File(states, "${private.id}.bin").exists())
