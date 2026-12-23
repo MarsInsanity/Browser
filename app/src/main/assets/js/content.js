@@ -905,17 +905,94 @@
   }, true);
 
   // ---- Page zoom --------------------------------------------------------------------------
-  // The style element is kept here, not found by an id: the bridge name never goes into the DOM.
-  let zoomStyle = null;
+  // Zooming in gives the page a smaller viewport, as a browser's zoom does: the viewport meta gets
+  // the page's width divided by the zoom, shown at that scale. (CSS zoom enlarges vh and vw with
+  // everything else and leaves media queries alone: the bottom of an app laid out at 100vh went below
+  // the screen, out of reach.) Zooming out stays with CSS zoom, as a page laid out wider than the
+  // window gets double-tap zoom, which delays every tap; so does a page where the meta has no effect.
+  let zoom = 1;
+  let zoomSheet = null;
+  const cssZoom = (z) => {
+    if (!zoomSheet) { if (z === 1) return; zoomSheet = hideSheet(); }
+    zoomSheet.set(z === 1 ? [] : ['html{zoom:' + z + '!important}']);
+  };
+  const metas = new Map(); // the page's viewport metas we changed -> { own: its content, ours: what we wrote }
+  let addedMeta = null; // ours, on a page without one (removing it would change nothing: it stays, at 100% too)
+  let metaZoom = false;
+  let rewrites = 0;
+  let rewritesSince = 0;
+  let windowWidth = 0;
+  const viewportFor = (content, z) => {
+    // The window's own width: unlike innerWidth, the visible width times its scale doesn't depend on
+    // the zoom (or a pinch). A page that isn't on screen yet has none.
+    const v = window.visualViewport;
+    const w = (v && v.width * v.scale) || window.outerWidth || screen.width;
+    if (Math.abs(w - windowWidth) >= 1) windowWidth = Math.round(w);
+    const own = {};
+    for (const m of content.matchAll(/([\w-]+)\s*=\s*([^\s,;]+)/g)) own[m[1].toLowerCase()] = m[2];
+    const scale = parseFloat(own['initial-scale']) || 0;
+    const byScale = scale ? windowWidth / scale : 0;
+    const layout = Math.max(own.width ? parseFloat(own.width) || windowWidth : byScale || Math.max(980, windowWidth), byScale);
+    const width = Math.max(1, Math.floor(layout / z));
+    const at = windowWidth / width;
+    const out = ['width=' + width, 'initial-scale=' + at, 'minimum-scale=' + at];
+    const max = parseFloat(own['maximum-scale']);
+    if (max) out.push('maximum-scale=' + Math.max(at, max * at / (scale || windowWidth / layout)));
+    for (const k of ['user-scalable', 'viewport-fit', 'interactive-widget']) if (own[k]) out.push(k + '=' + own[k]);
+    return { content: out.join(','), width };
+  };
+  const write = (m, content) => { if (m.content !== content) m.content = content; }; // writing wakes the observer below
+  const restoreMetas = () => {
+    metaZoom = false;
+    for (const [m, was] of metas) if (m.content === was.ours) write(m, was.own);
+    metas.clear();
+    if (addedMeta) write(addedMeta, viewportFor('', 1).content);
+  };
+  // [changed]: the zoom or the window's size did, not just the document (measuring costs a layout).
+  const placeZoom = (changed) => {
+    const page = Array.from(document.querySelectorAll('meta[name="viewport" i]')).filter((m) => m !== addedMeta);
+    if (!metaZoom) {
+      if (addedMeta && !page.length) write(addedMeta, viewportFor('', 1).content);
+      return;
+    }
+    let meta = page[page.length - 1]; // the last one counts
+    if (!meta) {
+      if (!document.body) return; // still to come
+      if (addedMeta && addedMeta.isConnected && !changed) return;
+      if (!addedMeta) { addedMeta = document.createElement('meta'); addedMeta.name = 'viewport'; }
+      if (!addedMeta.isConnected) (document.head || root()).appendChild(addedMeta);
+      meta = addedMeta;
+    } else if (meta.content !== (metas.get(meta) || {}).ours) {
+      metas.set(meta, { own: meta.content }); // new, or the page wrote its own again
+      if (performance.now() - rewritesSince > 1000) { rewritesSince = performance.now(); rewrites = 0; }
+      rewrites++;
+    } else if (!changed) return;
+    const next = viewportFor(meta === addedMeta ? '' : metas.get(meta).own, zoom);
+    if (meta !== addedMeta) metas.get(meta).ours = next.content;
+    write(meta, next.content);
+    // Not taken (very narrow widths are not), or a page that keeps putting its own back.
+    const taken = !window.visualViewport || !visualViewport.width || document.fullscreenElement || matchMedia('(max-width:' + (next.width + 2) + 'px)').matches;
+    if (!taken || rewrites > 30) { restoreMetas(); cssZoom(zoom); }
+  };
+  let zoomWatched = false;
+  const watchZoom = () => {
+    if (zoomWatched) return;
+    zoomWatched = true;
+    window.addEventListener('resize', () => placeZoom(true));
+    const mo = new MutationObserver(() => placeZoom(false));
+    const what = { childList: true, subtree: true, attributes: true, attributeFilter: ['content', 'name'] };
+    const parsed = () => { mo.disconnect(); placeZoom(false); if (document.head) mo.observe(document.head, what); };
+    if (document.readyState === 'loading') { mo.observe(document, what); document.addEventListener('DOMContentLoaded', parsed, { once: true }); } else parsed();
+  };
+  const setZoom = (percent) => {
+    zoom = percent / 100;
+    if (zoom > 1) { cssZoom(1); metaZoom = true; placeZoom(true); watchZoom(); } else { restoreMetas(); cssZoom(zoom); }
+  };
   try {
     const z = B.zoom(location.href);
-    if (z && z !== 100) zoomStyle = addStyle('html{zoom:' + (z / 100) + ' !important}') || null;
+    if (z && z !== 100) setZoom(z);
   } catch (e) {}
-  hideGlobal('__BRIDGE__setZoom', function (z) {
-    let st = zoomStyle && zoomStyle.isConnected ? zoomStyle : null;
-    if (!st) { st = document.createElement('style'); root().appendChild(st); zoomStyle = st; }
-    st.textContent = z === 100 ? '' : 'html{zoom:' + (z / 100) + ' !important}';
-  });
+  hideGlobal('__BRIDGE__setZoom', setZoom);
 
   // ---- Page info: theme color and best icon ---------------------------------------------
   const pageInfo = () => {

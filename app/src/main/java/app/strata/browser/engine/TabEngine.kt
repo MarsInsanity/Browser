@@ -2423,7 +2423,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 if (p != null) append("e.show('$p');")
             }
             if (selectAt != null) {
-                append("var d=window.devicePixelRatio||1,el=document.elementFromPoint(${selectAt.first}/d,${selectAt.second}/d);")
+                // The page's own coordinates: a zoomed page is shown at a scale (content.js, setZoom).
+                append("var v=window.visualViewport,d=(window.devicePixelRatio||1)*(v?v.scale:1),el=document.elementFromPoint(${selectAt.first}/d,${selectAt.second}/d);")
                 append("if(el){e.show();e.show('elements');try{e.get('elements').select(el)}catch(x){}}")
             }
             append("}catch(err){console.error('Developer tools: '+err)}})();")
