@@ -68,6 +68,7 @@ Version = `0.1.<run number>`.
   keyboard shortcuts; `ui/components/browserClickable` is the shared tap/long-press/right-click/drag gesture.
 - Sync: `sync/` is a pure-JVM Firefox Sync + Mozilla account client (`docs/zen-sync-protocol.md`);
   `app/.../sync/SyncController` wires it to the store. It never writes `meta/global` or `crypto/keys`.
+  History deleted on the tablet is deliberately not deleted in Zen (the owner's decision); the other way round it is.
 
 ## Conventions
 
