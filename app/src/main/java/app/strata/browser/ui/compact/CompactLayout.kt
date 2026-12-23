@@ -125,6 +125,7 @@ private fun TabViewer(c: WindowController, sheet: TabSheet) {
                 Box(Modifier.width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(colors.content.copy(alpha = 0.35f)))
             }
             Sidebar(c, Modifier.weight(1f).fillMaxWidth(), showNav = false)
+            app.strata.browser.ui.sidebar.ForgetListWhenGone(c)
         }
     }
 }

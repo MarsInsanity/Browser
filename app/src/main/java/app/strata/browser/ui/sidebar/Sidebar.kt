@@ -216,6 +216,15 @@ internal fun KeepSidebar(c: WindowController) {
     }
 }
 
+/**
+ * For a sidebar that comes and goes (the compact tab viewer, the floating card): once it has gone, so has
+ * the list open in it. It then showed in place of the tabs the next time.
+ */
+@Composable
+internal fun ForgetListWhenGone(c: WindowController) {
+    androidx.compose.runtime.DisposableEffect(c) { onDispose { if (!c.sidebarShown) c.utility = null } }
+}
+
 @Composable
 fun HistoryMenu(c: WindowController, expanded: Boolean, onDismiss: () -> Unit) {
     val id = app.strata.browser.ui.focusedSessionState(c)?.tabId

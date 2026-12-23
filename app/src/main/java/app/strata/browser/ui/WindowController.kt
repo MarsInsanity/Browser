@@ -93,6 +93,32 @@ class WindowController(val app: StrataApp, val windowId: String) {
             if (value == Utility.DOWNLOADS) newDownloads = 0
         }
 
+    /** The sidebar, which holds the lists, is on screen: docked, floating over the page or, in the compact layout, as the tab viewer. */
+    val sidebarShown: Boolean
+        get() = when {
+            customTab != null -> false
+            compact -> tabViewer
+            else -> floatingSidebar || (window().sidebarVisible && !(sidebarOverlaysPage && overlayDismissed))
+        }
+
+    /**
+     * Opens a list from outside the sidebar (a shortcut, the palette, a notice), bringing the sidebar on
+     * screen if it is hidden and closing what would cover it. A Custom Tab has no sidebar to show it in.
+     */
+    fun showUtility(list: Utility) {
+        if (customTab != null) return
+        reader = null
+        studioSpaceId = null
+        siteControls = false
+        closePeek()
+        utility = list
+        when {
+            compact -> tabViewer = true
+            !window().sidebarVisible -> showFloatingSidebar(sticky = true)
+            sidebarOverlaysPage -> overlayDismissed = false
+        }
+    }
+
     // ---- Downloads: where they went --------------------------------------------------------
 
     /** A file on its way to the Archive button: [from] is where it started, in window pixels. */
@@ -130,7 +156,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         if (owner == null && activity?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == false) return
         if (downloadTarget() == null) {
             newDownloads++
-            notice = Notice("Downloading ${e.name}", "Show") { utility = Utility.DOWNLOADS }
+            notice = if (customTab != null) Notice("Downloading ${e.name}") else Notice("Downloading ${e.name}", "Show") { showUtility(Utility.DOWNLOADS) }
             return
         }
         downloadFlights += DownloadFlight(System.nanoTime(), e.name, e.mime, session?.let(::downloadOrigin))
@@ -1103,7 +1129,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             palette != null -> { palette = null; return true }
             reader != null -> { reader = null; return true }
             siteControls -> { siteControls = false; return true }
-            utility != null -> { utility = null; return true }
+            utility != null && sidebarShown -> { utility = null; return true }
             studioSpaceId != null -> { studioSpaceId = null; return true }
             findOpen -> { closeFind(); return true }
             floatingSidebar -> { hideFloatingSidebar(); return true }

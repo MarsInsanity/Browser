@@ -378,6 +378,75 @@ class SidebarGestureTest {
 
     // ---- Archive, History, Downloads ---------------------------------------------------------
 
+    @Test
+    fun listsOpenWithTheSidebarHidden() {
+        val c = window("Page")
+        app.store.updateWindow(c.windowId) { it.copy(sidebarVisible = false) }
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.runOnUiThread { assertTrue(Shortcuts.handle(c, ctrl(KeyEvent.KEYCODE_Y))) }
+        compose.waitForIdle()
+        assertTrue(shown("Search History…"))
+        // A tap on the page puts the sidebar and the list away: the next Back and Escape aren't the list's.
+        compose.onRoot().performTouchInput { down(Offset(900f, 400f)); up() }
+        compose.waitForIdle()
+        assertFalse(shown("Search History…"))
+        assertNull(c.utility)
+        // A download's notice, there because no button shows where it went.
+        compose.runOnUiThread { c.onDownloadStarted(Downloads.Started("photo.jpg", "image/jpeg", null)) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Show").performClick()
+        compose.waitForIdle()
+        assertTrue(shown("Search Downloads…"))
+    }
+
+    @Test
+    fun aListHiddenWithTheSidebarDoesntTakeEscape() {
+        val c = window("Page")
+        compose.setContent { BrowserScreen(c) }
+        compose.runOnUiThread { c.utility = Utility.HISTORY; c.toggleSidebar() }
+        compose.waitForIdle()
+        assertFalse(shown("Search History…"))
+        compose.runOnUiThread {
+            assertFalse(Shortcuts.handle(c, KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE, 0)))
+            assertFalse(c.handleBack())
+        }
+    }
+
+    @Test
+    fun aCustomTabsDownloadNoticeOffersNoListItCantShow() {
+        val c = window("Page")
+        c.customTab = CustomTabConfig()
+        compose.runOnUiThread { c.onDownloadStarted(Downloads.Started("photo.jpg", "image/jpeg", null)) }
+        assertEquals("Downloading photo.jpg", c.notice?.text)
+        assertNull(c.notice?.action)
+        compose.runOnUiThread { Shortcuts.handle(c, ctrl(KeyEvent.KEYCODE_J, shift = true)) }
+        assertNull(c.utility)
+    }
+
+    @Test
+    fun compactListsOpenInTheTabViewerAndGoWithIt() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = window("Page")
+        app.history.recordVisit(c.currentSpace().storageId, "https://visited.test/", "Visited page")
+        app.history.awaitWrites()
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.runOnUiThread { Shortcuts.handle(c, ctrl(KeyEvent.KEYCODE_Y)) }
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { shown("Visited page") }
+        compose.onNodeWithText("Visited page").performClick()
+        compose.waitForIdle()
+        assertFalse(c.tabViewer)
+        assertEquals("https://visited.test/", app.store.current.tab(c.selectedTabId())!!.url)
+        assertNull("the list closed with the viewer", c.utility)
+        // Tabs shows the tabs again.
+        compose.onNodeWithContentDescription("Tabs").performClick()
+        compose.waitForIdle()
+        assertFalse(shown("Search History…"))
+        compose.onAllNodesWithContentDescription("New Tab").onFirst().assertExists()
+    }
+
     // ---- Compact layout ----------------------------------------------------------------------
 
     // ---- The address field and direction -----------------------------------------------------

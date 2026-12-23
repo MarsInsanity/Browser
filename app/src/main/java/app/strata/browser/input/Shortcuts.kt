@@ -84,8 +84,8 @@ object Shortcuts {
         Binding("Copy Link as Markdown", KeyEvent.KEYCODE_C, shift = true, alt = true) { it.copyLink(markdown = true) },
         Binding("Print", KeyEvent.KEYCODE_P, active = ::pageShown) { it.print() },
         Binding("Show or Hide Sidebar", KeyEvent.KEYCODE_S) { it.toggleSidebar() },
-        Binding("Show History", KeyEvent.KEYCODE_Y) { it.utility = Utility.HISTORY },
-        Binding("Show Downloads", KeyEvent.KEYCODE_J, shift = true) { it.utility = Utility.DOWNLOADS },
+        Binding("Show History", KeyEvent.KEYCODE_Y) { it.showUtility(Utility.HISTORY) },
+        Binding("Show Downloads", KeyEvent.KEYCODE_J, shift = true) { it.showUtility(Utility.DOWNLOADS) },
         Binding("Show or Hide Reader", KeyEvent.KEYCODE_R, alt = true) { it.toggleReader() },
         Binding("Settings", KeyEvent.KEYCODE_COMMA) { it.activity?.openSettings() },
         Binding("Open Peek as Tab", KeyEvent.KEYCODE_O, active = { it.peek != null }) { it.promotePeek() },
@@ -111,7 +111,7 @@ object Shortcuts {
             KeyEvent.KEYCODE_F12 -> { c.toggleDevTools(); return true }
             KeyEvent.KEYCODE_ESCAPE -> {
                 c.fullscreenSession()?.let { c.exitFullscreen(it); return true }
-                if (c.palette != null || c.peek != null || c.siteControls || c.findOpen || c.reader != null || c.utility != null || c.contextMenu != null ||
+                if (c.palette != null || c.peek != null || c.siteControls || c.findOpen || c.reader != null || (c.utility != null && c.sidebarShown) || c.contextMenu != null ||
                     c.studioSpaceId != null || c.windowsDialog || c.floatingSidebar || (c.compact && c.tabViewer)) {
                     return c.handleBack()
                 }

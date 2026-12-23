@@ -291,6 +291,7 @@ private fun WideLayout(c: WindowController, width: Dp) {
                         },
                 ) {
                     Sidebar(c, Modifier.fillMaxSize())
+                    app.strata.browser.ui.sidebar.ForgetListWhenGone(c)
                 }
             }
         }
