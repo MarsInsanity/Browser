@@ -412,4 +412,39 @@ class WindowsAndLocksTest {
         assertEquals(again.controller.customTabStack.last(), again.controller.selectedTabId())
         assertTrue(again.controller.customTabStack.all { app.store.current.tab(it)!!.hidden })
     }
+
+    @Test
+    fun sharedLinksAndTextOpenWhereLinksFromOtherAppsDo() {
+        val main = Robolectric.buildActivity(BrowserActivity::class.java).create()
+        val c = main.get().controller
+        val work = app.store.createSpace("Work", "💼", app.store.current.spaces.first().theme)
+        app.store.updateSpaceSettings(work.id) { it.copy(routedHosts = listOf("x.test")) }
+        fun share(text: CharSequence): Tab {
+            c.switchSpace(home().id)
+            main.newIntent(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, text))
+            return app.store.current.tab(c.focusedTabId())!!
+        }
+        // Styled text, a routed site, and the sentence's punctuation around the address.
+        val page = share(android.text.SpannableString("See this (https://x.test/page)."))
+        assertEquals("https://x.test/page", page.url)
+        assertEquals(work.id, page.spaceId)
+        assertEquals("https://en.wikipedia.org/wiki/Heron_(bird)", share("Herons: https://en.wikipedia.org/wiki/Heron_(bird)!").url)
+        assertEquals("https://x.test/a?b=[1]", share("\"https://x.test/a?b=[1]\"").url)
+        // Selected text that is an address is a link too.
+        c.switchSpace(home().id)
+        main.newIntent(Intent(Intent.ACTION_PROCESS_TEXT).putExtra(Intent.EXTRA_PROCESS_TEXT, "x.test/selected"))
+        assertEquals(work.id, app.store.current.tab(c.focusedTabId())!!.spaceId)
+        // Never into the private or locked Space the window was left in.
+        for (hidden in listOf(app.privateSpace(), lockedSpace())) for (intent in listOf(
+            Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "https://other.test/"),
+            Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "just words"),
+            Intent(Intent.ACTION_WEB_SEARCH).putExtra("query", "herons"),
+            Intent(Intent.ACTION_PROCESS_TEXT).putExtra(Intent.EXTRA_PROCESS_TEXT, "herons"),
+        )) {
+            c.switchSpace(hidden.id)
+            main.newIntent(intent)
+            assertNotEquals("${hidden.name}: ${intent.action}", hidden.id, c.currentSpace().id)
+            assertTrue(app.store.current.tabsIn(hidden.id).isEmpty())
+        }
+    }
 }

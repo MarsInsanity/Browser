@@ -498,9 +498,9 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
             // has no business in a tab (with the page bridge and a Space's cookies).
             Intent.ACTION_VIEW -> intent.dataString?.takeIf { Urls.isHttp(it) }?.let { openExternalLink(it) }
             Intent.ACTION_WEB_SEARCH -> intent.getStringExtra("query")?.let { openExternalText(it) }
-            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
-                val url = Regex("https?://\\S+").find(text)?.value
-                openExternalText(url ?: text)
+            // Some apps share styled text, which getStringExtra doesn't return.
+            Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let { text ->
+                linkIn(text)?.let { openExternalLink(it) } ?: openExternalText(text)
             }
             Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.let { openExternalText(it) }
             ACTION_NEW_TAB -> { controller.closeOverlays(); controller.newTab() }
@@ -526,7 +526,12 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     /** Text from another app: shared, selected or searched for. */
     private fun openExternalText(text: String) {
+        val address = Urls.address(text)?.takeIf { a -> Urls.isHttp(a) && a.none { it.isWhitespace() } }
+        if (address != null) { openExternalLink(address); return }
         controller.closeOverlays()
+        // A search doesn't belong in the private or locked Space the window was left in, as a link doesn't.
+        val space = controller.currentSpace()
+        if (space.isPrivate || app.lockRequired(space)) controller.switchSpace(spaceForExternalLink("").id)
         controller.open(text, OpenIn.NEW_TAB)
     }
 
@@ -952,6 +957,14 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         private fun namedWindow(intent: Intent): String? =
             if (WINDOW_SLOTS.none { it.name == intent.component?.className }) null
             else intent.getStringExtra(EXTRA_WINDOW) ?: intent.data?.takeIf { it.scheme == WINDOW_SCHEME }?.schemeSpecificPart
+
+        /** The web address in shared text, without the punctuation of the sentence around it (Wikipedia's end in a bracket of their own). */
+        private fun linkIn(text: String): String? {
+            var url = Regex("https?://\\S+").find(text)?.value ?: return null
+            fun unmatched(open: Char, close: Char) = url.endsWith(close) && url.count { it == close } > url.count { it == open }
+            while (url.last() in ".,;:!?\"'>”’»" || unmatched('(', ')') || unmatched('[', ']')) url = url.dropLast(1)
+            return url.takeIf { !Urls.host(it).isNullOrEmpty() }
+        }
 
         /** MIME types an upload field accepts (".pdf" → application/pdf); empty means anything. */
         fun acceptedMimeTypes(accept: Array<String>): List<String> {
