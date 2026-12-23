@@ -95,6 +95,38 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         }
     }
 
+    private val client by lazy { okhttp3.OkHttpClient.Builder().callTimeout(5, java.util.concurrent.TimeUnit.SECONDS).build() }
+
+    /**
+     * Download Linked File and Save Image ([image]). A page's own download comes with what the server says it is; here
+     * there is only the address, and one that doesn't tell ("…/media/Gabc?format=jpg") was saved as "Gabc.bin". So the
+     * server is asked first (HEAD), as the page would ask it; without an answer the address has to do.
+     */
+    fun startPicked(url: String, userAgent: String?, cookies: CookieManager, referer: String?, storageId: String?, tabId: String?, image: Boolean = false) {
+        val known = typeOfExtension(MimeTypeMap.getFileExtensionFromUrl(url))
+        val request = if (!url.startsWith("http") || known != null && (!image || known.startsWith("image/"))) null
+        else runCatching {
+            okhttp3.Request.Builder().url(url).head().header("User-Agent", userAgent ?: UserAgents.tablet())
+                .apply { referer?.takeIf { it.startsWith("http") }?.let { header("Referer", it) } }.build()
+        }.getOrNull()
+        if (request == null) { start(url, userAgent, null, null, cookies, referer, storageId, tabId); return }
+        fun answered(type: String?, disposition: String?) {
+            // A picture on screen that the server won't describe is most likely a JPEG.
+            val mime = if (!image || type?.startsWith("image/") == true) type else "image/jpeg".takeIf { !namesFile(disposition) }
+            android.os.Handler(android.os.Looper.getMainLooper()).post { start(url, userAgent, disposition, mime, cookies, referer, storageId, tabId) }
+        }
+        // Each address on the way gets its own site's cookies, never the first one's.
+        client.newBuilder().addNetworkInterceptor { chain ->
+            val next = chain.request()
+            chain.proceed(runCatching { cookies.getCookie(next.url.toString())?.let { next.newBuilder().header("Cookie", it).build() } }.getOrNull() ?: next)
+        }.build().newCall(request).enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) = answered(null, null)
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) = response.use {
+                if (it.isSuccessful) answered(specific(it.header("Content-Type")), it.header("Content-Disposition")) else answered(null, null)
+            }
+        })
+    }
+
     /** Saves base64 payloads (data: URLs, blobs converted by the page script), listed with [storageId]'s downloads. */
     fun saveBytes(bytes: ByteArray, fileName: String, mime: String, tabId: String? = null, storageId: String? = null): Boolean = runCatching {
         if (Build.VERSION.SDK_INT >= 29) {

@@ -1166,6 +1166,12 @@ class WindowController(val app: StrataApp, val windowId: String) {
         pm.print(name, wv.createPrintDocumentAdapter(name), PrintAttributes.Builder().build())
     }
 
+    /** Download Linked File and Save Image: with [space]'s sign-ins, from the page at [referer]. */
+    fun downloadPicked(url: String, space: Space, userAgent: String?, referer: String?, tabId: String?, image: Boolean = false) =
+        engine.withDownloadPermission(activity) {
+            app.downloads.startPicked(url, userAgent, Profiles.cookieManager(space), referer, space.storageId, tabId, image)
+        }
+
     fun saveWebArchive() = engine.withDownloadPermission(activity) { writeWebArchive() }
 
     private fun writeWebArchive() {
