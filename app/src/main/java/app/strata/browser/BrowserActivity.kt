@@ -224,7 +224,11 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         app.engine.registerHost(this)
         val restored = saved?.getStringArrayList(EXTRA_CT_STACK).orEmpty().filter { app.store.current.tab(it) != null }
         if (restored.isNotEmpty()) controller.customTabStack.addAll(restored)
-        else if (url != null) controller.customTabStack += app.store.openTab(space.id, url, TabKind.TEMP, hidden = true).id
+        else {
+            // The process ended meanwhile, and its hidden tabs with it: the pages it was on, else the link.
+            val pages = saved?.getStringArrayList(EXTRA_CT_PAGES).orEmpty().filter { Urls.isHttp(it) }.ifEmpty { listOfNotNull(url) }
+            for (page in pages) controller.customTabStack += app.store.openTab(space.id, page, TabKind.TEMP, hidden = true).id
+        }
         val top = controller.customTabStack.lastOrNull() ?: run { finish(); return }
         controller.select(top)
         controller.customTabExpanded = saved?.getBoolean(EXTRA_CT_EXPANDED) ?: false
@@ -439,6 +443,10 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         if (::controller.isInitialized && controller.customTab != null) {
             outState.putStringArrayList(EXTRA_CT_STACK, ArrayList(controller.customTabStack))
             outState.putBoolean(EXTRA_CT_EXPANDED, controller.customTabExpanded)
+            // A few, and none as long as a data-carrying address can get: the system limits this bundle's size.
+            val pages = controller.customTabStack.mapNotNull { app.engine.peekSession(it)?.url ?: app.store.current.tab(it)?.url }
+                .filter { Urls.isHttp(it) && it.length <= 8_000 }.takeLast(5)
+            if (!controller.isPrivate()) outState.putStringArrayList(EXTRA_CT_PAGES, ArrayList(pages))
         }
     }
 
@@ -861,6 +869,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         const val EXTRA_TOKEN = "app.strata.browser.TOKEN"
         val TOKEN: String = app.strata.browser.engine.JsBridge.token("w")
         private const val EXTRA_CT_STACK = "app.strata.browser.CUSTOM_TAB_STACK"
+        private const val EXTRA_CT_PAGES = "app.strata.browser.CUSTOM_TAB_PAGES"
         private const val EXTRA_CT_EXPANDED = "app.strata.browser.CUSTOM_TAB_EXPANDED"
         private const val MAX_CLOSED_WINDOWS = 8
         private const val CLOSED_WINDOW_DAYS = 14

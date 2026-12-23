@@ -394,4 +394,22 @@ class WindowsAndLocksTest {
         choose("System")
         assertEquals(UiModeManager.MODE_NIGHT_AUTO, night.applicationNightMode)
     }
+
+    @Test
+    fun aCustomTabComesBackOnThePageItWasOn() {
+        val link = customTab("https://ct.test/start")
+        val before = Robolectric.buildActivity(CustomTabActivity::class.java, link).create()
+        val c = before.get().controller
+        app.engine.session(c.customTabStack.single()).url = "https://ct.test/enter-code"
+        c.openNew("https://help.test/")
+        val state = Bundle()
+        before.saveInstanceState(state)
+        // The process was killed: StrataApp drops Custom Tab pages and windows when it starts again.
+        app.store.removeTabs(app.store.current.tabs.filter { it.hidden }.map { it.id }.toSet())
+        app.store.removeWindow(before.get().windowId)
+        val again = Robolectric.buildActivity(CustomTabActivity::class.java, link).create(state).get()
+        assertEquals(listOf("https://ct.test/enter-code", "https://help.test/"), again.controller.customTabStack.map { app.store.current.tab(it)!!.url })
+        assertEquals(again.controller.customTabStack.last(), again.controller.selectedTabId())
+        assertTrue(again.controller.customTabStack.all { app.store.current.tab(it)!!.hidden })
+    }
 }
