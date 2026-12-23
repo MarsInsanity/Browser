@@ -480,7 +480,11 @@ private fun LockedOverlay(c: WindowController) {
 private fun FullscreenLayer(c: WindowController) {
     // Follows the store: after a tab switch the layer shows the new tab's page, not the last one's.
     val state by c.store.state.collectAsState()
-    val view = c.fullscreenSession(state)?.fullscreenView
+    // Never over the lock screen: a page left fullscreen in a Space that locked meanwhile leaves it, so
+    // Back isn't spent on a video nobody sees.
+    val locked = c.app.isLocked(c.currentSpace(state), state)
+    val view = if (locked) null else c.fullscreenSession(state)?.fullscreenView
+    LaunchedEffect(locked) { if (locked) c.fullscreenSession()?.let { c.exitFullscreen(it) } }
     LaunchedEffect(view) { c.activity?.setFullscreenMode(view != null) }
     // Another tab came forward (a link from another app, Ctrl+Tab, a popup): the page that was
     // fullscreen leaves it, as in Chrome. Otherwise its video stays in a view no window shows.

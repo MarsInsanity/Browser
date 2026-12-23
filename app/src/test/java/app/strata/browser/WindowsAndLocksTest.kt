@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.getValue
@@ -21,9 +22,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.model.Space
 import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
+import app.strata.browser.ui.BrowserScreen
 import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.PeekState
 import app.strata.browser.ui.ReaderContent
+import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.settings.Page
 import app.strata.browser.ui.settings.SettingsRoot
 import app.strata.browser.ui.theme.SystemPalette
@@ -255,5 +258,34 @@ class WindowsAndLocksTest {
         SystemPalette.set(SystemPalette.BASELINE, false)
         main.onConfigurationChanged(main.resources.configuration)
         assertTrue(SystemPalette.dynamic)
+    }
+
+    @Test
+    fun aFullscreenVideoLeavesTheScreenWhenItsSpaceLocks() {
+        val space = lockedSpace()
+        app.unlock(space)
+        val tab = app.store.openTab(space.id, "https://video.test/", TabKind.TEMP)
+        val c = WindowController(app, "fullscreen-lock")
+        c.switchSpace(space.id)
+        c.select(tab.id)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val s = c.engine.session(tab.id)
+        val video = View(app)
+        var exited = false
+        compose.runOnUiThread {
+            s.fullscreenCallback = android.webkit.WebChromeClient.CustomViewCallback { exited = true }
+            s.fullscreenView = video
+        }
+        compose.waitForIdle()
+        assertTrue(video.isAttachedToWindow)
+        // Strata went to the background and came back.
+        compose.runOnUiThread { app.unlockedSpaces.clear() }
+        compose.waitForIdle()
+        assertNull("not over the lock screen", video.parent)
+        compose.onNodeWithText("Unlock to view your tabs.").assertExists()
+        // The page left fullscreen: Back on the lock screen isn't spent on something nobody sees.
+        assertTrue(exited)
+        assertNull(s.fullscreenView)
     }
 }
