@@ -195,4 +195,27 @@ class WindowsAndLocksTest {
         main.newIntent(view("https://mail-link.test/"))
         assertTrue(c.syncDialog)
     }
+
+    @Test
+    fun aCustomTabWithNewTaskNeverLandsOnAnOlderOne() {
+        val asked = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        fun ownTask(what: String, started: Intent?) {
+            assertEquals(what, CustomTabActivity::class.java.name, started?.component?.className)
+            assertEquals("https://ct.test/", started!!.dataString)
+            assertEquals(what, Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK, started.flags)
+        }
+        val link = customTab("https://ct.test/").addFlags(asked)
+        val main = Robolectric.buildActivity(BrowserActivity::class.java).create()
+        main.newIntent(link)
+        ownTask("through the open main window", shadowOf(main.get()).nextStartedActivity)
+        ownTask("in a task of its own", shadowOf(Robolectric.buildActivity(BrowserActivity::class.java, link).create().get()).nextStartedActivity)
+        // Settings open in the main window's task: Android starts the link on top of it there.
+        val onTop = Robolectric.buildActivity(BrowserActivity::class.java, link)
+        shadowOf(onTop.get()).setIsTaskRoot(false)
+        ownTask("on top of Settings", shadowOf(onTop.create().get()).nextStartedActivity)
+        // Without NEW_TASK it opens in the calling app's own task.
+        val inApp = Robolectric.buildActivity(BrowserActivity::class.java, customTab("https://ct.test/"))
+        shadowOf(inApp.get()).setIsTaskRoot(false)
+        assertEquals(0, shadowOf(inApp.create().get()).nextStartedActivity.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
 }

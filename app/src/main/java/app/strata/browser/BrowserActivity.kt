@@ -99,10 +99,10 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         if (this is CustomTabActivity) { createCustomTab(savedInstanceState); return }
         if (savedInstanceState == null && CustomTabConfig.isCustomTab(intent)) {
             // Another app opened a link as a Custom Tab: show the compact view in that app's task
-            // (or in a task of its own when we were started in one) instead of the full browser.
-            val tab = Intent(intent).setClass(this, CustomTabActivity::class.java)
-            if (isTaskRoot) tab.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { startActivity(tab) }
+            // (or in a task of its own when we were started in one, or on top of Settings in the main
+            // window's) instead of the full browser.
+            val own = isTaskRoot || intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0
+            runCatching { startActivity(if (own) customTabInOwnTask(intent) else Intent(intent).setClass(this, CustomTabActivity::class.java)) }
             finish()
             @Suppress("DEPRECATION") overridePendingTransition(0, 0)
             return
@@ -336,6 +336,14 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
     private fun toMainWindow(intent: Intent): Intent = Intent(intent).setClass(this, BrowserActivity::class.java)
         .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP or (intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION))
 
+    /**
+     * [intent] as a Custom Tab in a new task. Without MULTIPLE_TASK Android puts it on top of an older
+     * Custom Tab that another app opened this way, or only brings that one forward (Chrome does the same).
+     * The caller's other task flags (adjacent, clear top, ...) were for the activity it started.
+     */
+    private fun customTabInOwnTask(intent: Intent): Intent = Intent(intent).setClass(this, CustomTabActivity::class.java)
+        .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+
     /** A launch without a window id is the main window (a WindowActivity always gets one). */
     private fun launcherWindowId(): String = if (this is WindowActivity) newId() else mainWindowId()
 
@@ -463,7 +471,7 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
         intent ?: return
         if (CustomTabConfig.isCustomTab(intent) && this !is CustomTabActivity) {
             // Started with NEW_TASK, so it reached a running window: give it a task of its own.
-            runCatching { startActivity(Intent(intent).setClass(this, CustomTabActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            runCatching { startActivity(customTabInOwnTask(intent)) }
             return
         }
         when (intent.action) {
