@@ -144,6 +144,17 @@ class SidebarGestureTest {
 
     private fun panes(vararg sizes: Float) = SplitNode.Box(false, sizes.indices.map { SplitNode.Pane("p$it") }, sizes.toList())
 
+    @Test
+    fun aDividerBesideANarrowPairMovesInsteadOfCrashing() {
+        // A pane docked beside a narrow one shares its little space.
+        val docked = SplitTree.resize(panes(0.3f, 0.3f, 2.4f), emptyList(), 0, 0.001f) as SplitNode.Box
+        assertEquals(0.6f, docked.sizes[0] + docked.sizes[1], 0.001f)
+        assertTrue(docked.sizes.all { it > 0f })
+        // Both dividers dragged all the way right: the pair is a rounding error short of two minimums.
+        val pushed = SplitTree.resize(panes(2.28f, 0.3599999f, 0.36f), emptyList(), 1, 0.001f) as SplitNode.Box
+        assertEquals(0.72f, pushed.sizes[1] + pushed.sizes[2], 0.001f)
+    }
+
     // ---- Holds, clicks and drags -------------------------------------------------------------
 
     /** What Android's touchpad driver sends: a finger's pointer from a mouse source, with the button it clicked. */
