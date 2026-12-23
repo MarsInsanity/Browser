@@ -484,4 +484,13 @@ class WindowsAndLocksTest {
         app.engine.attach(page, android.widget.FrameLayout(app), ct)
         assertFalse(app.engine.session(page).desktop)
     }
+
+    @Test
+    fun changingTheAppIconSaysTheWindowCloses() {
+        compose.setContent { SettingsRoot(app, Page.GENERAL) {} }
+        compose.waitForIdle()
+        compose.onNodeWithText("Material You").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("main window closes", substring = true).assertExists()
+    }
 }

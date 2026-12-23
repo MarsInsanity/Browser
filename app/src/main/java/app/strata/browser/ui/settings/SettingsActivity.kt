@@ -358,9 +358,10 @@ private fun General(app: StrataApp, s: AppSettings, session: SessionState, set: 
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { confirm = null },
                     title = { Text("Use the ${choice.label} icon?") },
-                    text = { Text("Your launcher swaps the icon in a few seconds. Some launchers move it to the end of your home screen, so you may need to put it back where it was.") },
+                    text = { Text("Strata's main window closes: open it again from the new icon, your tabs are kept. Your launcher swaps the icon in a few seconds. Some launchers move it to the end of your home screen, so you may need to put it back where it was.") },
                     confirmButton = {
                         androidx.compose.material3.TextButton(onClick = {
+                            app.store.flush()
                             icons.set(context, choice)
                             icon = icons.current(context)
                             confirm = null
