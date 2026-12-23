@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -210,7 +212,7 @@ private fun CompactToolbar(c: WindowController, swipe: TabSwipe, sheet: TabSheet
                 if (s?.canGoForward == true) ChromeButton(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", { c.forward() }, size = 44.dp)
             }
             Spacer(Modifier.width(10.dp))
-            val progress = if (s?.loading == true) (s.progress / 100f).coerceAtLeast(0.04f) else 0f
+            val progress by animateFloatAsState(if (s?.loading == true) (s.progress / 100f).coerceAtLeast(0.04f) else 0f, if (s?.loading == true) tween(180) else snap(), label = "progress")
             Box(
                 Modifier
                     .weight(1f)
@@ -250,7 +252,7 @@ private fun CompactToolbar(c: WindowController, swipe: TabSwipe, sheet: TabSheet
                     }
                     .browserClickable({ c.editAddress() }, onContextMenu = { c.newTab() }, menuLabel = "New Tab"),
             ) {
-                if (progress > 0f) Box(Modifier.fillMaxSize().fillMaxWidth(progress).background(colors.accent.copy(alpha = colors.loadingFill)))
+                if (progress > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(colors.accent.copy(alpha = colors.loadingFill)))
                 // The neighbouring tab's address slides in alongside, as the page does.
                 swipe.target?.let { next ->
                     Row(

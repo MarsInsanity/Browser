@@ -617,6 +617,24 @@ class SidebarGestureTest {
     }
 
     @Test
+    fun theAddressFieldFillsAsThePageLoads() {
+        val c = window("Slow page")
+        checkLoadingFill(c) { bounds("Address") }
+    }
+
+    @Test
+    fun theCompactAddressBarFillsAsThePageLoads() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        val c = window("Slow page")
+        // The capsule runs from its Page actions button (8dp in) to Reload (8dp from its end).
+        checkLoadingFill(c) {
+            val more = bounds("Page actions")
+            val reload = compose.onAllNodesWithContentDescription("Reload").fetchSemanticsNodes().ifEmpty { compose.onAllNodesWithContentDescription("Stop").fetchSemanticsNodes() }.first().boundsInRoot
+            Rect(more.left - 8f, more.center.y - 25f, reload.right + 8f, more.center.y + 25f)
+        }
+    }
+
+    @Test
     fun dragsFollowThePointerInARightToLeftLanguage() {
         val c = window("Left page", "Right page")
         app.store.createSplit(listOf(tab("Left page").id, tab("Right page").id))

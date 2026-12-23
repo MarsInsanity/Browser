@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -246,7 +247,8 @@ fun AddressField(c: WindowController, modifier: Modifier = Modifier) {
     val m = LocalMetrics.current
     val s = app.strata.browser.ui.focusedSessionState(c)
     val url = s?.url.orEmpty()
-    val progress by animateFloatAsState(if (s?.loading == true) (s.progress / 100f).coerceAtLeast(0.04f) else 0f, tween(180), label = "progress")
+    // Sweeps along as the page loads and goes when it has, without sweeping back.
+    val progress by animateFloatAsState(if (s?.loading == true) (s.progress / 100f).coerceAtLeast(0.04f) else 0f, if (s?.loading == true) tween(180) else snap(), label = "progress")
     val (hover, hovered) = rememberHover()
     val shape = RoundedCornerShape(m.rowCorner)
     var menu by remember { mutableStateOf(false) }
@@ -261,7 +263,10 @@ fun AddressField(c: WindowController, modifier: Modifier = Modifier) {
             .browserClickable({ c.editAddress() }, onContextMenu = { menu = true }, label = "Address"),
     ) {
         if (progress > 0f) {
-            Box(Modifier.matchParentSize().fillMaxWidth(progress).background(colors.accent.copy(alpha = colors.loadingFill)))
+            // In a box of its own: matchParentSize leaves the width no smaller choice.
+            Box(Modifier.matchParentSize()) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(colors.accent.copy(alpha = colors.loadingFill)))
+            }
         }
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
             val secure = Urls.isSecure(url)
