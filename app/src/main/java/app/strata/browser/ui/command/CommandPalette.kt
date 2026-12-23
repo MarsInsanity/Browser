@@ -463,7 +463,13 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
                                         Key.DirectionUp -> { selectedIndex = (selectedIndex - 1).coerceAtLeast(0); true }
                                         Key.N -> if (e.isCtrlPressed) { selectedIndex = (selectedIndex + 1).coerceAtMost(flat.lastIndex); true } else false
                                         Key.P -> if (e.isCtrlPressed) { selectedIndex = (selectedIndex - 1).coerceAtLeast(0); true } else false
-                                        Key.Tab, Key.DirectionRight, Key.MoveEnd -> if (completion != null) {
+                                        // Tab takes the completion, else moves through the rows: it never leaves the field.
+                                        Key.Tab -> {
+                                            if (completion != null && !e.isShiftPressed) field = TextFieldValue(completion, TextRange(completion.length))
+                                            else selectedIndex = (selectedIndex + if (e.isShiftPressed) -1 else 1).coerceIn(0, flat.lastIndex.coerceAtLeast(0))
+                                            true
+                                        }
+                                        Key.DirectionRight, Key.MoveEnd -> if (completion != null) {
                                             field = TextFieldValue(completion, TextRange(completion.length)); true
                                         } else false
                                         Key.Escape -> { if (completion != null) allowCompletion = false else c.palette = null; true }

@@ -6,8 +6,15 @@ import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.withKeyDown
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.strata.browser.data.HistoryItem
@@ -285,6 +292,27 @@ class KeysAndPaletteWindowTest {
         val opened = c.selectedTabId()!!
         assertTrue(opened != page)
         assertEquals(Urls.searchUrl("qj", c.searchTemplate()), app.store.current.tab(opened)!!.url)
+    }
+
+    @Test
+    fun tabMovesThroughThePalettesRows() {
+        open("https://one.test/", "Row one")
+        open("https://two.test/", "Row two")
+        open("https://three.test/", "Row three")
+        compose.runOnUiThread { c.paletteText = ""; c.palette = PaletteMode.EDIT }
+        compose.waitForIdle()
+        val rows = isSelected() and hasAnyAncestor(hasTestTag("palette-sheet"))
+        fun selected() = compose.onNode(rows).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.first()?.text
+        val first = selected()
+        field.performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Tab) }
+        compose.waitForIdle()
+        val second = selected()
+        assertTrue("$first, then $second", second != first)
+        field.assertIsFocused()
+        field.performKeyInput { withKeyDown(androidx.compose.ui.input.key.Key.ShiftLeft) { pressKey(androidx.compose.ui.input.key.Key.Tab) } }
+        compose.waitForIdle()
+        assertEquals(first, selected())
+        field.assertIsFocused()
     }
 
     @Test
