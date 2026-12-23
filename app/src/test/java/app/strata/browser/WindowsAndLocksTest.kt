@@ -1,7 +1,9 @@
 package app.strata.browser
 
 import android.app.ActivityManager
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -24,6 +26,7 @@ import app.strata.browser.ui.PeekState
 import app.strata.browser.ui.ReaderContent
 import app.strata.browser.ui.settings.Page
 import app.strata.browser.ui.settings.SettingsRoot
+import app.strata.browser.ui.theme.SystemPalette
 import app.strata.browser.util.AppIcons
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -237,5 +240,20 @@ class WindowsAndLocksTest {
         val other = Robolectric.buildActivity(BrowserActivity::class.java).create().start().resume()
         other.pause().stop().restart().start().newIntent(view("https://link.test/"))
         assertFalse(shadowOf(other.get()).isTaskMovedToBack)
+    }
+
+    @Test
+    fun aNewWallpaperOrLanguageDoesntRebuildTheWindows() {
+        val kept = ActivityInfo.CONFIG_ASSETS_PATHS or ActivityInfo.CONFIG_LOCALE or ActivityInfo.CONFIG_FONT_WEIGHT_ADJUSTMENT or
+            ActivityInfo.CONFIG_COLOR_MODE or ActivityInfo.CONFIG_GRAMMATICAL_GENDER
+        for (cls in BrowserActivity.WINDOW_SLOTS + BrowserActivity::class.java + CustomTabActivity::class.java) {
+            val info = app.packageManager.getActivityInfo(ComponentName(app, cls), 0)
+            assertEquals(cls.simpleName, kept, info.configChanges and kept)
+        }
+        // The window takes the new colors itself, without waiting to be opened again.
+        val main = Robolectric.buildActivity(BrowserActivity::class.java).create().get()
+        SystemPalette.set(SystemPalette.BASELINE, false)
+        main.onConfigurationChanged(main.resources.configuration)
+        assertTrue(SystemPalette.dynamic)
     }
 }

@@ -787,6 +787,8 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        // New Material You colors reach an open window here.
+        SystemPalette.refresh(this)
         updateWindowShape()
     }
 
