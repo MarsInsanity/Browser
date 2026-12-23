@@ -15,15 +15,20 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -66,6 +71,7 @@ import app.strata.browser.ui.components.absorbTaps
 import app.strata.browser.ui.components.browserClickable
 import app.strata.browser.ui.sidebar.MenuEntry
 import app.strata.browser.ui.theme.LocalSpaceColors
+import app.strata.browser.ui.theme.windowChromeInsets
 import app.strata.browser.util.Urls
 
 @Composable
@@ -293,8 +299,13 @@ fun ReaderOverlay(c: WindowController) {
     var size by remember { mutableStateOf(19) }
     var serif by remember { mutableStateOf(true) }
     val html = remember(content, size, serif, dark) { readerHtml(content.title, content.byline, content.site, content.html, size, serif, dark) }
+    // Its background fills the window; the toolbar and the article stay clear of the system bars, cutout and window handle.
+    val insets = windowChromeInsets(c.floatingWindow)
     app.strata.browser.ui.components.OverlayTransition(c.reader != null, c.compact, fromBottom = true) { _, sheet ->
-    Box(sheet.fillMaxSize().background(MaterialTheme.colorScheme.surface).semantics { paneTitle = "Reader" }) {
+    Box(
+        sheet.fillMaxSize().background(MaterialTheme.colorScheme.surface).semantics { paneTitle = "Reader" }
+            .padding(top = insets.top, bottom = insets.bottom).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+    ) {
         AndroidView(
             factory = { ctx ->
                 WebView(ctx).apply {
