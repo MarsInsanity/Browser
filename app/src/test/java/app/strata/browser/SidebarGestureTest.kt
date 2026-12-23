@@ -544,6 +544,40 @@ class SidebarGestureTest {
         assertEquals(at.top, top().top, 1f)
     }
 
+    @Test
+    fun swipingTowardsAPrivateTabFetchesNoIconForIt() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-port")
+        // Unit tests never fetch icons: allowed here, for addresses on this machine where nothing answers.
+        fun <T> field(name: String) = app.favicons.javaClass.getDeclaredField(name).apply { isAccessible = true }
+        field<Boolean>("offline").setBoolean(app.favicons, false)
+        @Suppress("UNCHECKED_CAST") val fetched = field<Set<String>>("fetchedHosts").get(app.favicons) as Set<String>
+        val c = window("Shown page")
+        app.store.openTab(c.currentSpace().id, "https://127.0.0.1:9/", TabKind.TEMP, title = "Normal neighbour", nextToOpener = false, atTop = false)
+        val space = app.privateSpace()
+        app.unlock(space)
+        val shown = app.store.openTab(space.id, "https://shown.test/", TabKind.TEMP, title = "Private page", nextToOpener = false, atTop = false)
+        app.store.openTab(space.id, "https://localhost:9/", TabKind.TEMP, title = "Private neighbour", nextToOpener = false, atTop = false)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        fun towardsTheNext(title: String) {
+            val capsule = bounds("Page actions").let { Offset(it.right + 150f, it.center.y) }
+            compose.onRoot().performTouchInput { down(capsule); repeat(5) { moveBy(Offset(-20f, 0f), delayMillis = 40) } }
+            compose.waitForIdle()
+            assertTrue(shown(title))
+            compose.onRoot().performTouchInput { repeat(5) { moveBy(Offset(19f, 0f), delayMillis = 60) }; up() }
+            compose.waitForIdle()
+        }
+        towardsTheNext("Normal neighbour")
+        compose.waitUntil(5_000) { "127.0.0.1" in fetched }
+        compose.runOnUiThread { c.switchSpace(space.id); c.select(shown.id) }
+        compose.waitForIdle()
+        towardsTheNext("Private neighbour")
+        // The lookups run one after another: a later one having finished, the private one has too.
+        app.favicons.ensureLoaded("https://127.0.0.2:9/", allowNetwork = true)
+        compose.waitUntil(5_000) { "127.0.0.2" in fetched }
+        assertFalse("$fetched", "localhost" in fetched)
+    }
+
     // ---- The address field and direction -----------------------------------------------------
 
     private fun pixels(points: List<Offset>): List<Int> {

@@ -162,7 +162,7 @@ fun NeighbourPage(c: WindowController, tab: Tab, modifier: Modifier) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Favicon(tab.url, c.engine.peekSession(tab.id)?.favicon, 48.dp, colors.accent, fetch = true)
+                Favicon(tab.url, c.engine.peekSession(tab.id)?.favicon, 48.dp, colors.accent, fetch = !c.currentSpace().isPrivate)
                 Spacer(Modifier.height(14.dp))
                 Text(tab.displayTitle, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 Text(Urls.displayHost(tab.url), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
