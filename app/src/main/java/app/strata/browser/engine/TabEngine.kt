@@ -234,13 +234,22 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         return hosts.values.lastOrNull { it.activityContext === context } ?: hosts.values.lastOrNull()
     }
 
-    /** On screen in a window, or about to be: a tab a window has selected, before it is drawn. */
+    /**
+     * On screen in a window, or about to be: a tab a window has selected, before it is drawn. Of a split,
+     * a narrow window draws only the focused card (PageArea).
+     */
     private fun isShown(s: TabSession): Boolean {
         if (s.hostWindowId != null || peekSpaces.containsKey(s.tabId)) return true
         val st = app.store.current
         return st.windows.any { w ->
-            val selected = w.selectedTabs[w.spaceId]
-            w.id in hosts && selected != null && (selected == s.tabId || st.split(st.tab(selected)?.splitGroupId)?.tabIds?.contains(s.tabId) == true)
+            val host = hosts[w.id] ?: return@any false
+            val selected = w.selectedTabs[w.spaceId] ?: return@any false
+            val split = st.split(st.tab(selected)?.splitGroupId)
+            when {
+                split == null -> selected == s.tabId
+                host.isCompact -> (split.focusedTabId?.takeIf { it in split.tabIds } ?: selected) == s.tabId
+                else -> selected == s.tabId || s.tabId in split.tabIds
+            }
         }
     }
 
@@ -1418,6 +1427,12 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         main.postDelayed(watch, UPGRADE_WAIT_MS)
     }
 
+    /** The user goes elsewhere while an upgraded address is still waited for: nothing asks about it any more. */
+    private fun giveUpOpening(s: TabSession) {
+        s.upgradedFrom = null
+        stopUpgradeWatch(s)
+    }
+
     /** The upgraded address answered without opening a page yet (a redirect, a sign-in, a 204). */
     private fun stopUpgradeWatch(s: TabSession) {
         s.upgradeWatch?.let { main.removeCallbacks(it) }
@@ -1512,7 +1527,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     private fun step(s: TabSession, wv: WebView, direction: Int) {
         val steps = historySteps(s, wv, direction)
         if (steps == 0) return
-        s.upgradedFrom = null // an address still waited for is given up (watchUpgrade)
+        giveUpOpening(s)
         val list = wv.copyBackForwardList()
         prepareIdentity(s, wv, runCatching { list.getItemAtIndex(list.currentIndex + steps)?.url }.getOrNull())
         when (steps) {
@@ -1566,6 +1581,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      */
     private fun reloadDocument(s: TabSession, wv: WebView) {
         val u = wv.url ?: s.url
+        stopUpgradeWatch(s) // (reloading the address it waits for starts it again)
         prepareIdentity(s, wv, u)
         s.levelCache = levelFor(s.tabId, u)
         prepareScriptlets(s, u)
@@ -1586,6 +1602,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     fun goToHistoryIndex(tabId: String, index: Int) {
         val wv = sessions[tabId]?.webView ?: return
         val list = wv.copyBackForwardList()
+        giveUpOpening(session(tabId))
         runCatching { list.getItemAtIndex(index)?.url }.getOrNull()?.let {
             prepareScriptlets(session(tabId), it)
             prepareIdentity(session(tabId), wv, it)

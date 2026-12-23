@@ -100,6 +100,8 @@ Version = `0.1.<run number>`.
   140 ms. Resizing WebView every frame stalled heavy pages so a drag showed only its start and end.
 - `AndroidView(update = …)` re-runs whenever snapshot state read inside it changes. `PageSlot` reads only
   `hostWindowId` and `error` on purpose; `TabEngine.attach` runs under `Snapshot.withoutReadObservation`.
+  It runs again when a notice comes or goes, while the session has the mode and identity of the site that was asked
+  for, not of the page underneath: anything in `attachInternal` that can reload is only for a page that moved.
   A crashed page is never recreated automatically more than once a minute (`onRenderProcessGone`).
 - A layer over the page that scrolls or takes pointer input keeps trackpad swipes and mouse buttons from the page
   view under it: `ErrorOverlay` scrolls only when it doesn't fit.

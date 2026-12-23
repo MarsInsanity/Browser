@@ -621,6 +621,26 @@ class NavigationTest {
         close(host, fresh, tab)
     }
 
+    @Test
+    fun leavingALinkThatDoesntAnswerIsNotInterruptedByItsQuestion() {
+        val host = TestHost("left-window").also { app.engine.registerHost(it) }
+        // Each way out of a link nobody answers, to a page that takes longer than what is left of the 8 s.
+        val ways = listOf<(Tab) -> Unit>({ app.engine.goBack(it.id) }, { app.engine.goToHistoryIndex(it.id, 0) }, { app.engine.reload(it.id) })
+        for (leave in ways) {
+            val tab = open(host, "https://a.example/")
+            val wv = page(tab)
+            wv.opens("https://b.example/")
+            wv.client.shouldOverrideUrlLoading(wv, request("http://slow.example/"))
+            wv.client.shouldInterceptRequest(wv, request("https://slow.example/"))
+            ShadowLooper.idleMainLooper(6, TimeUnit.SECONDS)
+            leave(tab)
+            ShadowLooper.idleMainLooper(6, TimeUnit.SECONDS)
+            assertNull(session(tab).error)
+            app.engine.close(tab.id)
+        }
+        close(host)
+    }
+
     /** A page of a site shown as mobile, and a link from it to an http:// site shown as desktop. */
     private fun betweenChoices(id: String, then: (Tab, BrowserWebView, () -> Unit) -> Unit) {
         val host = TestHost(id).also { app.engine.registerHost(it) }

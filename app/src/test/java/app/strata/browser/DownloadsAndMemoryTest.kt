@@ -219,7 +219,48 @@ class DownloadsAndMemoryTest {
         app.engine.unregisterHost(host)
     }
 
+    @Test
+    fun theSplitTabANarrowWindowDoesntShowIsHiddenToo() {
+        var narrow = false
+        val host = object : TestHost("narrow-split") { override val isCompact get() = narrow }.also { app.engine.registerHost(it) }
+        val tabs = listOf(open("https://a.example/"), open("https://bank.example/"))
+        val group = app.store.createSplit(tabs.map { it.id })!!
+        WindowController(app, host.windowId).select(tabs[0].id)
+        app.store.focusInSplit(group.id, tabs[0].id)
+        val frame = show(tabs[1], host)
+        app.engine.detach(tabs[1].id, frame)
+        val wv = view(tabs[1])
+        fun asks() = result(JsResult::class.java).also { shadowOf(wv).webChromeClient.onJsConfirm(wv, "https://bank.example/", "Stay?", it) }
+        // Side by side both are on screen, or about to be.
+        assertFalse(shadowOf(asks()).wasCancelled())
+        app.engine.session(tabs[1].id).prompt = null
+        // A narrow window shows one of them: nobody can answer the other's question.
+        narrow = true
+        assertTrue(shadowOf(asks()).wasCancelled())
+        assertNull(app.engine.session(tabs[1].id).prompt)
+        tabs.forEach { app.engine.close(it.id) }
+        app.engine.unregisterHost(host)
+    }
+
     // ---- Memory ---------------------------------------------------------------------------
+
+    @Test
+    fun comingBackToASplitKeepsBothItsPagesWhenMemoryIsShort() {
+        app.settings.update { it.copy(maxLiveTabs = 12) }
+        val host = window("short-split")
+        val c = WindowController(app, host.windowId)
+        val tabs = (1..3).map { open("https://s$it.example/") }
+        app.store.createSplit(tabs.take(2).map { it.id })
+        c.select(tabs[2].id)
+        tabs.forEach { app.engine.detach(it.id, show(it, host)) }
+        val second = view(tabs[1])
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { lowMemory = true })
+        c.select(tabs[0].id)
+        show(tabs[0], host) // the other card is drawn a moment later
+        assertTrue("it isn't loaded anew", app.engine.session(tabs[1].id).webView === second)
+        tabs.forEach { app.engine.close(it.id) }
+        app.engine.unregisterHost(host)
+    }
 
     @Test
     fun aHiddenTabWhoseProcessAndroidTookBackJustLoadsAgain() {
