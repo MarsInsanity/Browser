@@ -87,6 +87,8 @@ interface WindowHost {
     fun print(session: TabSession) {}
     /** An in-app browser view (Custom Tab) in another app's task. */
     val isCustomTab: Boolean get() = false
+    /** A key the page didn't use. Returns true when it is one of the window's shortcuts, which the page got first. */
+    fun onKeyUnusedByPage(session: TabSession, event: android.view.KeyEvent): Boolean = false
     /** A page closed itself (window.close). Returns false when the window doesn't handle it. */
     fun onPageClosedItself(tabId: String): Boolean = false
     /** A container that stays attached to the window but is never drawn or touched (background playback). */
@@ -1778,6 +1780,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     // ---- WebViewClient ------------------------------------------------------------------
 
     private inner class Client(private val s: TabSession) : WebViewClient() {
+        override fun onUnhandledKeyEvent(view: WebView, event: android.view.KeyEvent) {
+            if (hostFor(s)?.onKeyUnusedByPage(s, event) != true) super.onUnhandledKeyEvent(view, event)
+        }
+
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url.toString()
             val scheme = request.url.scheme?.lowercase()

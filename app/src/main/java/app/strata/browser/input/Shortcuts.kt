@@ -32,6 +32,20 @@ object Shortcuts {
      */
     private val whileLocked = setOf("New Window", "Private Browsing", "Previous Space", "Next Space", "Settings")
 
+    /**
+     * Keys a page never gets first: tabs, windows, the address, Spaces, Split View and zoom. WebView zooms
+     * on Ctrl +, - and 0 by itself, and moves the focus out of the page for arrows the page doesn't use, so
+     * those can't wait for it either. Every other shortcut is the page's first, as in Chrome: Ctrl+S saves
+     * in a web editor, and hides the sidebar where the page has no use for it.
+     */
+    private val browserKeys = setOf(
+        KeyEvent.KEYCODE_T, KeyEvent.KEYCODE_N, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_L,
+        KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN,
+        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+        KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_NUMPAD_ADD,
+        KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT, KeyEvent.KEYCODE_0,
+    )
+
     internal val bindings = listOf(
         Binding("New Tab", KeyEvent.KEYCODE_T) { it.newTab() },
         Binding("New Window", KeyEvent.KEYCODE_N) { it.newWindow() },
@@ -98,7 +112,8 @@ object Shortcuts {
         Binding("Open Peek as Tab", KeyEvent.KEYCODE_O, active = { it.peek != null }) { it.promotePeek() },
     )
 
-    fun handle(c: WindowController, e: KeyEvent): Boolean {
+    /** [pageFirst]: a page with the keyboard gets the shortcuts that aren't [browserKeys] first (false once it passed on one). */
+    fun handle(c: WindowController, e: KeyEvent, pageFirst: Boolean = true): Boolean {
         if (e.action != KeyEvent.ACTION_DOWN) return false
         // The Mozilla sign-in sheet is modal: keys go to its page (Escape closes it), not to the tabs behind it.
         if (c.syncDialog) return e.keyCode == KeyEvent.KEYCODE_ESCAPE && c.handleBack()
@@ -117,7 +132,11 @@ object Shortcuts {
             if (alt && !ctrl && !types) { c.selectSpaceIndex(n); return true }
         }
         when (e.keyCode) {
-            KeyEvent.KEYCODE_F5 -> { if (!locked) c.reload(bypass = ctrl); return true }
+            KeyEvent.KEYCODE_F5 -> {
+                if (!locked && pageFirst && c.giveToPage(e)) return false
+                if (!locked) c.reload(bypass = ctrl)
+                return true
+            }
             KeyEvent.KEYCODE_F12 -> { if (!locked) c.toggleDevTools(); return true }
             KeyEvent.KEYCODE_ESCAPE -> {
                 c.fullscreenSession()?.let { c.exitFullscreen(it); return true }
@@ -135,6 +154,7 @@ object Shortcuts {
         val match = bindings.firstOrNull { it.key == e.keyCode && it.ctrl == ctrl && it.shift == shift && it.alt == alt } ?: return false
         if (locked && match.label !in whileLocked) return true
         if (!match.active(c)) return false
+        if (pageFirst && match.key !in browserKeys && c.giveToPage(e)) return false
         match.run(c)
         return true
     }

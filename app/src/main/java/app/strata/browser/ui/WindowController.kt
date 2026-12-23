@@ -574,6 +574,29 @@ class WindowController(val app: StrataApp, val windowId: String) {
     /** Whether a page has the keyboard (tests stand in for it, as for [requestPageFocus]). */
     internal var pageHasKeyboard: (android.view.View) -> Boolean = { it.hasFocus() }
 
+    /** Shortcuts the page got first, by time and key: one it didn't use comes back, once ([takeBack]). */
+    private val givenToPage = ArrayDeque<Pair<Long, Int>>()
+
+    /** Whether a website has the keyboard with nothing over it, so [e] is its own before it is a shortcut. */
+    fun giveToPage(e: android.view.KeyEvent): Boolean {
+        if (activity == null || palette != null || reader != null || studioSpaceId != null || windowsDialog) return false
+        val s = pageForKeys() ?: return false
+        // A page with a dialog up answers no keys until it is closed.
+        if (!Urls.isHttp(s.url) || s.error != null || s.prompt != null) return false
+        val v = s.webView ?: return false
+        if (!v.isAttachedToWindow || !pageHasKeyboard(v)) return false
+        givenToPage.addLast(e.eventTime to e.keyCode)
+        if (givenToPage.size > 16) givenToPage.removeFirst()
+        return true
+    }
+
+    /** The page didn't use [e]: true when it was given to it as a shortcut (only the first time, so none runs twice). */
+    fun takeBack(e: android.view.KeyEvent): Boolean =
+        e.action == android.view.KeyEvent.ACTION_DOWN && givenToPage.remove(e.eventTime to e.keyCode)
+
+    /** The page keys go to: an open Peek's, else the focused tab's. */
+    fun pageForKeys(): TabSession? = peek?.session ?: focusedSession()
+
     private fun focusView(v: android.view.View) {
         v.post { if (v.isAttachedToWindow) requestPageFocus(v) }
     }

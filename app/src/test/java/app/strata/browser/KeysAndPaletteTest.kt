@@ -16,6 +16,7 @@ import app.strata.browser.model.Space
 import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
 import app.strata.browser.ui.OpenIn
+import app.strata.browser.ui.PaletteMode
 import app.strata.browser.ui.ReaderContent
 import app.strata.browser.ui.WindowController
 import app.strata.browser.ui.command.PaletteItem
@@ -245,6 +246,39 @@ class KeysAndPaletteWindowTest {
 
     private fun stroke(code: Int, shift: Boolean = false) =
         arrayOf(key(code, shift = shift), key(code, shift = shift, action = KeyEvent.ACTION_UP))
+
+    @Test
+    fun aWebsiteGetsItsOwnShortcutsFirst() {
+        val page = open("https://editor.test/", "Editor")
+        val wv = app.engine.peekSession(page)!!.webView!!
+        // Robolectric's WebView never takes focus: stand in for it.
+        c.pageHasKeyboard = { it === wv }
+        fun sidebar() = app.store.current.window(c.windowId)!!.sidebarVisible
+        assertTrue(sidebar())
+        val save = key(KeyEvent.KEYCODE_S, ctrl = true)
+        compose.runOnUiThread { assertFalse("the page is asked first", Shortcuts.handle(c, save)) }
+        assertTrue(sidebar())
+        // The page didn't use it: the browser's shortcut runs, once.
+        compose.runOnUiThread { wv.webViewClient.onUnhandledKeyEvent(wv, save) }
+        compose.waitForIdle()
+        assertFalse(sidebar())
+        compose.runOnUiThread { wv.webViewClient.onUnhandledKeyEvent(wv, save) }
+        compose.waitForIdle()
+        assertFalse("not twice for one press", sidebar())
+        // A key that never went through the browser first isn't a shortcut either.
+        compose.runOnUiThread { wv.webViewClient.onUnhandledKeyEvent(wv, key(KeyEvent.KEYCODE_S, ctrl = true)) }
+        compose.waitForIdle()
+        assertFalse(sidebar())
+
+        // The browser's own keys never wait for the page.
+        for (e in listOf(key(KeyEvent.KEYCODE_EQUALS, ctrl = true), key(KeyEvent.KEYCODE_1, ctrl = true), key(KeyEvent.KEYCODE_TAB, ctrl = true), key(KeyEvent.KEYCODE_L, ctrl = true))) {
+            compose.runOnUiThread { assertTrue("$e", Shortcuts.handle(c, e)) }
+        }
+        assertEquals(PaletteMode.EDIT, c.palette)
+        // With the palette over the page, the keys are the browser's again.
+        compose.runOnUiThread { c.select(page); assertTrue(Shortcuts.handle(c, key(KeyEvent.KEYCODE_S, ctrl = true))) }
+        assertTrue(sidebar())
+    }
 
     @Test
     fun aPeekOrReaderDoesntStayOverAnotherPage() {
