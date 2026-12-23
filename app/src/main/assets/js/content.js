@@ -941,11 +941,11 @@
     const meta = document.querySelector('meta[name="theme-color"]:not([media]), meta[name="theme-color"]');
     let best = null, bestSize = -1;
     for (const l of document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"], link[rel="shortcut icon"]')) {
-      if (!l.href) continue;
+      // Android can't draw an SVG: the next best icon, or the one WebView reports.
+      if (!l.href || l.type === 'image/svg+xml' || /\.svg([?#]|$)/i.test(l.href)) continue;
       let size = l.rel.includes('apple-touch') ? 180 : 16;
       const s = (l.getAttribute('sizes') || '').split(/\s+/)[0];
       if (s === 'any') size = 512; else if (/^\d+x\d+$/i.test(s)) size = parseInt(s, 10);
-      if (l.type === 'image/svg+xml') size = Math.max(size, 256);
       if (size > bestSize && size <= 512) { best = l.href; bestSize = size; }
     }
     const desc = document.querySelector('meta[name="description"], meta[property="og:description"]');
