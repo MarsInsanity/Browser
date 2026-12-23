@@ -1343,6 +1343,26 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         wv.loadUrl(target, if (referrer == null) extraHeaders() else extraHeaders() + ("Referer" to referrer))
     }
 
+    /**
+     * The identity and Desktop/Mobile choice of [url]'s site, before a navigation that never passes
+     * through [load] or shouldOverrideUrlLoading (Back, Forward, a reload): without this, a site
+     * would be asked for with whatever the page before it needed.
+     */
+    private fun prepareIdentity(s: TabSession, wv: WebView, url: String?) {
+        if (url == null || !Urls.isHttp(url)) return
+        val host = hostFor(s)
+        val desktop = desktopFor(s, host, url)
+        val native = wantsNativeIdentity(s, url)
+        val compat = wantsCompatIdentity(s, url)
+        // A phone's or a tablet's, when not desktop: a page the user typed into kept the one from before a resize.
+        val phone = if (desktop || host == null) s.phoneIdentity else host.isPhoneSized
+        if (desktop == s.desktop && native == s.nativeIdentity && compat == s.compatIdentity && phone == s.phoneIdentity) return
+        s.desktop = desktop
+        s.nativeIdentity = native
+        s.compatIdentity = compat
+        applyIdentity(wv, s, host)
+    }
+
     /** The address without its tracking parameters, when the lists remove some and stripping is on. */
     private fun strippedUrl(verdict: String?): String? =
         if (verdict != null && verdict.startsWith("W") && app.settings.current.stripTrackingParams) verdict.substring(1) else null
@@ -1382,14 +1402,18 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         val wv = sessions[tabId]?.webView ?: return
         val list = wv.copyBackForwardList()
         prepareHistory(session(tabId), list, (list.currentIndex - 1 downTo maxOf(0, list.currentIndex - HISTORY_STEP_ENTRIES)))
-        if (wv.canGoBack()) wv.goBack()
+        if (!wv.canGoBack()) return
+        prepareIdentity(session(tabId), wv, runCatching { list.getItemAtIndex(list.currentIndex - 1)?.url }.getOrNull())
+        wv.goBack()
     }
 
     fun goForward(tabId: String) {
         val wv = sessions[tabId]?.webView ?: return
         val list = wv.copyBackForwardList()
         prepareHistory(session(tabId), list, (list.currentIndex + 1..minOf(list.size - 1, list.currentIndex + HISTORY_STEP_ENTRIES)))
-        if (wv.canGoForward()) wv.goForward()
+        if (!wv.canGoForward()) return
+        prepareIdentity(session(tabId), wv, runCatching { list.getItemAtIndex(list.currentIndex + 1)?.url }.getOrNull())
+        wv.goForward()
     }
 
     fun reload(tabId: String, bypassCache: Boolean = false) {
@@ -1413,6 +1437,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
      */
     private fun reloadDocument(s: TabSession, wv: WebView) {
         val u = wv.url ?: s.url
+        prepareIdentity(s, wv, u)
         s.levelCache = levelFor(s.tabId, u)
         prepareScriptlets(s, u)
         wv.reload()
@@ -1432,7 +1457,10 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     fun goToHistoryIndex(tabId: String, index: Int) {
         val wv = sessions[tabId]?.webView ?: return
         val list = wv.copyBackForwardList()
-        runCatching { list.getItemAtIndex(index)?.url }.getOrNull()?.let { prepareScriptlets(session(tabId), it) }
+        runCatching { list.getItemAtIndex(index)?.url }.getOrNull()?.let {
+            prepareScriptlets(session(tabId), it)
+            prepareIdentity(session(tabId), wv, it)
+        }
         wv.goBackOrForward(index - list.currentIndex)
     }
 
