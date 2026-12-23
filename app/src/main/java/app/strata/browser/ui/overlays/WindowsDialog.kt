@@ -57,7 +57,7 @@ fun WindowsDialog(c: WindowController) {
                     items(open, key = { it.id }) { w ->
                         val current = w.id == c.windowId
                         WindowRow(
-                            state, w, if (current) "This window" else "Open",
+                            c, state, w, if (current) "This window" else "Open",
                             onOpen = { dismiss(); if (!current) c.activity?.switchToWindow(w.id) },
                             onClose = if (current) null else ({ c.activity?.closeWindow(w.id) }),
                         )
@@ -72,7 +72,7 @@ fun WindowsDialog(c: WindowController) {
                         items(closed, key = { it.id }) { w ->
                             val ago = DateUtils.getRelativeTimeSpanString(w.closedAt ?: 0, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
                             WindowRow(
-                                state, w, "Closed $ago",
+                                c, state, w, "Closed $ago",
                                 onOpen = { dismiss(); c.activity?.switchToWindow(w.id) },
                                 // The launcher opens the main window again, so it isn't forgotten.
                                 onClose = if (c.activity?.isMainWindow(w.id) == true) null else ({ c.store.removeWindow(w.id) }),
@@ -90,9 +90,13 @@ fun WindowsDialog(c: WindowController) {
 }
 
 @Composable
-private fun WindowRow(state: SessionState, w: WindowState, status: String, onOpen: () -> Unit, onClose: (() -> Unit)?) {
+private fun WindowRow(c: WindowController, state: SessionState, w: WindowState, status: String, onOpen: () -> Unit, onClose: (() -> Unit)?) {
     val space = state.space(w.spaceId)
-    val title = w.selectedTabs[w.spaceId]?.let { state.tab(it)?.displayTitle }?.takeIf { it.isNotBlank() } ?: "Start Page"
+    val title = when {
+        !c.hidesPagesOf(space, state) -> w.selectedTabs[w.spaceId]?.let { state.tab(it)?.displayTitle }?.takeIf { it.isNotBlank() } ?: "Start Page"
+        space?.isPrivate == true -> "Private window"
+        else -> "Locked window"
+    }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onOpen)
             .padding(horizontal = 14.dp, vertical = 10.dp),

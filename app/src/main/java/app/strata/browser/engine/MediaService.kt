@@ -171,11 +171,14 @@ class MediaService : Service() {
 
     private fun buildNotification(s: TabSession?, playing: Boolean): Notification {
         // Private browsing leaves no trace: nothing of the page on the lock screen, in the shade or
-        // in the session metadata that cars, headphones and watches read.
-        val private = s != null && (application as StrataApp).engine.isPrivate(s.tabId)
-        val title = if (private) "Private tab" else s?.let { it.media.title.ifBlank { it.title.ifBlank { Urls.displayHost(it.url) } } } ?: "Strata"
-        val host = if (private) "" else s?.let { Urls.displayHost(it.url) } ?: ""
-        val art = if (private) null else s?.favicon
+        // in the session metadata that cars, headphones and watches read. Nor of a Space with a lock,
+        // which is locked whenever Strata isn't in front (as its windows are left out of Recents).
+        val engine = (application as StrataApp).engine
+        val private = s != null && engine.isPrivate(s.tabId)
+        val hidden = private || (s != null && engine.hasLock(s.tabId))
+        val title = if (private) "Private tab" else if (hidden) "Locked tab" else s?.let { it.media.title.ifBlank { it.title.ifBlank { Urls.displayHost(it.url) } } } ?: "Strata"
+        val host = if (hidden) "" else s?.let { Urls.displayHost(it.url) } ?: ""
+        val art = if (hidden) null else s?.favicon
         session?.setMetadata(
             MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)

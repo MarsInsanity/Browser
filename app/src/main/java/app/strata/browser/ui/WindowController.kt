@@ -1286,6 +1286,13 @@ class WindowController(val app: StrataApp, val windowId: String) {
 
     fun isPrivate(): Boolean = currentSpace().isPrivate
 
+    /**
+     * Whether this window must not name [space]'s pages (media bars, All Windows): a locked Space's, or
+     * private ones seen from outside private browsing.
+     */
+    fun hidesPagesOf(space: Space?, s: SessionState = store.current): Boolean =
+        space != null && (app.isLocked(space, s) || (space.isPrivate && !currentSpace(s).isPrivate))
+
     fun togglePrivate(openStartPage: Boolean = true) {
         val w = window()
         if (isPrivate()) {

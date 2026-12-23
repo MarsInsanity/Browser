@@ -11,14 +11,19 @@ import androidx.activity.ComponentActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.engine.MediaService
+import app.strata.browser.engine.MediaState
 import app.strata.browser.model.Space
 import app.strata.browser.model.Tab
 import app.strata.browser.model.TabKind
@@ -287,5 +292,84 @@ class WindowsAndLocksTest {
         // The page left fullscreen: Back on the lock screen isn't spent on something nobody sees.
         assertTrue(exited)
         assertNull(s.fullscreenView)
+    }
+
+    @Test
+    fun mediaBarsDontNamePrivateOrLockedTabs() {
+        app.settings.update { it.copy(lockPrivate = true) }
+        val private = app.privateSpace()
+        app.unlock(private)
+        val film = app.store.openTab(private.id, "https://films.test/1", TabKind.TEMP, title = "Secret film")
+        app.engine.session(film.id).media = MediaState(has = true, playing = true, muted = false, title = "Secret film, part 1")
+        app.engine.nowPlaying = listOf(film.id)
+        val c = WindowController(app, "media-lock")
+        c.switchSpace(home().id)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        // From another Space: that something plays, and its controls, but not what.
+        compose.onNodeWithText("Private tab").assertExists()
+        compose.onAllNodesWithText("Secret film", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithContentDescription("Secret film", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("films.test", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithContentDescription("Pause").assertCountEquals(1)
+        // In private browsing, unlocked, it is all there.
+        compose.runOnUiThread { c.switchSpace(private.id) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Secret film, part 1").assertExists()
+        // The same for a locked Space's tab.
+        val vault = lockedSpace()
+        val talk = app.store.openTab(vault.id, "https://talks.test/1", TabKind.TEMP, title = "Secret talk")
+        compose.runOnUiThread {
+            app.engine.nowPlaying = listOf(talk.id)
+            c.switchSpace(home().id)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Locked tab").assertExists()
+        compose.onAllNodesWithText("Secret talk", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun theMediaNotificationDoesntNameALockedSpacesTab() {
+        val space = lockedSpace()
+        app.unlock(space)
+        val tab = app.store.openTab(space.id, "https://talks.test/1", TabKind.TEMP, title = "Secret talk")
+        val main = Robolectric.buildActivity(BrowserActivity::class.java).create().get()
+        app.engine.attach(tab.id, android.widget.FrameLayout(app), main)
+        app.engine.session(tab.id).media = MediaState(has = true, playing = true, muted = false, title = "Secret talk")
+        val service = Robolectric.buildService(MediaService::class.java).create().startCommand(0, 1)
+        val extras = shadowOf(service.get()).lastForegroundNotification.extras
+        assertEquals("Locked tab", extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
+        assertEquals("", extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty())
+        service.destroy()
+    }
+
+    @Test
+    fun allWindowsDoesntNameThePagesOfLockedAndPrivateWindows() {
+        val vault = lockedSpace()
+        val private = app.privateSpace()
+        fun window(id: String, space: Space, title: String) {
+            val tab = app.store.openTab(space.id, "https://$id.test/", TabKind.TEMP, title = title)
+            app.store.ensureWindow(id, space.id)
+            app.store.updateWindow(id) { it.copy(selectedTabs = mapOf(space.id to tab.id)) }
+        }
+        window("w-vault", vault, "Secret page")
+        window("w-private", private, "Private page")
+        val c = WindowController(app, "windows-list")
+        c.switchSpace(home().id)
+        c.windowsDialog = true
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Secret page").assertCountEquals(0)
+        compose.onAllNodesWithText("Private page").assertCountEquals(0)
+        compose.onNodeWithText("Locked window").assertExists()
+        compose.onNodeWithText("Private window").assertExists()
+        // Unlocked, the Space's window says what it shows; private windows only from private browsing.
+        compose.runOnUiThread { app.unlock(vault) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Secret page").assertExists()
+        compose.onAllNodesWithText("Private page").assertCountEquals(0)
+        compose.runOnUiThread { c.switchSpace(private.id) }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Private page").assertCountEquals(2) // in the sidebar and in the list
     }
 }
