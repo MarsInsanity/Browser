@@ -645,7 +645,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     downloadBlob(from, url, contentDisposition, mimetype)
                 } else {
                     val sp = spaceOf(s.tabId)
-                    app.downloads.start(url, userAgent, contentDisposition, mimetype, cookies, from.url, sp?.storageId, from.tabId)
+                    app.downloads.start(url, userAgent, contentDisposition, mimetype, cookies, from.url, sp?.storageId, from.tabId, bridgeOf(from.webView)?.downloadNameFor(url))
                 }
             }
             // Automatic downloads: a page's first download goes through, and so do tapped ones; a page

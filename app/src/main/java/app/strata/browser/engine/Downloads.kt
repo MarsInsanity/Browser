@@ -60,14 +60,18 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         referer: String?,
         storageId: String?,
         tabId: String? = null,
+        /** The name the page's link gives the file (<a download="…">); the server's own name goes first. */
+        suggestedName: String? = null,
     ): Long? {
         if (url.startsWith("data:")) {
-            io.execute { runCatching { saveDataUrl(url, contentDisposition, mimeType, tabId, storageId) }.onFailure { toast("Couldn't save this file", Toast.LENGTH_SHORT) } }
+            io.execute { runCatching { saveDataUrl(url, suggestedName, mimeType, tabId, storageId) }.onFailure { toast("Couldn't save this file", Toast.LENGTH_SHORT) } }
             return null
         }
         if (!url.startsWith("http")) return null
         val given = specific(mimeType)
-        val name = URLUtil.guessFileName(url, contentDisposition, given ?: typeOfExtension(MimeTypeMap.getFileExtensionFromUrl(url)).takeIf { !namesFile(contentDisposition) })
+        val named = namesFile(contentDisposition)
+        val name = if (suggestedName != null && !named) withExtension(suggestedName, given)
+        else URLUtil.guessFileName(url, contentDisposition, given ?: typeOfExtension(MimeTypeMap.getFileExtensionFromUrl(url)).takeIf { !named })
         val mime = given ?: typeFor(null, name)
         return try {
             val req = DownloadManager.Request(Uri.parse(url)).apply {
@@ -122,13 +126,12 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
         android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(context, text, length).show() }
     }
 
-    private fun saveDataUrl(url: String, contentDisposition: String?, mimeType: String?, tabId: String?, storageId: String?) {
+    private fun saveDataUrl(url: String, suggestedName: String?, mimeType: String?, tabId: String?, storageId: String?) {
         val header = url.substringBefore(',')
         val payload = url.substringAfter(',')
         val mime = header.removePrefix("data:").substringBefore(';').ifBlank { mimeType ?: "application/octet-stream" }
         val bytes = if (header.endsWith(";base64")) Base64.decode(Uri.decode(payload), Base64.DEFAULT) else Uri.decode(payload).toByteArray()
-        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
-        val name = URLUtil.guessFileName("download.$ext", contentDisposition, mime)
+        val name = suggestedName?.let { withExtension(it, mime) } ?: "download.${MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"}"
         saveBytes(bytes, name, mime, tabId, storageId)
     }
 
@@ -206,6 +209,13 @@ class Downloads(private val context: Context, private val db: HistoryDb) {
 
         /** A file's type: what the server said, or what [name] says when the server didn't. */
         internal fun typeFor(mime: String?, name: String): String? = specific(mime) ?: typeOfExtension(name.substringAfterLast('.', "")) ?: mime
+
+        /** [name] with the ending [type] calls for, when it has none ("Invoice No. 5"). */
+        private fun withExtension(name: String, type: String?): String {
+            val ending = name.substringAfterLast('.', "")
+            if (Regex("[A-Za-z][A-Za-z0-9]{0,9}").matches(ending) || typeOfExtension(ending) != null) return name
+            return MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.let { "$name.$it" } ?: name
+        }
 
         /** The server names the file (Content-Disposition: attachment; filename="…"). */
         private fun namesFile(disposition: String?): Boolean = disposition != null && Regex("filename\\*?\\s*=", RegexOption.IGNORE_CASE).containsMatchIn(disposition)

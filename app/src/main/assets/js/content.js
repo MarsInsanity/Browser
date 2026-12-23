@@ -95,9 +95,16 @@
     const blobs = new Map();
     const remember = (a) => {
       try {
-        if (!a || !a.hasAttribute || !a.hasAttribute('download') || !/^(blob|data):/.test(a.href)) return;
-        names.set(a.href, String(a.download || '').slice(0, 200));
-        if (names.size > 50) names.delete(names.keys().next().value);
+        if (!a || !a.hasAttribute || !a.hasAttribute('download')) return;
+        const u = a.href, name = String(a.download || '').slice(0, 200);
+        if (/^blob:/.test(u)) {
+          names.set(u, name);
+          if (names.size > 50) names.delete(names.keys().next().value);
+        } else if (name && (/^data:/.test(u) || a.origin === location.origin)) {
+          // Told to the browser now; another site's link can't name the file. (A data: address can be
+          // megabytes long: its length and ends are enough. JsBridge.downloadNameFor does the same.)
+          B.downloadName(u.length > 500 ? u.length + u.slice(0, 250) + u.slice(-250) : u, name);
+        }
       } catch (e) {}
     };
     onUse.push(() => {
