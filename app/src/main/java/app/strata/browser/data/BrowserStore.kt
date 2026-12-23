@@ -130,6 +130,47 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
     /** The session for Settings > Export: nothing private, no windows, no other app's Custom Tab pages. */
     fun exportable(): SessionState = persistable(_state.value).let { s -> s.copy(windows = emptyList(), tabs = s.tabs.filter { !it.hidden }) }
 
+    /** What [importSession] added. */
+    data class Imported(val spaces: Int, val tabs: Int)
+
+    /**
+     * Adds what [imported] (an export) has and this session doesn't, by id: Spaces, their tabs, folders and Split
+     * Views. Nothing already here changes, and nothing private comes in.
+     */
+    fun importSession(imported: SessionState): Imported {
+        var added = Imported(0, 0)
+        update { cur ->
+            val spaces = imported.spaces.filter { !it.isPrivate && cur.space(it.id) == null }
+            val into = imported.spaces.filter { !it.isPrivate && cur.space(it.id)?.isPrivate != true }.map { it.id }.toSet()
+            val newFolders = imported.folders.filter { it.spaceId in into && cur.folder(it.id) == null }
+            val folders = cur.folders + newFolders
+            val tabs = imported.tabs.filter { it.spaceId in into && !it.hidden && cur.tab(it.id) == null }
+            val splits = imported.splits.filter { it.spaceId in into && cur.split(it.id) == null }
+                .mapNotNull { g -> g.retaining(tabs.filter { it.splitGroupId == g.id }.map { it.id }.toSet()) }
+            // Open tabs count as used now, in the order they were: last used when the file was made, they would go to
+            // the Archive at the next cleanup.
+            val now = System.currentTimeMillis()
+            val used = tabs.filter { it.kind == TabKind.TEMP }.sortedByDescending { it.lastActiveAt }.withIndex().associate { (i, t) -> t.id to now - i }
+            added = Imported(spaces.size, tabs.size)
+            cur.copy(
+                spaces = cur.spaces + spaces,
+                tabs = cur.tabs + tabs.map { t ->
+                    t.copy(
+                        lastActiveAt = used[t.id] ?: t.lastActiveAt,
+                        // In a folder that isn't here (or is in the other section), it would never be listed.
+                        folderId = t.folderId?.takeIf { id -> folders.any { it.id == id && it.spaceId == t.spaceId && it.saved == (t.kind == TabKind.SAVED) } },
+                        splitGroupId = t.splitGroupId?.takeIf { id -> splits.any { it.id == id } },
+                    )
+                },
+                folders = cur.folders + newFolders.map { f ->
+                    if (f.parentId == null || folders.any { it.id == f.parentId && it.spaceId == f.spaceId && it.saved == f.saved }) f else f.copy(parentId = null)
+                },
+                splits = cur.splits + splits,
+            )
+        }
+        return added
+    }
+
     @Synchronized
     private fun writeNow() {
         saveRetry?.cancel()

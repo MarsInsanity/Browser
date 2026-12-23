@@ -95,6 +95,7 @@ import app.strata.browser.data.DesktopMode
 import app.strata.browser.data.PinLayout
 import app.strata.browser.data.SearchEngines
 import app.strata.browser.data.SelectedTabStyle
+import app.strata.browser.data.SessionFile
 import app.strata.browser.data.SidebarEdge
 import app.strata.browser.data.SpaceIconStyle
 import app.strata.browser.data.ThemeMode
@@ -115,7 +116,6 @@ import app.strata.browser.ui.theme.StrataTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 
 enum class Page(val title: String, val subtitle: String, val icon: ImageVector, val tint: Color) {
     GENERAL("General", "Browsing and startup", Icons.Rounded.Settings, Ink.blue),
@@ -775,30 +775,11 @@ private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set:
 
 @Composable
 private fun Advanced(app: StrataApp, s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) {
-    val context = LocalContext.current
-    val json = remember { Json { prettyPrint = true; encodeDefaults = false; ignoreUnknownKeys = true } }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
-        runCatching {
-            context.contentResolver.openOutputStream(uri)?.use {
-                it.write(json.encodeToString(SessionState.serializer(), app.store.exportable()).toByteArray())
-            }
-        }
+        uri?.let { SessionFile.export(app, it) }
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
-        runCatching {
-            val text = context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } ?: return@runCatching
-            val imported = json.decodeFromString(SessionState.serializer(), text)
-            app.store.update { cur ->
-                val ids = cur.spaces.map { it.id }.toSet()
-                cur.copy(
-                    spaces = cur.spaces + imported.spaces.filter { it.id !in ids && !it.isPrivate },
-                    tabs = cur.tabs + imported.tabs.filter { t -> cur.tab(t.id) == null && imported.space(t.spaceId)?.isPrivate == false },
-                    folders = cur.folders + imported.folders.filter { f -> cur.folder(f.id) == null },
-                )
-            }
-        }
+        uri?.let { SessionFile.import(app, it) }
     }
     Section("Pages") {
         Choice("Desktop site", listOf(DesktopMode.AUTO to "Automatic", DesktopMode.ALWAYS to "Always", DesktopMode.NEVER to "Never"), s.desktopMode,
