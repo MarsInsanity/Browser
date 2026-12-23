@@ -449,6 +449,19 @@ class SidebarGestureTest {
 
     // ---- Compact layout ----------------------------------------------------------------------
 
+    @Test
+    fun backLeavesTheAppFromATabsFirstPageInCompact() {
+        val c = window("Opened from another app")
+        c.compact = true
+        c.phoneSized = true
+        assertFalse(c.handleBack())
+        assertFalse(c.tabViewer)
+        // With the viewer open, Back still closes it.
+        c.tabViewer = true
+        assertTrue(c.handleBack())
+        assertFalse(c.tabViewer)
+    }
+
     // ---- The address field and direction -----------------------------------------------------
 
     private fun pixels(points: List<Offset>): List<Int> {

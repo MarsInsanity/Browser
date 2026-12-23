@@ -1143,7 +1143,6 @@ class WindowController(val app: StrataApp, val windowId: String) {
             return false // the Custom Tab closes
         }
         if (backToOpener(s.tabId)) return true
-        if (compact) { tabViewer = true; return true }
         return false
     }
 
