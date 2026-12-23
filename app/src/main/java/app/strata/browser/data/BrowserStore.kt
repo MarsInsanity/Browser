@@ -90,6 +90,8 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         val folderIds = folders.map { it.id }.toSet()
         val splits = s.splits.mapNotNull { g -> g.retaining(tabIds) }
         val splitIds = splits.map { it.id }.toSet()
+        val private = s.spaces.filter { it.isPrivate }.map { it.id }.toSet()
+        val first = s.orderedSpaces().firstOrNull { !it.isPrivate }?.id
         return s.copy(
             tabs = tabs.map {
                 var t = it
@@ -99,6 +101,12 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
             },
             folders = folders.map { if (it.parentId != null && it.parentId !in folderIds) it.copy(parentId = null) else it },
             splits = splits,
+            // Private tabs aren't written, so a window left in private browsing goes back to the Space it came from.
+            windows = s.windows.map { w ->
+                val kept = w.copy(selectedTabs = w.selectedTabs - private)
+                if (w.spaceId !in private) kept
+                else kept.copy(spaceId = w.beforePrivateSpaceId?.takeIf { it in spaceIds && it !in private } ?: first, beforePrivateSpaceId = null)
+            },
         )
     }
 
