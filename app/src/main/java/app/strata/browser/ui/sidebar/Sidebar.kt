@@ -59,6 +59,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -414,13 +415,18 @@ private fun SpacePager(c: WindowController, state: SessionState, modifier: Modif
             if (animate) pager.animateScrollToPage(index) else pager.scrollToPage(index)
         }
     }
-    LaunchedEffect(pager, spaces) {
+    // Only a page the pager settles on switches the Space. When the list of Spaces changes (one made,
+    // deleted or leaving private browsing), the page it still rests on says nothing: following it
+    // undid the switch that came with the change.
+    val latest by rememberUpdatedState(spaces)
+    val canCreate by rememberUpdatedState(creatable)
+    LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect { p ->
-            if (creatable && p == spaces.size) {
+            if (canCreate && p == latest.size) {
                 c.newSpaceDialog = true
                 return@collect
             }
-            val target = spaces.getOrNull(p) ?: return@collect
+            val target = latest.getOrNull(p) ?: return@collect
             if (target.id != c.currentSpace().id) c.switchSpace(target.id)
         }
     }

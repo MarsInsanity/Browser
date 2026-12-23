@@ -1,0 +1,226 @@
+package app.strata.browser
+
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.strata.browser.engine.ContextInfo
+import app.strata.browser.engine.Downloads
+import app.strata.browser.engine.MediaState
+import app.strata.browser.engine.TabSession
+import app.strata.browser.engine.WindowHost
+import app.strata.browser.input.Shortcuts
+import app.strata.browser.model.SplitLayout
+import app.strata.browser.model.SplitNode
+import app.strata.browser.model.SplitTree
+import app.strata.browser.model.Tab
+import app.strata.browser.model.TabKind
+import app.strata.browser.ui.BrowserScreen
+import app.strata.browser.ui.OpenIn
+import app.strata.browser.ui.PaletteMode
+import app.strata.browser.ui.Utility
+import app.strata.browser.ui.WindowController
+import app.strata.browser.ui.customtab.CustomTabConfig
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+
+/** The sidebar, its gestures, Split View and the compact layout, driven through the real window. */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w1280dp-h800dp-land-mdpi")
+class SidebarGestureTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val app get() = ApplicationProvider.getApplicationContext<StrataApp>()
+
+    /** A window on its own Space with [titles] as open tabs, top to bottom, the first one selected. */
+    private fun window(vararg titles: String): WindowController {
+        val space = app.store.createSpace("Gestures", "G", app.store.current.spaces.first().theme)
+        val c = WindowController(app, "gesture-window")
+        c.switchSpace(space.id)
+        titles.forEach { app.store.openTab(space.id, "https://${it.lowercase().replace(' ', '-')}.test/", TabKind.TEMP, title = it, nextToOpener = false, atTop = false) }
+        if (titles.isNotEmpty()) c.select(tab(titles[0]).id)
+        return c
+    }
+
+    private fun tab(title: String): Tab = app.store.current.tabs.first { it.title == title }
+    private fun WindowController.titles() = orderedTabs().map { it.title }
+    private fun row(title: String): SemanticsNodeInteraction = compose.onAllNodesWithContentDescription(title).onFirst()
+    private fun bounds(title: String): Rect = row(title).fetchSemanticsNode().boundsInRoot
+    /** The window itself: an open menu or dialog is a root of its own. */
+    private fun main(): SemanticsNodeInteraction = compose.onAllNodes(isRoot()).onFirst()
+    private fun shown(text: String) = compose.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    private fun ctrl(code: Int, shift: Boolean = false) =
+        KeyEvent(0, 0, KeyEvent.ACTION_DOWN, code, 0, KeyEvent.META_CTRL_ON or if (shift) KeyEvent.META_SHIFT_ON else 0)
+
+    // ---- Spaces ------------------------------------------------------------------------------
+
+    @Test
+    fun leavingPrivateBrowsingComesBackToTheSpaceItWasOn() {
+        val c = window("Kept page")
+        val here = c.currentSpace().id
+        assertNotEquals("not the first Space", app.store.current.orderedSpaces().first().id, here)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.runOnUiThread { c.togglePrivate(openStartPage = false) }
+        compose.waitForIdle()
+        assertTrue(c.isPrivate())
+        compose.runOnUiThread { c.togglePrivate() }
+        compose.waitForIdle()
+        assertEquals(here, c.currentSpace().id)
+    }
+
+    @Test
+    fun aSpaceMadeWithTheNewSpaceButtonOpens() {
+        val c = window("Page")
+        val first = app.store.current.orderedSpaces().first().id
+        compose.runOnUiThread { c.switchSpace(first) }
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val before = app.store.current.spaces.map { it.id }.toSet()
+        compose.onAllNodesWithContentDescription("New Space").onFirst().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Create").performClick()
+        compose.waitForIdle()
+        val made = app.store.current.spaces.single { it.id !in before }
+        assertEquals(made.id, c.currentSpace().id)
+        assertFalse(c.newSpaceDialog)
+    }
+
+    @Test
+    fun deletingTheLastSpaceShowsAnotherOneAndNoDialog() {
+        val c = window("Page")
+        val last = c.currentSpace().id
+        assertEquals(last, app.store.current.orderedSpaces().last { !it.isPrivate }.id)
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.runOnUiThread { assertTrue(app.deleteSpace(last)) }
+        val next = c.currentSpace().id
+        compose.waitForIdle()
+        assertFalse("New Space opened by itself", c.newSpaceDialog)
+        assertEquals(next, c.currentSpace().id)
+    }
+
+    // ---- Split View --------------------------------------------------------------------------
+
+    private fun panes(vararg sizes: Float) = SplitNode.Box(false, sizes.indices.map { SplitNode.Pane("p$it") }, sizes.toList())
+
+    // ---- Holds, clicks and drags -------------------------------------------------------------
+
+    /** What Android's touchpad driver sends: a finger's pointer from a mouse source, with the button it clicked. */
+    private fun trackpad(action: Int, at: Offset, time: Long, buttons: Int = MotionEvent.BUTTON_PRIMARY) {
+        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply { x = at.x; y = at.y; pressure = 1f; size = 1f })
+        val down = 10_000L
+        val e = MotionEvent.obtain(down, down + time, action, 1, props, coords, 0, buttons, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_MOUSE, 0)
+        compose.runOnUiThread { compose.activity.window.decorView.dispatchTouchEvent(e) }
+        compose.waitForIdle()
+    }
+
+    // ---- The sidebar revealed by hovering ----------------------------------------------------
+
+    private fun hoverRevealed(c: WindowController) {
+        app.store.updateWindow(c.windowId) { it.copy(sidebarVisible = false) }
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        compose.runOnUiThread { c.showFloatingSidebar(sticky = false) }
+        compose.waitForIdle()
+    }
+
+    // ---- Archive, History, Downloads ---------------------------------------------------------
+
+    // ---- Compact layout ----------------------------------------------------------------------
+
+    // ---- The address field and direction -----------------------------------------------------
+
+    private fun pixels(points: List<Offset>): List<Int> {
+        var out = emptyList<Int>()
+        compose.runOnUiThread {
+            val root = compose.activity.window.decorView
+            val img = android.graphics.Bitmap.createBitmap(root.width, root.height, android.graphics.Bitmap.Config.ARGB_8888)
+            root.draw(android.graphics.Canvas(img))
+            out = points.map { img.getPixel(it.x.toInt(), it.y.toInt()) }
+        }
+        return out
+    }
+
+    private fun changed(a: Int, b: Int) = listOf(16, 8, 0).sumOf { abs(((a shr it) and 255) - ((b shr it) and 255)) }
+
+    /** The address field's tint reaches as far as the page has loaded: 30% here. */
+    private fun checkLoadingFill(c: WindowController, field: () -> Rect) {
+        compose.setContent { BrowserScreen(c) }
+        compose.waitForIdle()
+        val r = field()
+        // Along its top edge, clear of the text.
+        val points = listOf(0.2f, 0.45f, 0.8f).map { Offset(r.left + r.width * it, r.top + 5f) }
+        val idle = pixels(points)
+        compose.runOnUiThread { c.focusedSession()!!.apply { progress = 30; loading = true } }
+        compose.waitForIdle()
+        val at30 = pixels(points)
+        assertTrue("tinted where it has loaded", changed(idle[0], at30[0]) > 12)
+        assertTrue("not beyond", changed(idle[1], at30[1]) <= 6 && changed(idle[2], at30[2]) <= 6)
+        compose.runOnUiThread { c.focusedSession()!!.progress = 60 }
+        compose.waitForIdle()
+        val at60 = pixels(points)
+        assertTrue("further on", changed(idle[1], at60[1]) > 12)
+        assertTrue(changed(idle[2], at60[2]) <= 6)
+        compose.runOnUiThread { c.focusedSession()!!.loading = false }
+        compose.waitForIdle()
+        assertTrue("gone when done", changed(idle[0], pixels(points)[0]) <= 6)
+    }
+
+    // ---- Folders -----------------------------------------------------------------------------
+
+    private fun host(id: String) = object : WindowHost {
+        override val windowId = id
+        override val activityContext: android.content.Context = app
+        override val isCompact = false
+        override fun showContextMenu(session: TabSession, info: ContextInfo) {}
+        override fun showFileChooser(callback: android.webkit.ValueCallback<Array<android.net.Uri>>, params: android.webkit.WebChromeClient.FileChooserParams) = false
+        override fun onTabOpenedFromPage(tabId: String, background: Boolean) {}
+        override fun peek(url: String, source: TabSession) {}
+        override fun requestAndroidPermissions(permissions: Array<String>, onResult: (Boolean) -> Unit) {}
+        override fun onSwipeNavigate(session: TabSession, back: Boolean) {}
+        override fun onElementPicked(session: TabSession, selector: String, host: String) {}
+        override fun openLinkFromPage(session: TabSession, url: String, background: Boolean) {}
+    }
+}
