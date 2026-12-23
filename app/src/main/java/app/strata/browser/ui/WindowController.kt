@@ -601,14 +601,31 @@ class WindowController(val app: StrataApp, val windowId: String) {
         if (customTab != null) {
             // New-tab links inside a Custom Tab stack on top of it, like pop-ups.
             val tab = store.openTab(space.id, url, TabKind.TEMP, openerId = opener, hidden = true)
+            showOpened(tab.id)
             customTabStack += tab.id
-            select(tab.id)
             return tab
         }
         val settings = app.settings.current
         val tab = store.openTab(space.id, url, TabKind.TEMP, openerId = opener, atTop = settings.newTabsAtTop)
-        if (select) select(tab.id) else notice = Notice("Opened in background", "Show") { select(tab.id) }
+        if (select) showOpened(tab.id) else notice = Notice("Opened in background", "Show") { showOpened(tab.id) }
         return tab
+    }
+
+    /**
+     * Shows a tab that a page opened. Opened from the Peek, it would be behind it, and closing the Peek would take
+     * away the page a sign-in pop-up reports to: the Peek's page becomes a tab first (the new tab's opener).
+     */
+    private fun showOpened(tabId: String) {
+        val opener = peek?.session?.tabId
+        if (opener != null && store.current.tab(tabId)?.openerId == opener) {
+            promotePeek()
+            if (customTab != null) {
+                // Under the new page in a Custom Tab's stack, as the pages it opens itself.
+                store.updateTab(opener) { it.copy(hidden = true) }
+                customTabStack += opener
+            }
+        }
+        select(tabId)
     }
 
     /** Hands an app link (mailto:, tel:, intent:, market:…) to its app: a tab can't load it. */
@@ -670,12 +687,12 @@ class WindowController(val app: StrataApp, val windowId: String) {
     fun onTabOpenedFromPage(tabId: String, background: Boolean) {
         if (customTab != null) {
             store.updateTab(tabId) { it.copy(hidden = true) }
+            showOpened(tabId)
             customTabStack += tabId
-            select(tabId)
             return
         }
-        if (!background) select(tabId)
-        else notice = Notice("Opened in background", "Show") { select(tabId) }
+        if (!background) showOpened(tabId)
+        else notice = Notice("Opened in background", "Show") { showOpened(tabId) }
     }
 
     // ---- Closing --------------------------------------------------------------------------

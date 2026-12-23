@@ -681,8 +681,10 @@ open class BrowserActivity : ComponentActivity(), WindowHost {
 
     override fun openLinkFromPage(session: TabSession, url: String, background: Boolean) {
         val s = app.store.current
-        val space = s.space(s.tab(session.tabId)?.spaceId) ?: controller.currentSpace()
-        controller.openNew(url, space, select = !background, opener = s.tab(session.tabId)?.id)
+        // A Peek's page has no tab: its Space is the Peek's.
+        val peek = controller.peek?.takeIf { it.session === session }
+        val space = s.space(s.tab(session.tabId)?.spaceId ?: peek?.spaceId) ?: controller.currentSpace()
+        controller.openNew(url, space, select = !background, opener = s.tab(session.tabId)?.id ?: peek?.session?.tabId)
     }
 
     // ---- Input & lifecycle ----------------------------------------------------------------
