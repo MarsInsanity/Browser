@@ -6,8 +6,11 @@ import app.strata.browser.model.arranged
 import app.strata.browser.model.SplitNode
 import app.strata.browser.model.SplitTree
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.AtomicFile
 import android.util.Log
+import android.widget.Toast
 import app.strata.browser.model.BlockingLevel
 import app.strata.browser.model.Folder
 import app.strata.browser.model.SessionState
@@ -29,10 +32,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Single source of truth for Spaces, tabs, folders, Split View groups and windows.
@@ -45,7 +49,13 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private val file = AtomicFile(File(context.filesDir, "session.json"))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val saveLock = Any()
     private var saveJob: Job? = null
+    /** When the first change not written yet was made (ms, any clock that only goes forward); null when all are. */
+    private var unsavedSince: Long? = null
+    private var saveRetry: Job? = null
+    private var saveFailed = false
+    internal var saveRetryMs = 30_000L
 
     private val _state = MutableStateFlow(load())
     val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -80,6 +90,8 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         val folderIds = folders.map { it.id }.toSet()
         val splits = s.splits.mapNotNull { g -> g.retaining(tabIds) }
         val splitIds = splits.map { it.id }.toSet()
+        val private = s.spaces.filter { it.isPrivate }.map { it.id }.toSet()
+        val first = s.orderedSpaces().firstOrNull { !it.isPrivate }?.id
         return s.copy(
             tabs = tabs.map {
                 var t = it
@@ -89,24 +101,36 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
             },
             folders = folders.map { if (it.parentId != null && it.parentId !in folderIds) it.copy(parentId = null) else it },
             splits = splits,
+            // Private tabs aren't written, so a window left in private browsing goes back to the Space it came from.
+            windows = s.windows.map { w ->
+                val kept = w.copy(selectedTabs = w.selectedTabs - private)
+                if (w.spaceId !in private) kept
+                else kept.copy(spaceId = w.beforePrivateSpaceId?.takeIf { it in spaceIds && it !in private } ?: first, beforePrivateSpaceId = null)
+            },
         )
     }
 
     fun update(transform: (SessionState) -> SessionState) {
-        _state.update(transform)
-        scheduleSave()
+        val before = _state.getAndUpdate(transform)
+        if (_state.value !== before) scheduleSave()
     }
 
+    /** Saves once changes stop for 400 ms, but within 2 s of the first: a page can change its title without end. */
     private fun scheduleSave() {
-        saveJob?.cancel()
-        saveJob = scope.launch {
-            delay(400)
-            writeNow()
+        synchronized(saveLock) {
+            val now = System.nanoTime() / 1_000_000
+            val left = (unsavedSince ?: now.also { unsavedSince = it }) + 2_000 - now
+            if (left <= 0) return // the save that is due writes this change too
+            saveJob?.cancel()
+            saveJob = scope.launch {
+                delay(minOf(400, left))
+                writeNow()
+            }
         }
     }
 
     fun flush() {
-        saveJob?.cancel()
+        synchronized(saveLock) { saveJob?.cancel() }
         scope.launch { writeNow() }
     }
 
@@ -123,16 +147,70 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
     /** The session for Settings > Export: nothing private, no windows, no other app's Custom Tab pages. */
     fun exportable(): SessionState = persistable(_state.value).let { s -> s.copy(windows = emptyList(), tabs = s.tabs.filter { !it.hidden }) }
 
+    /** What [importSession] added. */
+    data class Imported(val spaces: Int, val tabs: Int)
+
+    /**
+     * Adds what [imported] (an export) has and this session doesn't, by id: Spaces, their tabs, folders and Split
+     * Views. Nothing already here changes, and nothing private comes in.
+     */
+    fun importSession(imported: SessionState): Imported {
+        var added = Imported(0, 0)
+        update { cur ->
+            val spaces = imported.spaces.filter { !it.isPrivate && cur.space(it.id) == null }
+            val into = imported.spaces.filter { !it.isPrivate && cur.space(it.id)?.isPrivate != true }.map { it.id }.toSet()
+            val newFolders = imported.folders.filter { it.spaceId in into && cur.folder(it.id) == null }
+            val folders = cur.folders + newFolders
+            val tabs = imported.tabs.filter { it.spaceId in into && !it.hidden && cur.tab(it.id) == null }
+            val splits = imported.splits.filter { it.spaceId in into && cur.split(it.id) == null }
+                .mapNotNull { g -> g.retaining(tabs.filter { it.splitGroupId == g.id }.map { it.id }.toSet()) }
+            // Open tabs count as used now, in the order they were: last used when the file was made, they would go to
+            // the Archive at the next cleanup.
+            val now = System.currentTimeMillis()
+            val used = tabs.filter { it.kind == TabKind.TEMP }.sortedByDescending { it.lastActiveAt }.withIndex().associate { (i, t) -> t.id to now - i }
+            added = Imported(spaces.size, tabs.size)
+            cur.copy(
+                spaces = cur.spaces + spaces,
+                tabs = cur.tabs + tabs.map { t ->
+                    t.copy(
+                        lastActiveAt = used[t.id] ?: t.lastActiveAt,
+                        // In a folder that isn't here (or is in the other section), it would never be listed.
+                        folderId = t.folderId?.takeIf { id -> folders.any { it.id == id && it.spaceId == t.spaceId && it.saved == (t.kind == TabKind.SAVED) } },
+                        splitGroupId = t.splitGroupId?.takeIf { id -> splits.any { it.id == id } },
+                    )
+                },
+                folders = cur.folders + newFolders.map { f ->
+                    if (f.parentId == null || folders.any { it.id == f.parentId && it.spaceId == f.spaceId && it.saved == f.saved }) f else f.copy(parentId = null)
+                },
+                splits = cur.splits + splits,
+            )
+        }
+        return added
+    }
+
     @Synchronized
     private fun writeNow() {
+        saveRetry?.cancel()
+        synchronized(saveLock) { unsavedSince = null } // before the state is read: a change from here on is saved again
         val persistable = persistable(_state.value)
-        val out = file.startWrite()
+        var out: FileOutputStream? = null
         try {
+            out = file.startWrite()
             out.write(json.encodeToString(SessionState.serializer(), persistable).encodeToByteArray())
             file.finishWrite(out)
+            saveFailed = false
         } catch (t: Throwable) {
+            // Most likely the storage is full (even creating the file fails then): the last good file stays.
             file.failWrite(out)
             Log.e(TAG, "Session save failed", t)
+            if (!saveFailed) Handler(Looper.getMainLooper()).post {
+                Toast.makeText(context, "Couldn't save your tabs. Check that this device has free storage.", Toast.LENGTH_LONG).show()
+            }
+            saveFailed = true
+            saveRetry = scope.launch {
+                delay(saveRetryMs)
+                writeNow()
+            }
         }
     }
 
@@ -168,13 +246,20 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
     fun deleteSpace(id: String) {
         if (current.spaces.size <= 1) return
         update { s ->
-            val fallback = s.orderedSpaces().firstOrNull { it.id != id }?.id
+            // Never the private Space: these windows would be in private browsing without having asked for it.
+            val fallback = s.orderedSpaces().firstOrNull { it.id != id && !it.isPrivate }?.id
             s.copy(
                 spaces = s.spaces.filter { it.id != id },
                 tabs = s.tabs.filter { it.spaceId != id },
                 folders = s.folders.filter { it.spaceId != id },
                 splits = s.splits.filter { it.spaceId != id },
-                windows = s.windows.map { w -> if (w.spaceId == id) w.copy(spaceId = fallback) else w },
+                windows = s.windows.map { w ->
+                    w.copy(
+                        spaceId = if (w.spaceId == id) fallback else w.spaceId,
+                        selectedTabs = w.selectedTabs - id,
+                        beforePrivateSpaceId = w.beforePrivateSpaceId?.takeIf { it != id },
+                    )
+                },
             )
         }
     }
@@ -187,13 +272,15 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         s.copy(spaces = s.spaces.map { reordered[it.id] ?: it })
     }
 
+    /** [toIndex] counts the Spaces that are listed: not the private one, which stays behind them. */
     fun moveSpace(id: String, toIndex: Int) = update { s ->
-        val ordered = s.orderedSpaces().toMutableList()
+        val (privateOnes, listed) = s.orderedSpaces().partition { it.isPrivate }
+        val ordered = listed.toMutableList()
         val idx = ordered.indexOfFirst { it.id == id }
         if (idx < 0) return@update s
         val item = ordered.removeAt(idx)
         ordered.add(toIndex.coerceIn(0, ordered.size), item)
-        val reordered = ordered.mapIndexed { i, sp -> sp.copy(order = i.toDouble()) }.associateBy { it.id }
+        val reordered = (ordered + privateOnes).mapIndexed { i, sp -> sp.copy(order = i.toDouble()) }.associateBy { it.id }
         s.copy(spaces = s.spaces.map { reordered[it.id] ?: it })
     }
 
@@ -299,16 +386,16 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
         val tabs = s.tabs.filter { it.id !in ids }.map { if (it.splitGroupId != null && it.splitGroupId !in splitIds) it.copy(splitGroupId = null) else it }
         s.copy(
             tabs = tabs,
-            folders = withoutEmptiedCurrentFolders(s, tabs, ids),
+            folders = withoutEmptiedCurrentFolders(s.folders, tabs, s.tabs.filter { it.id in ids }.map { it.folderId }),
             splits = splits,
             windows = s.windows.map { w -> w.copy(selectedTabs = w.selectedTabs.filterValues { it !in ids }) },
         )
     }
 
-    /** Folders of open tabs go when their last tab does, and so does a parent that leaves empty. */
-    private fun withoutEmptiedCurrentFolders(s: SessionState, tabs: List<Tab>, removed: Set<String>): List<Folder> {
-        var folders = s.folders
-        val check = ArrayDeque(s.tabs.filter { it.id in removed }.mapNotNull { it.folderId }.distinct())
+    /** Folders of open tabs go when the last thing in them does ([left]: the folders something left), and so does a parent that leaves empty. */
+    private fun withoutEmptiedCurrentFolders(from: List<Folder>, tabs: List<Tab>, left: List<String?>): List<Folder> {
+        var folders = from
+        val check = ArrayDeque(left.filterNotNull().distinct())
         while (check.isNotEmpty()) {
             val id = check.removeFirst()
             val f = folders.firstOrNull { it.id == id } ?: continue
@@ -323,17 +410,28 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
     fun moveTab(id: String, kind: TabKind, folderId: String?, beforeId: String? = null, spaceId: String? = null) = update { s ->
         val tab = s.tab(id) ?: return@update s
         val targetSpace = spaceId ?: tab.spaceId
-        val siblings = s.tabs.filter { it.spaceId == targetSpace && it.kind == kind && it.folderId == folderId && it.id != id }.sortedBy { it.order }
-        val order = orderBefore(siblings.map { it.id to it.order }, beforeId)
+        val (numbered, order) = if (kind == TabKind.PIN) {
+            val pins = s.tabs.filter { it.spaceId == targetSpace && it.kind == kind && it.folderId == folderId && it.id != id }.sortedBy { it.order }
+            s to orderBefore(pins.map { it.id to it.order }, beforeId)
+        } else {
+            placeBeside(s, targetSpace, folderId, kind == TabKind.SAVED, id, beforeId, after = beforeId == null)
+        }
         // Pins and tabs moved to another Space leave their split (the rest stays split if 2+ remain).
         val leavesSplit = tab.splitGroupId != null && (kind == TabKind.PIN || targetSpace != tab.spaceId)
-        val base = if (leavesSplit) withoutSplitMember(s, id) else s
+        val base = if (leavesSplit) withoutSplitMember(numbered, id) else numbered
         val moved = tab.copy(
             kind = kind, folderId = if (kind == TabKind.PIN) null else folderId, order = order, spaceId = targetSpace,
             homeUrl = if (kind == TabKind.TEMP) null else (tab.homeUrl ?: tab.url),
             splitGroupId = if (leavesSplit) null else tab.splitGroupId,
         )
-        base.copy(tabs = base.tabs.map { if (it.id == id) moved else it })
+        val tabs = base.tabs.map { if (it.id == id) moved else it }
+        base.copy(
+            tabs = tabs,
+            folders = withoutEmptiedCurrentFolders(base.folders, tabs, listOf(tab.folderId)),
+            // Any window still showing it in the Space it left would open it there, with that Space's address and colors.
+            windows = if (targetSpace == tab.spaceId) base.windows
+            else base.windows.map { w -> w.copy(selectedTabs = w.selectedTabs.filter { (space, t) -> t != id || space == targetSpace }) },
+        )
     }
 
     fun setHomeUrl(id: String, url: String) = updateTab(id) { it.copy(homeUrl = url) }
@@ -358,52 +456,71 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
 
     // ---- Drag and drop placement ----------------------------------------------------------
 
+    /** A tab or folder among the rows of one parent in one section of the sidebar. */
+    private class Row(val id: String, val order: Double, val createdAt: Long)
+
+    /** One parent's rows in one section as the sidebar lists them (sidebarItems): folders and tabs together. */
+    private fun rows(s: SessionState, spaceId: String, parentId: String?, saved: Boolean): List<Row> = (
+        s.folders.filter { it.spaceId == spaceId && it.parentId == parentId && it.saved == saved }.map { Row(it.id, it.order, 0) } +
+            s.tabs.filter { it.spaceId == spaceId && it.folderId == parentId && it.kind != TabKind.PIN && !it.hidden && (it.kind == TabKind.SAVED) == saved }
+                .map { Row(it.id, it.order, it.createdAt) }
+        ).sortedWith(compareBy({ it.order }, { it.createdAt }))
+
+    /** Numbers the tabs and folders in [ids] 0, 1, 2… in that order. */
+    private fun numbered(s: SessionState, ids: List<String>): SessionState {
+        val order = ids.withIndex().associate { (i, id) -> id to i.toDouble() }
+        return s.copy(
+            folders = s.folders.map { f -> order[f.id]?.let { f.copy(order = it) } ?: f },
+            tabs = s.tabs.map { t -> order[t.id]?.let { t.copy(order = it) } ?: t },
+        )
+    }
+
     /**
-     * Order value for an item placed next to [anchorId] among the combined tabs and folders of one
-     * parent in one section, ignoring [movingId]. [anchorId] null places it first ([after] false) or last.
+     * The order value that puts an item next to [anchorId] among the rows of one parent, ignoring [movingId]; with no
+     * anchor, first ([after] false) or last. Where the two rows it goes between share a number (or have none left
+     * between them), the parent's rows are numbered anew first: the returned state has that.
      */
-    private fun siblingOrder(s: SessionState, spaceId: String, parentId: String?, saved: Boolean, movingId: String, anchorId: String?, after: Boolean): Double {
-        val orders = (
-            s.folders.filter { it.spaceId == spaceId && it.parentId == parentId && it.saved == saved && it.id != movingId }.map { it.id to it.order } +
-                s.tabs.filter { it.spaceId == spaceId && it.folderId == parentId && it.kind != TabKind.PIN && (it.kind == TabKind.SAVED) == saved && it.id != movingId }.map { it.id to it.order }
-            ).sortedBy { it.second }
-        if (orders.isEmpty()) return 0.0
-        val idx = orders.indexOfFirst { it.first == anchorId }
-        if (idx < 0) return if (after) orders.last().second + 1 else orders.first().second - 1
-        return if (after) {
-            val next = orders.getOrNull(idx + 1)?.second
-            if (next == null) orders[idx].second + 1 else (orders[idx].second + next) / 2
-        } else {
-            val prev = orders.getOrNull(idx - 1)?.second
-            if (prev == null) orders[idx].second - 1 else (prev + orders[idx].second) / 2
-        }
+    private fun placeBeside(
+        s: SessionState, spaceId: String, parentId: String?, saved: Boolean, movingId: String, anchorId: String?, after: Boolean,
+    ): Pair<SessionState, Double> {
+        val rows = rows(s, spaceId, parentId, saved).filter { it.id != movingId }
+        if (rows.isEmpty()) return s to 0.0
+        val anchor = rows.indexOfFirst { it.id == anchorId }
+        val index = if (anchor < 0) (if (after) rows.size else 0) else if (after) anchor + 1 else anchor
+        if (index == 0) return s to rows.first().order - 1
+        if (index == rows.size) return s to rows.last().order + 1
+        val middle = (rows[index - 1].order + rows[index].order) / 2
+        if (middle > rows[index - 1].order && middle < rows[index].order) return s to middle
+        return numbered(s, rows.map { it.id }) to index - 0.5
     }
 
     /** Places a tab in a section/folder next to an anchor item (tab or folder id). */
     fun placeTab(id: String, saved: Boolean, folderId: String?, anchorId: String?, after: Boolean) = update { s ->
         val tab = s.tab(id) ?: return@update s
-        val order = siblingOrder(s, tab.spaceId, folderId, saved, id, anchorId, after)
+        val (base, order) = placeBeside(s, tab.spaceId, folderId, saved, id, anchorId, after)
         val kind = if (saved) TabKind.SAVED else TabKind.TEMP
-        s.copy(tabs = s.tabs.map {
+        val tabs = base.tabs.map {
             if (it.id == id) it.copy(kind = kind, folderId = folderId, order = order, homeUrl = if (saved) (it.homeUrl ?: it.url) else null) else it
-        })
+        }
+        base.copy(tabs = tabs, folders = withoutEmptiedCurrentFolders(base.folders, tabs, listOf(tab.folderId)))
     }
 
     /** Places a folder (with its contents) next to an anchor, possibly changing section. */
     fun placeFolder(id: String, saved: Boolean, parentId: String?, anchorId: String?, after: Boolean) = update { s ->
         val folder = s.folder(id) ?: return@update s
         if (parentId == id || (parentId != null && parentId in descendantFolders(id, s))) return@update s
-        val order = siblingOrder(s, folder.spaceId, parentId, saved, id, anchorId, after)
+        val (base, order) = placeBeside(s, folder.spaceId, parentId, saved, id, anchorId, after)
         val subtree = descendantFolders(id, s) + id
-        s.copy(
-            folders = s.folders.map {
-                when {
-                    it.id == id -> it.copy(parentId = parentId, saved = saved, order = order)
-                    it.id in subtree -> it.copy(saved = saved)
-                    else -> it
-                }
-            },
-            tabs = if (folder.saved == saved) s.tabs else s.tabs.map {
+        val folders = base.folders.map {
+            when {
+                it.id == id -> it.copy(parentId = parentId, saved = saved, order = order)
+                it.id in subtree -> it.copy(saved = saved)
+                else -> it
+            }
+        }
+        base.copy(
+            folders = withoutEmptiedCurrentFolders(folders, base.tabs, listOf(folder.parentId)),
+            tabs = if (folder.saved == saved) base.tabs else base.tabs.map {
                 if (it.folderId in subtree) it.copy(kind = if (saved) TabKind.SAVED else TabKind.TEMP, homeUrl = if (saved) (it.homeUrl ?: it.url) else null) else it
             },
         )
@@ -411,9 +528,10 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
 
     // ---- Folders --------------------------------------------------------------------------
 
-    fun createFolder(spaceId: String, name: String, parentId: String? = null): Folder {
-        val max = current.folders.filter { it.spaceId == spaceId && it.parentId == parentId }.maxOfOrNull { it.order } ?: 0.0
-        val folder = Folder(spaceId = spaceId, parentId = parentId, name = name, order = max + 1)
+    /** A new folder, after everything in its section and parent. */
+    fun createFolder(spaceId: String, name: String, parentId: String? = null, saved: Boolean = true): Folder {
+        val last = rows(current, spaceId, parentId, saved).lastOrNull()?.order ?: 0.0
+        val folder = Folder(spaceId = spaceId, parentId = parentId, name = name, saved = saved, order = last + 1)
         update { it.copy(folders = it.folders + folder) }
         return folder
     }
@@ -482,7 +600,7 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
 
     fun toggleFolder(id: String) = updateFolder(id) { it.copy(expanded = !it.expanded) }
 
-    /** Deletes a folder; its contents move up to the parent folder. */
+    /** Deletes a folder; its contents move up to the parent folder, to where it was. */
     fun deleteFolder(id: String, deleteContents: Boolean = false) {
         val folder = current.folder(id) ?: return
         if (deleteContents) {
@@ -492,9 +610,12 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
             update { s -> s.copy(folders = s.folders.filter { it.id !in all }) }
         } else {
             update { s ->
-                s.copy(
-                    folders = s.folders.filter { it.id != id }.map { if (it.parentId == id) it.copy(parentId = folder.parentId) else it },
-                    tabs = s.tabs.map { if (it.folderId == id) it.copy(folderId = folder.parentId) else it },
+                val inside = rows(s, folder.spaceId, id, folder.saved).map { it.id }
+                val level = rows(s, folder.spaceId, folder.parentId, folder.saved).map { it.id }
+                val placed = numbered(s, level.flatMap { if (it == id) inside else listOf(it) })
+                placed.copy(
+                    folders = placed.folders.filter { it.id != id }.map { if (it.parentId == id) it.copy(parentId = folder.parentId) else it },
+                    tabs = placed.tabs.map { if (it.folderId == id) it.copy(folderId = folder.parentId) else it },
                 )
             }
         }

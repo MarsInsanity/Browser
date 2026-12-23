@@ -173,7 +173,7 @@ open class StrataApp : Application() {
         store.current.tabs.filter { it.hidden }.map { it.id }.toSet().takeIf { it.isNotEmpty() }?.let { store.removeTabs(it) }
         store.current.windows.filter { it.customTab }.forEach { store.removeWindow(it.id) }
         scheduleMaintenance()
-        sync.scheduleBackground() // or removes it, when signed out
+        sync.scheduleBackgroundOnStart() // or removes it, when signed out
     }
 
     /**

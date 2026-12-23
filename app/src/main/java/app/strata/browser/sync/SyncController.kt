@@ -106,19 +106,22 @@ data class SyncPrefs(
  * from Zen, and imports Zen spaces and bookmarks into Strata.
  */
 class SyncController(private val app: StrataApp) {
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
-    val auth = FxaAuth(http)
-    private val client = SyncClient(http, auth)
+    private val http by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
+    val auth by lazy { FxaAuth(http) }
+    private val client by lazy { SyncClient(http, auth) }
     private val secure = SecureStore(app, "fxa-account")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val prefsFile = app.getSharedPreferences("strata_sync", Context.MODE_PRIVATE)
 
-    private val _account = MutableStateFlow(runCatching { secure.read()?.let { FxaAccount.fromJson(it) } }.getOrNull())
+    /** Null until [savedAccount] has read it (and while signed out). */
+    private val _account = MutableStateFlow<FxaAccount?>(null)
     val account: StateFlow<FxaAccount?> = _account
 
     private val _status = MutableStateFlow(
@@ -169,6 +172,13 @@ class SyncController(private val app: StrataApp) {
     // started before can't save its older copy over it and sign the user back in.
     private val accountLock = Any()
     private val generation = AtomicInteger()
+
+    // Reading it asks the Android Keystore, which can take a while: never on the main thread, where the first frame
+    // would wait for it. Whatever acts on being signed out waits for this first.
+    private val savedAccount = scope.launch {
+        val saved = runCatching { secure.read()?.let { FxaAccount.fromJson(it) } }.getOrNull() ?: return@launch
+        synchronized(accountLock) { _account.compareAndSet(null, saved) }
+    }
 
     private fun currentAccount(): Pair<Int, FxaAccount?> = synchronized(accountLock) { generation.get() to _account.value }
 
@@ -226,6 +236,7 @@ class SyncController(private val app: StrataApp) {
         runCatching {
             val fresh = auth.completeOAuthFlow(flow, outcome)
             savedDownloads.join()
+            savedAccount.join()
             val old = _account.value
             // Signing in again (an expired session) keeps the account; another one never replaces it.
             if (old != null) check(old.uid == fresh.uid) { "That's a different Mozilla account. Sign out in Settings > Sync first." }
@@ -259,10 +270,21 @@ class SyncController(private val app: StrataApp) {
     /**
      * The account to keep when [fresh] replaces [old]. Same Mozilla account: keep our old record id, so the
      * first pass deletes the clients and tabs records written under it (and hides them meanwhile) instead of
-     * listing this tablet's own old record as another device for a week.
+     * listing this tablet's own old record as another device for a week. Keep where our downloads were, too: from the
+     * start again, they would bring back the history cleared here. (After a password reset, with a new sync key, the
+     * server holds new data.) What only the old sign-in's device sent, and the server's keys, are done afresh.
      */
-    internal fun replacing(old: FxaAccount?, fresh: FxaAccount): FxaAccount =
-        if (old != null && old.uid == fresh.uid && fresh.clientId == null) fresh.copy(clientId = old.clientId ?: old.deviceId) else fresh
+    internal fun replacing(old: FxaAccount?, fresh: FxaAccount): FxaAccount {
+        if (old == null || old.uid != fresh.uid) return fresh
+        return fresh.copy(
+            clientId = fresh.clientId ?: old.clientId ?: old.deviceId,
+            sync = old.sync.copy(
+                metaGlobalModified = null, metaGlobalPayload = null, cryptoKeysModified = null, cryptoKeys = null,
+                engines = if (old.syncKey.kid == fresh.syncKey.kid) old.sync.engines else emptyMap(),
+                lastClientsUploadMs = 0, lastTabsUploadMs = 0, lastTabsDigest = null, backoffUntilMs = 0,
+            ),
+        )
+    }
 
     /**
      * Finishes a sign-in in the app's scope, so closing the sheet (or its window) while "Connecting…" can't
@@ -308,6 +330,7 @@ class SyncController(private val app: StrataApp) {
 
     /** Runs a pass, then polls for sent tabs. False if the sync server couldn't be reached (the background job retries soon). */
     suspend fun syncOnce(manual: Boolean): Boolean {
+        savedAccount.join()
         if (_account.value == null || !mutex.tryLock()) return true
         try {
             val (gen, acct) = currentAccount()
@@ -333,7 +356,7 @@ class SyncController(private val app: StrataApp) {
                 deviceName = deviceName,
                 openTabs = localTabs(),
                 historyToUpload = unsynced.map { (item, visits) -> LocalVisit(item.id, item.url, item.title, visits, item.syncGuid) },
-                historySince = if (acct.sync.lastSyncedAtMs == 0L || newHistorySpace) System.currentTimeMillis() - 30L * 86_400_000 else null,
+                historySince = System.currentTimeMillis() - 30L * 86_400_000,
                 // No history Space (it was deleted): leave history alone until one is picked in Settings.
                 engines = _prefs.value.engines.let { if (historySpace == null) it - "history" else it },
                 clientInfo = ClientInfo(appPackage = app.packageName, device = Build.MODEL, version = BuildConfig.VERSION_NAME),
@@ -346,15 +369,21 @@ class SyncController(private val app: StrataApp) {
             )
             val sync = SyncClient(http, auth, SyncOptions(ignoreBackoff = manual))
             val result = sync.sync(acct, local)
-            if (!persistIfCurrent(gen, result.account)) return true // signed out (or in again) during the pass: drop it
+            if (generation.get() != gen) return true // signed out (or in again) during the pass: drop it
             if (result.engineStatus["tabs"] == EngineStatus.SYNCED) sentTabs = local.openTabs
             _clients.value = result.remoteClients.filter { !it.isStale }
             if (result.engineStatus["spaces"] != EngineStatus.UNCHANGED) result.zenSpaces?.let { keepZenSpaces(it) }
             if (result.engineStatus["bookmarks"] != EngineStatus.UNCHANGED) result.bookmarks?.let { keepBookmarks(it) }
             historySpace?.let { sp ->
+                val failed = app.history.failedWrites
                 applyHistory(sp.storageId, result, unsynced.map { (item, _) -> item })
+                app.history.awaitWrites()
+                // Not saved (the storage is full): keep the account as it was, so the next pass downloads it again.
+                check(app.history.failedWrites == failed) { "the downloaded history could not be saved" }
                 if (newHistorySpace && result.engineStatus["history"] == EngineStatus.SYNCED) updatePrefs { it.copy(historyDownloadedTo = sp.id) }
             }
+            // Last: its cursors say that everything above is saved, so a pass cut off before this comes again.
+            if (!persistIfCurrent(gen, result.account)) return true
             for (cmd in result.clientCommands) {
                 if (cmd.command == "logout") { signOut(); return true } // disconnected from another device
             }
@@ -443,21 +472,25 @@ class SyncController(private val app: StrataApp) {
 
     internal fun openReceived(tabs: List<ReceivedTab>) {
         val space = historySpace() ?: app.store.current.orderedSpaces().firstOrNull { !it.isPrivate } ?: return
-        val ids = tabs.filter { Urls.isHttp(it.url) }.map { t -> app.store.openTab(space.id, t.url, TabKind.TEMP, title = t.title, nextToOpener = false).id }
+        // Sent from a private window: opened in private browsing, so out of history, off the disk and unnamed here.
+        val (fromPrivate, normal) = tabs.filter { Urls.isHttp(it.url) }.partition { it.entries.lastOrNull()?.private == true }
+        val ids = normal.map { t -> app.store.openTab(space.id, t.url, TabKind.TEMP, title = t.title, nextToOpener = false).id }
+        val privateIds = fromPrivate.map { t -> app.store.openTab(app.privateSpace().id, t.url, TabKind.TEMP, title = t.title, nextToOpener = false).id }
         val from = tabs.mapNotNull { it.senderName }.distinct().singleOrNull() ?: "another device"
-        val text = if (tabs.size == 1) "Tab received from $from" else "${tabs.size} tabs received from $from"
+        val what = if (normal.isEmpty() && fromPrivate.isNotEmpty()) "private tab" else "tab"
+        val text = if (tabs.size == 1) "${what.replaceFirstChar { it.uppercase() }} received from $from" else "${tabs.size} ${what}s received from $from"
         if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             // Nobody saw them arrive (the background job): keep them for when Strata is opened again.
             prefsFile.edit().putStringSet(UNSEEN_RECEIVED, unseenReceivedTabs() + ids).apply()
             // A toast from the background goes unseen: say it in a notification, which shows the tab when tapped.
-            if (notifyReceived(text, tabs, ids)) return
+            if (notifyReceived(text, normal.firstOrNull()?.let { it.title.ifBlank { it.url } }, ids.firstOrNull() ?: privateIds.firstOrNull())) return
         }
         Toast.makeText(app, text, Toast.LENGTH_LONG).show()
     }
 
-    /** False when notifications are off (or not allowed): the caller shows a toast instead. */
-    private fun notifyReceived(text: String, tabs: List<ReceivedTab>, ids: List<String>): Boolean {
-        val tab = ids.firstOrNull() ?: return false
+    /** [page]: what the page is, none for a private tab. False when notifications are off (or not allowed): the caller shows a toast instead. */
+    private fun notifyReceived(text: String, page: String?, tab: String?): Boolean {
+        if (tab == null) return false
         if (!NotificationManagerCompat.from(app).areNotificationsEnabled()) return false
         val nm = app.getSystemService(NotificationManager::class.java) ?: return false
         if (Build.VERSION.SDK_INT >= 26) {
@@ -466,11 +499,10 @@ class SyncController(private val app: StrataApp) {
         val show = Intent(app, BrowserActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .setAction(BrowserActivity.ACTION_SHOW_TAB).putExtra(BrowserActivity.EXTRA_TAB, tab)
         val open = PendingIntent.getActivity(app, tab.hashCode(), show, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val first = tabs.first { Urls.isHttp(it.url) }
         val n = NotificationCompat.Builder(app, RECEIVED_CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(text)
-            .setContentText(first.title.ifBlank { first.url })
+            .setContentText(page)
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
@@ -504,9 +536,12 @@ class SyncController(private val app: StrataApp) {
                 if (_account.value != null) pollIfIdle()
             }
         }
-        if (_account.value == null) return
-        val last = _status.value.lastSyncMs
-        if (System.currentTimeMillis() - last > 10 * 60_000) syncNow() else scope.launch { pollIfIdle() }
+        scope.launch {
+            savedAccount.join()
+            if (_account.value == null) return@launch
+            val last = _status.value.lastSyncMs
+            if (System.currentTimeMillis() - last > 10 * 60_000) syncOnce(manual = false) else pollIfIdle()
+        }
     }
 
     fun onBackground() {
@@ -515,6 +550,7 @@ class SyncController(private val app: StrataApp) {
         // Zen lists our tabs as of the last sync: send the ones open when the user left. Through WorkManager, so the
         // pass finishes even once the process is cached or frozen.
         scope.launch {
+            savedAccount.join()
             if (!leavingNeedsSync()) return@launch
             val req = OneTimeWorkRequestBuilder<SyncWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -553,15 +589,20 @@ class SyncController(private val app: StrataApp) {
 
     /**
      * This tablet's open tabs for the tabs record: never private Spaces or (hidden) Custom Tab pages, and pins and
-     * saved tabs only while open (loaded, or away from their home page). An unopened saved tab is a bookmark, not an
-     * open tab, and imported bookmarks or Zen pins would otherwise push the real open tabs out of the record.
+     * saved tabs only while open (loaded, away from their home page, or the tab a window shows: the background job can
+     * start Strata with no page loaded). An unopened saved tab is a bookmark, not an open tab, and imported bookmarks or
+     * Zen pins would otherwise push the real open tabs out of the record. None of a Space with a lock either, unlocked
+     * or not: on the other device anyone could read them.
      */
     internal suspend fun localTabs(): List<LocalTab> = withContext(Dispatchers.Main.immediate) { // the engine is main-thread state
         val s = app.store.current
-        val private = s.spaces.filter { it.isPrivate }.map { it.id }.toSet()
+        val unlisted = s.spaces.filter { it.isPrivate || app.lockRequired(it, s) }.map { it.id }.toSet()
+        val shown = s.windows.filter { it.closedAt == null && !it.customTab }
+            .mapNotNull { w -> s.tab(w.spaceId?.let { w.selectedTabs[it] }) }
+            .flatMap { t -> s.split(t.splitGroupId)?.tabIds ?: listOf(t.id) }.toSet()
         s.tabs.asSequence()
-            .filter { !it.hidden && it.spaceId !in private && Urls.isHttp(it.url) }
-            .filter { it.kind == TabKind.TEMP || it.url != (it.homeUrl ?: it.url) || app.engine.isLoaded(it.id) }
+            .filter { !it.hidden && it.spaceId !in unlisted && Urls.isHttp(it.url) }
+            .filter { it.kind == TabKind.TEMP || it.url != (it.homeUrl ?: it.url) || it.id in shown || app.engine.isLoaded(it.id) }
             .sortedByDescending { it.lastActiveAt }
             .take(200)
             .map { LocalTab(title = it.displayTitle.take(200), urlHistory = listOf(it.url), icon = null, lastUsedMs = it.lastActiveAt, pinned = it.kind == TabKind.PIN) }
@@ -570,6 +611,14 @@ class SyncController(private val app: StrataApp) {
 
     /** The background job is wanted while signed in with a sign-in that still works. */
     internal val backgroundWanted: Boolean get() = _account.value != null && !prefsFile.getBoolean(NEEDS_SIGN_IN, false)
+
+    /** [scheduleBackground] at app start: only once the account is known, or it would remove the job every time. */
+    fun scheduleBackgroundOnStart() {
+        scope.launch {
+            savedAccount.join()
+            scheduleBackground()
+        }
+    }
 
     /** Schedules the background job when [backgroundWanted]; otherwise removes it. */
     fun scheduleBackground() {

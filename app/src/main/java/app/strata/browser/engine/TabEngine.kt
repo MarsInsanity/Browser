@@ -2358,6 +2358,24 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
     // ---- WebChromeClient ----------------------------------------------------------------
 
     private inner class Chrome(private val s: TabSession) : WebChromeClient() {
+        private var kept: PageTitle? = null
+        private var waiting: PageTitle? = null
+        private var keptAt = 0L
+        /** How often the page at this address changed its title so far. */
+        private var changes = 0
+        private val keepWaiting = Runnable { waiting?.let(::keep) }
+
+        /** Writes a title down: the tab's (whatever its page is called by now) and that of the page's history entry. */
+        private fun keep(title: PageTitle) {
+            main.removeCallbacks(keepWaiting)
+            waiting = null
+            kept = title
+            keptAt = SystemClock.uptimeMillis()
+            val now = s.title
+            if (now.isNotBlank()) app.store.updateTab(s.tabId) { it.copy(title = now) }
+            if (title.historyOf != null) app.history.updateTitle(title.historyOf, title.url, title.title)
+        }
+
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             s.progress = newProgress
             if (newProgress >= 100) s.loading = false
@@ -2366,11 +2384,21 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         override fun onReceivedTitle(view: WebView, title: String?) {
             val t = title?.takeIf { it.isNotBlank() && !it.startsWith("http") } ?: return
             s.title = t
-            app.store.updateTab(s.tabId) { it.copy(title = t) }
-            val space = spaceOf(s.tabId)
             // The error page's title ("Webpage not available") isn't the site's.
             val failed = sameAddress(s.url, s.failedMainUrl)
-            if (!failed && space != null && !space.isPrivate) app.history.updateTitle(space.storageId, s.url, t)
+            val page = PageTitle(s.url, t, spaceOf(s.tabId)?.takeIf { !it.isPrivate && !failed }?.storageId)
+            if (page.url != kept?.url) {
+                waiting?.let(::keep) // the last title of the page before
+                changes = 0
+            } else if (page != kept) changes++
+            // Some pages never stop changing it (a blinking "New message", a countdown), and each one kept writes the
+            // whole session: after a few, the latest every 5 s is enough. The sidebar shows the live one.
+            val wait = TITLE_INTERVAL_MS - (SystemClock.uptimeMillis() - keptAt)
+            if (changes <= TITLES_AT_ONCE || wait <= 0) keep(page)
+            else {
+                if (waiting == null) main.postDelayed(keepWaiting, wait)
+                waiting = page
+            }
         }
 
         override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
@@ -2864,6 +2892,8 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         private const val HISTORY_STEP_ENTRIES = 3
         private const val RESTORED_ENTRIES = 4
         private const val BLOCKED_BADGE_DELAY_MS = 250L
+        private const val TITLES_AT_ONCE = 3
+        private const val TITLE_INTERVAL_MS = 5_000L
         /** A subresource whose request doesn't tell XHR/fetch from script (see verdictFor). */
         private const val TYPE_AMBIGUOUS = -1
         /** WebView refuses more than 20 MB of base64 in loadDataWithBaseURL. */
@@ -2913,3 +2943,6 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
         private val BRIDGE_TAG = app.strata.browser.R.id.strata_bridge
     }
 }
+
+/** What the page at [url] called itself, and the storage id whose history has the page (null: private, or it didn't load). */
+private data class PageTitle(val url: String, val title: String, val historyOf: String?)

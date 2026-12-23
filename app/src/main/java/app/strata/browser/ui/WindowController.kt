@@ -225,7 +225,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     fun selectedTabId(spaceId: String = currentSpace().id, s: SessionState = store.current): String? =
-        s.window(windowId)?.selectedTabs?.get(spaceId)?.takeIf { s.tab(it) != null }
+        s.window(windowId)?.selectedTabs?.get(spaceId)?.takeIf { s.tab(it)?.spaceId == spaceId }
 
     /** The tab that owns the address field: the selected tab, or the focused card of its split. */
     fun focusedTabId(s: SessionState = store.current): String? {
@@ -380,17 +380,65 @@ class WindowController(val app: StrataApp, val windowId: String) {
     fun closePicked() {
         val ids = pickedTabs()
         clearMultiSelection()
+        val before = store.current
+        val shown = selectedTabId()
         ids.forEach { close(it) }
-        notice = Notice("${ids.size} tabs closed")
+        // Pins and saved tabs only went back to their home page: there is nothing to put back.
+        val gone = ids.mapNotNull { before.tab(it) }.filter { it.kind == TabKind.TEMP }
+        val text = if (ids.size == 1) "1 tab closed" else "${ids.size} tabs closed"
+        if (gone.isEmpty()) notice = Notice(text) else noticeWithUndo(text, before, gone, shown)
     }
 
     fun deletePicked() {
         val ids = pickedTabs()
         clearMultiSelection()
-        val selected = selectedTabId()
+        val before = store.current
+        val shown = selectedTabId()
         ids.forEach { app.deleteTab(it) }
-        if (selected in ids) store.clearSelection(windowId, currentSpace().id)
-        notice = Notice("${ids.size} tabs deleted")
+        if (shown in ids) store.clearSelection(windowId, currentSpace().id)
+        noticeWithUndo(if (ids.size == 1) "1 tab deleted" else "${ids.size} tabs deleted", before, ids.mapNotNull { before.tab(it) }, shown)
+    }
+
+    /** Folder menu > Archive Tabs: the tabs in the folder and in the folders inside it. */
+    fun archiveFolder(folderId: String) {
+        val before = store.current
+        val all = store.descendantFolders(folderId) + folderId
+        val tabs = before.tabs.filter { it.folderId in all }
+        if (tabs.isEmpty()) return
+        val shown = selectedTabId()
+        tabs.forEach { app.deleteTab(it.id) }
+        if (tabs.any { it.id == shown }) store.clearSelection(windowId, currentSpace().id)
+        noticeWithUndo(if (tabs.size == 1) "Tab archived" else "${tabs.size} tabs archived", before, tabs, shown)
+    }
+
+    /**
+     * Shows [text] with Undo for [tabs], all removed since [before]: they come back as they were then, with their
+     * folders and Split Views, and [shown] back on screen if it is one of them.
+     */
+    private fun noticeWithUndo(text: String, before: SessionState, tabs: List<Tab>, shown: String? = null) {
+        val ids = tabs.map { it.id }.toSet()
+        val splits = before.splits.filter { g -> g.tabIds.any { it in ids } }
+        // Folders of open tabs go with their last tab: Undo puts them back with the tabs.
+        val folders = folderChains(before, tabs)
+        notice = Notice(text, "Undo", restoresTabs = true) {
+            store.update { st ->
+                val allFolders = st.folders + folders.filter { st.folder(it.id) == null && st.space(it.spaceId) != null }
+                val all = st.tabs + tabs.filter { st.tab(it.id) == null && st.space(it.spaceId) != null }
+                    .map { t -> t.copy(splitGroupId = null, folderId = t.folderId?.takeIf { id -> allFolders.any { it.id == id } }) }
+                // Splits come back too, when all their cards are still there and in no other split.
+                val back = splits.filter { g ->
+                    g.tabIds.all { id -> all.any { it.id == id && it.spaceId == g.spaceId && it.kind != TabKind.PIN && (it.splitGroupId == null || it.splitGroupId == g.id) } }
+                }
+                val groupOf = back.flatMap { g -> g.tabIds.map { it to g.id } }.toMap()
+                st.copy(
+                    tabs = all.map { t -> groupOf[t.id]?.let { t.copy(splitGroupId = it) } ?: t },
+                    folders = allFolders,
+                    splits = st.splits.filter { g -> back.none { it.id == g.id } } + back,
+                )
+            }
+            ids.forEach { if (store.current.tab(it) != null) app.history.removeArchived(it) }
+            if (shown in ids && store.current.tab(shown)?.spaceId == currentSpace().id) shown?.let { select(it, keepTabList = true) }
+        }
     }
 
     /** Split View holds up to four tabs. */
@@ -957,31 +1005,9 @@ class WindowController(val app: StrataApp, val windowId: String) {
             s.space(spaceId)?.takeIf { !it.isPrivate }?.let { app.history.archiveTab(t, it.storageId) }
             engine.close(t.id)
         }
-        val snapshot = victims
-        val ids = victims.map { it.id }.toSet()
-        val splits = s.splits.filter { g -> g.tabIds.any { it in ids } }
-        // Folders of open tabs go with their last tab: Undo puts them back with the tabs.
-        val folders = folderChains(s, victims)
-        store.removeTabs(ids)
+        store.removeTabs(victims.map { it.id }.toSet())
         if (all) store.clearSelection(windowId, spaceId)
-        notice = Notice("${snapshot.size} tabs cleared", "Undo", restoresTabs = true) {
-            store.update { st ->
-                val allFolders = st.folders + folders.filter { st.folder(it.id) == null }
-                val tabs = st.tabs + snapshot.filter { st.tab(it.id) == null }
-                    .map { t -> t.copy(splitGroupId = null, folderId = t.folderId?.takeIf { id -> allFolders.any { it.id == id } }) }
-                // Splits come back too, when all their cards are still there and in no other split.
-                val back = splits.filter { g ->
-                    g.tabIds.all { id -> tabs.any { it.id == id && it.spaceId == g.spaceId && it.kind != TabKind.PIN && (it.splitGroupId == null || it.splitGroupId == g.id) } }
-                }
-                val groupOf = back.flatMap { g -> g.tabIds.map { it to g.id } }.toMap()
-                st.copy(
-                    tabs = tabs.map { t -> groupOf[t.id]?.let { t.copy(splitGroupId = it) } ?: t },
-                    folders = allFolders,
-                    splits = st.splits.filter { g -> back.none { it.id == g.id } } + back,
-                )
-            }
-            snapshot.forEach { app.history.removeArchived(it.id) }
-        }
+        noticeWithUndo("${victims.size} tabs cleared", s, victims)
     }
 
     // ---- Organizing -----------------------------------------------------------------------
@@ -1037,10 +1063,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     fun newFolder(saved: Boolean, parentId: String? = null, withTab: String? = null): Folder {
-        val f = store.createFolder(currentSpace().id, "New Folder", parentId).let { f ->
-            store.updateFolder(f.id) { it.copy(saved = saved) }
-            f.copy(saved = saved)
-        }
+        val f = store.createFolder(currentSpace().id, "New Folder", parentId, saved)
         withTab?.let { store.moveTab(it, if (saved) TabKind.SAVED else TabKind.TEMP, f.id) }
         renameTarget = MenuTarget.FolderItem(f.id)
         return f
