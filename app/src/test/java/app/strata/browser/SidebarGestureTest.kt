@@ -582,6 +582,31 @@ class SidebarGestureTest {
         assertTrue("gone when done", changed(idle[0], pixels(points)[0]) <= 6)
     }
 
+    @Test
+    fun dragsFollowThePointerInARightToLeftLanguage() {
+        val c = window("Left page", "Right page")
+        app.store.createSplit(listOf(tab("Left page").id, tab("Right page").id))
+        compose.setContent { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { BrowserScreen(c) } }
+        compose.waitForIdle()
+        // The sidebar's edge, dragged away from the sidebar: wider.
+        val field = bounds("Address")
+        val onLeft = field.center.x < 640f
+        val width = app.settings.current.sidebarWidthDp
+        compose.onRoot().performMouseInput {
+            moveTo(Offset(if (onLeft) field.right + 4f else field.left - 4f, 420f)); press()
+            repeat(6) { moveBy(Offset(if (onLeft) 5f else -5f, 0f)) }
+            release()
+        }
+        compose.waitForIdle()
+        assertEquals((width + 30).toFloat(), app.settings.current.sidebarWidthDp.toFloat(), 3f)
+        // The divider between two panes goes where it is dragged.
+        fun divider() = bounds("Resize columns").center
+        val from = divider()
+        compose.onRoot().performMouseInput { moveTo(from); press(); repeat(6) { moveBy(Offset(10f, 0f)) }; release() }
+        compose.waitForIdle()
+        assertEquals(from.x + 60f, divider().x, 4f)
+    }
+
     // ---- Folders -----------------------------------------------------------------------------
 
     private fun host(id: String) = object : WindowHost {

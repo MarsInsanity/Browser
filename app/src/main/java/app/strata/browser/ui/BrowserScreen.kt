@@ -133,7 +133,14 @@ fun BrowserScreen(c: WindowController) {
     }
     val colors = app.strata.browser.ui.theme.animateSpaceColors(target)
     StrataTheme(settings, dynamic = space.theme.paletteId == app.strata.browser.ui.theme.Palettes.MATERIAL_ID) {
-        CompositionLocalProvider(LocalSpaceColors provides colors, LocalMetrics provides Metrics.from(settings)) {
+        // The window is laid out and dragged in screen coordinates (the sidebar's edge is a setting, not the
+        // start), and its text is English: mirrored for a right-to-left language, drags ran backwards. A Custom
+        // Tab has none of those; its side sheet is placed by the system at the language's own start or end.
+        val direction = if (c.customTab != null) androidx.compose.ui.platform.LocalLayoutDirection.current else androidx.compose.ui.unit.LayoutDirection.Ltr
+        CompositionLocalProvider(
+            LocalSpaceColors provides colors, LocalMetrics provides Metrics.from(settings),
+            androidx.compose.ui.platform.LocalLayoutDirection provides direction,
+        ) {
             SystemBars(lightIcons = colors.lightContent)
             // A Custom Tab sheet draws its own rounded card over the calling app: no window backdrop.
             val sheet = c.customTab?.partial == true && !c.customTabExpanded
