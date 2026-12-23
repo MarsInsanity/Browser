@@ -434,6 +434,7 @@ internal fun splitLayoutIcon(kind: SplitLayout) = when (kind) {
 @Composable
 internal fun SplitLayoutMenu(c: WindowController, group: SplitGroup, expanded: Boolean, onDismiss: () -> Unit) {
     val current = SplitTree.kind(group.arrangement)
+    if (expanded) app.strata.browser.ui.sidebar.KeepSidebar(c)
     androidx.compose.material3.DropdownMenu(expanded, onDismiss) {
         val options = listOf(SplitLayout.COLUMNS to "Side by Side", SplitLayout.ROWS to "Stacked") +
             if (group.tabIds.size >= 3) listOf(SplitLayout.GRID to "Grid") else emptyList()

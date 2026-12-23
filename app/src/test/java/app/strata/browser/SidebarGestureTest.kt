@@ -294,6 +294,59 @@ class SidebarGestureTest {
         compose.waitForIdle()
     }
 
+    @Test
+    fun aTabDraggedOutOfARevealedSidebarIsDroppedOnlyWhenLetGo() {
+        val c = window("On screen", "Beside it")
+        hoverRevealed(c)
+        val from = bounds("Beside it").center
+        compose.onRoot().performMouseInput {
+            moveTo(from); press()
+            repeat(10) { moveBy(Offset(40f, 0f), delayMillis = 16) }
+        }
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertTrue("the sidebar left with the drag still going", c.floatingSidebar)
+        assertNull("dropped while the button was still down", tab("Beside it").splitGroupId)
+        assertTrue(c.splitDropHint)
+        compose.onRoot().performMouseInput { release() }
+        compose.waitForIdle()
+        assertNotNull(tab("Beside it").splitGroupId)
+        assertEquals(tab("On screen").splitGroupId, tab("Beside it").splitGroupId)
+        assertFalse("the pointer is over the page: the sidebar goes", c.floatingSidebar)
+    }
+
+    @Test
+    fun aMenuOpenedInARevealedSidebarKeepsIt() {
+        val c = window("On screen", "Other page")
+        hoverRevealed(c)
+        val at = bounds("Other page").center
+        compose.onRoot().performMouseInput { moveTo(at); rightClick(at) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Mute Tab").assertExists()
+        // On its way to the menu, a window of its own, the pointer leaves the card.
+        main().performMouseInput { moveTo(at + Offset(2f, 0f)); moveTo(Offset(700f, 400f)) }
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertTrue("the sidebar left, and its menu with it", c.floatingSidebar)
+        // An entry picked with the pointer back over the card: the menu goes, the sidebar stays.
+        main().performMouseInput { moveTo(at) }
+        compose.onNodeWithText("Mute Tab").performClick()
+        compose.waitForIdle()
+        assertTrue(app.engine.session(tab("Other page").id).audioMuted)
+        assertTrue(c.floatingSidebar)
+        // Picked with the pointer over the page: both go.
+        compose.onRoot().performMouseInput { rightClick(at) }
+        compose.waitForIdle()
+        main().performMouseInput { moveTo(at + Offset(2f, 0f)); moveTo(Offset(700f, 400f)) }
+        compose.waitForIdle()
+        assertTrue(c.floatingSidebar)
+        compose.onNodeWithText("Unmute Tab").performClick()
+        compose.waitForIdle()
+        compose.onRoot().performMouseInput { moveTo(Offset(700f, 420f)) }
+        compose.waitForIdle()
+        assertFalse(c.floatingSidebar)
+    }
+
     // ---- Archive, History, Downloads ---------------------------------------------------------
 
     // ---- Compact layout ----------------------------------------------------------------------

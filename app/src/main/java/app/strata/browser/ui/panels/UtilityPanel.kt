@@ -172,6 +172,7 @@ private fun ArchiveList(c: WindowController, query: String) {
         }
     }
     if (confirmClear) {
+        app.strata.browser.ui.sidebar.KeepSidebar(c)
         ConfirmDialog(
             "Clear the Archive of ${space.name}?", "Every archived tab of this Space is deleted. This can't be undone.",
             confirm = "Clear", danger = true,
@@ -215,6 +216,7 @@ private fun HistoryList(c: WindowController, query: String) {
         }
     }
     if (confirmClear) {
+        app.strata.browser.ui.sidebar.KeepSidebar(c)
         ConfirmDialog(
             "Clear history in ${space.name}?",
             "Completed visits in this Space are deleted. This can't be undone." + sharedClearNote(c.store.current, space),

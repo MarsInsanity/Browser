@@ -166,6 +166,8 @@ class WindowController(val app: StrataApp, val windowId: String) {
     var customTabExpanded by mutableStateOf(false)
     /** The floating sidebar was opened on purpose (edge handle tap or swipe), not by hovering: it stays until dismissed. */
     var floatingSticky by mutableStateOf(false)
+    /** Open menus and dialogs of the sidebar: while there are any, one revealed by hovering stays (see KeepSidebar). */
+    var sidebarHolds = 0
     /** The sidebar is shown but the window is too narrow to dock it: it floats over the page (set by the wide layout). */
     var sidebarOverlaysPage by mutableStateOf(false)
     /** That floating sidebar was put away (a tab was picked, or a tap outside); the edge handle brings it back. */

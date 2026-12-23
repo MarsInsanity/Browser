@@ -207,9 +207,19 @@ private fun NavStrip(c: WindowController) {
     }
 }
 
+/** Composed while a menu or dialog of the sidebar is open: a sidebar revealed by hovering waits for it. */
+@Composable
+internal fun KeepSidebar(c: WindowController) {
+    androidx.compose.runtime.DisposableEffect(c) {
+        c.sidebarHolds++
+        onDispose { c.sidebarHolds-- }
+    }
+}
+
 @Composable
 fun HistoryMenu(c: WindowController, expanded: Boolean, onDismiss: () -> Unit) {
     val id = app.strata.browser.ui.focusedSessionState(c)?.tabId
+    if (expanded && id != null) KeepSidebar(c)
     DropdownMenu(expanded = expanded && id != null, onDismissRequest = onDismiss) {
         val entries = remember(expanded) { id?.let { c.engine.history(it) } ?: emptyList() }
         entries.withIndex().reversed().take(15).forEach { (i, e) ->
@@ -273,6 +283,7 @@ fun AddressField(c: WindowController, modifier: Modifier = Modifier) {
                 }
             }
         }
+        if (menu) KeepSidebar(c)
         DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem(text = { Text("Copy Link") }, onClick = { menu = false; c.copyLink() }, leadingIcon = { Icon(Icons.Rounded.Link, null) })
             DropdownMenuItem(text = { Text("Copy as Markdown") }, onClick = { menu = false; c.copyLink(markdown = true) }, leadingIcon = { Icon(Icons.Rounded.Code, null) })
@@ -1283,6 +1294,7 @@ private fun PickedTabsMenu(c: WindowController, onDismiss: () -> Unit) {
 @Composable
 fun TabMenu(c: WindowController, tab: Tab, expanded: Boolean, onDismiss: () -> Unit) {
     if (!expanded) return
+    KeepSidebar(c)
     if (c.multiSelection.size > 1 && tab.id in c.multiSelection) {
         PickedTabsMenu(c, onDismiss)
         return
@@ -1374,6 +1386,7 @@ fun TabMenu(c: WindowController, tab: Tab, expanded: Boolean, onDismiss: () -> U
 @Composable
 fun FolderMenu(c: WindowController, folder: Folder, expanded: Boolean, onDismiss: () -> Unit) {
     if (!expanded) return
+    KeepSidebar(c)
     var colorPicker by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
@@ -1410,6 +1423,7 @@ fun FolderMenu(c: WindowController, folder: Folder, expanded: Boolean, onDismiss
 @Composable
 fun NewMenu(c: WindowController, expanded: Boolean, onDismiss: () -> Unit) {
     if (!expanded) return
+    KeepSidebar(c)
     DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
         fun act(block: () -> Unit) = { onDismiss(); block() }
         MenuEntry("New Tab", Icons.Rounded.Add, onClick = act { c.newTab() })
@@ -1423,6 +1437,7 @@ fun NewMenu(c: WindowController, expanded: Boolean, onDismiss: () -> Unit) {
 fun SpaceMenu(c: WindowController, space: Space, expanded: Boolean, onDismiss: () -> Unit) {
     var enginePicker by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    if (expanded || confirmDelete || enginePicker) KeepSidebar(c)
     if (confirmDelete) {
         app.strata.browser.ui.components.DeleteSpaceDialog(
             c.app, space,
