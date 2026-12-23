@@ -62,6 +62,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -154,7 +156,8 @@ class SettingsActivity : ComponentActivity() {
 
 @Composable
 internal fun SettingsRoot(app: StrataApp, start: Page?, onClose: () -> Unit) {
-    var page by remember { mutableStateOf(start) }
+    // Kept when the system recreates the window: Advanced must also be back for a file picker's answer to reach it.
+    var page by rememberSaveable { mutableStateOf(start) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         // Edge to edge, nothing resizes the window for the keyboard: the page ends above it, so a field stays in view.
         BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
@@ -695,7 +698,10 @@ private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: 
 @Composable
 private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set: ((AppSettings) -> AppSettings) -> Unit) {
     val blocked by app.blocker.blockedFlow.collectAsState()
-    var filters by remember { mutableStateOf(s.customFilters) }
+    // Rules typed but not saved yet (null: none), kept when the system recreates the window. Not a very long
+    // list: the saved state goes through Binder, which fails past about a megabyte for everything in it.
+    val draftSaver = Saver<String?, String>(save = { draft -> draft?.takeIf { it.length <= 50_000 } }, restore = { it })
+    var draft by rememberSaveable(stateSaver = draftSaver) { mutableStateOf<String?>(null) }
     val prefs = app.getSharedPreferences("strata_blocker", 0)
     val updated = prefs.getLong("lists_updated_at", 0)
     Section(null) {
@@ -739,13 +745,17 @@ private fun Blocking(app: StrataApp, s: AppSettings, session: SessionState, set:
     Section("My filters") {
         Column(Modifier.padding(12.dp)) {
             OutlinedTextField(
-                filters, { filters = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
+                draft ?: s.customFilters, { draft = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 placeholder = { Text("example.com##.annoying-banner\n||tracker.example^") },
             )
             Row {
-                TextButton(onClick = { set { it.copy(customFilters = filters) }; app.blocker.rebuild() }) { Text("Save") }
-                TextButton(onClick = { filters = s.customFilters }) { Text("Revert") }
+                TextButton(onClick = {
+                    draft?.let { text -> set { it.copy(customFilters = text) } }
+                    draft = null
+                    app.blocker.rebuild()
+                }) { Text("Save") }
+                TextButton(onClick = { draft = null }) { Text("Revert") }
             }
         }
     }

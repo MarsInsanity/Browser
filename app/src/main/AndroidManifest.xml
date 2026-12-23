@@ -271,7 +271,7 @@
 
         <activity
             android:name=".ui.settings.SettingsActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection"
             android:exported="false"
             android:label="@string/settings"
             android:windowSoftInputMode="adjustResize" />
