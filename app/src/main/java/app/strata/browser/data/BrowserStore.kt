@@ -424,7 +424,12 @@ class BrowserStore(private val context: Context, private val archive: HistoryDb)
             homeUrl = if (kind == TabKind.TEMP) null else (tab.homeUrl ?: tab.url),
             splitGroupId = if (leavesSplit) null else tab.splitGroupId,
         )
-        base.copy(tabs = base.tabs.map { if (it.id == id) moved else it })
+        base.copy(
+            tabs = base.tabs.map { if (it.id == id) moved else it },
+            // Any window still showing it in the Space it left would open it there, with that Space's address and colors.
+            windows = if (targetSpace == tab.spaceId) base.windows
+            else base.windows.map { w -> w.copy(selectedTabs = w.selectedTabs.filter { (space, t) -> t != id || space == targetSpace }) },
+        )
     }
 
     fun setHomeUrl(id: String, url: String) = updateTab(id) { it.copy(homeUrl = url) }

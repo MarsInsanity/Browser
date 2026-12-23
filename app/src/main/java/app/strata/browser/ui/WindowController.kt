@@ -206,7 +206,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
     }
 
     fun selectedTabId(spaceId: String = currentSpace().id, s: SessionState = store.current): String? =
-        s.window(windowId)?.selectedTabs?.get(spaceId)?.takeIf { s.tab(it) != null }
+        s.window(windowId)?.selectedTabs?.get(spaceId)?.takeIf { s.tab(it)?.spaceId == spaceId }
 
     /** The tab that owns the address field: the selected tab, or the focused card of its split. */
     fun focusedTabId(s: SessionState = store.current): String? {
