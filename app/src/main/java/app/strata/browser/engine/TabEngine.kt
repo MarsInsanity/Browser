@@ -467,6 +467,7 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                 prepareScriptlets(s, url)
                 s.pageUrlForBlocking = url
                 s.levelCache = levelFor(s.tabId, url)
+                val fromDisk = s.tabId !in savedStates
                 val restored = restoreState(s.tabId)?.let { runCatching { wv.restoreState(it) }.getOrNull() }
                 val pending = s.pendingUrl
                 if (restored == null || restored.size == 0) {
@@ -481,7 +482,11 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
                     // Otherwise the restored page is what shows, and the address field follows it
                     // (never an older or newer address over it).
                     s.pendingUrl = null
-                    val next = (navigateTo ?: pending)?.takeIf { it != Urls.NEW_TAB }
+                    // The copy on disk is from the last time the app was left; the tab's address is kept
+                    // up to date. If the app died in use, go on to the page it showed last.
+                    val newer = app.store.current.tab(s.tabId)?.url
+                        ?.takeIf { fromDisk && Urls.isHttp(it) && !sameAddress(it, restored.currentItem?.url) }
+                    val next = (navigateTo ?: pending ?: newer)?.takeIf { it != Urls.NEW_TAB }
                     if (next != null) load(s, next, host)
                     else restored.currentItem?.let { item ->
                         item.title?.takeIf { it.isNotBlank() }?.let { s.title = it }
@@ -2393,6 +2398,21 @@ class TabEngine(private val app: StrataApp) : ComponentCallbacks2 {
             if (stripped == host || !stripped.contains('.')) return url
             return uri.buildUpon().encodedAuthority(stripped + if (uri.port != -1) ":${uri.port}" else "").build().toString()
         }
+
+        /** [url] as WebView writes it: a typed or synced address can lack the final slash or name the default port. */
+        internal fun addressKey(url: String?): String? {
+            val uri = url?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return url
+            val scheme = uri.scheme?.lowercase()
+            if (scheme != "http" && scheme != "https") return url
+            val host = uri.host?.lowercase()?.let { h -> runCatching { java.net.IDN.toASCII(h) }.getOrDefault(h) } ?: return url
+            val port = uri.port.takeIf { it != -1 && it != (if (scheme == "https") 443 else 80) }?.let { ":$it" }.orEmpty()
+            val query = uri.encodedQuery?.let { "?$it" }.orEmpty()
+            val fragment = uri.encodedFragment?.let { "#$it" }.orEmpty()
+            return "$scheme://$host$port${uri.encodedPath.orEmpty().ifEmpty { "/" }}$query$fragment"
+        }
+
+        /** Whether [a] and [b] are the same page, whichever way they are written. */
+        internal fun sameAddress(a: String?, b: String?): Boolean = a == b || addressKey(a) == addressKey(b)
 
         /**
          * A scriptlet bundle that runs at most once per frame. A cross-origin frame whose origin also
