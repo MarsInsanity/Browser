@@ -137,8 +137,10 @@ object Shortcuts {
         if (c.palette != null && (e.keyCode == KeyEvent.KEYCODE_ESCAPE || (ctrl && !shift && !alt && e.keyCode in setOf(KeyEvent.KEYCODE_N, KeyEvent.KEYCODE_P)))) return false
         val locked = c.app.isLocked(c.currentSpace())
         // "+" and "-" zoom by what the key types: on many layouts they are where the US has ] [ = / or 6.
+        // Not the "+" on the Czech and Slovak 1 key, though: Ctrl+1 is the first tab everywhere.
+        val digit = e.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 && !shift
         if (ctrl && !alt) when (e.getUnicodeChar(e.metaState and KeyEvent.META_SHIFT_MASK)) {
-            '+'.code -> return locked || pageShown(c).also { if (it) c.zoom(1) }
+            '+'.code -> if (!digit) return locked || pageShown(c).also { if (it) c.zoom(1) }
             '-'.code -> return locked || pageShown(c).also { if (it) c.zoom(-1) }
         }
         // Tab and Space selection by number.

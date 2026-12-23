@@ -227,8 +227,10 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     // A tab titled exactly what was typed comes before those that only contain it (a stable sort keeps
     // the rest in sidebar order), so a run of partial matches can't push it out of the rows.
     val exact = { t: Tab -> t.displayTitle.trim().equals(q, ignoreCase = true) }
-    val fixed = Urls.fixup(q, c.searchTemplate(space))
-    val isAddress = looksLikeUrl && Urls.isAddress(q)
+    // A name on the user's own network (pi.hole, wiki.corp) that they have opened before is an address too.
+    val visited = if (looksLikeUrl && !Urls.isAddress(q)) visitedAddress(q, history, s.tabsIn(space.id)) else null
+    val fixed = visited ?: Urls.fixup(q, c.searchTemplate(space))
+    val isAddress = visited != null || (looksLikeUrl && Urls.isAddress(q))
     val showsAddress = { t: Tab -> isAddress && Urls.sameAddress(t.url, fixed) }
     val openTabs = s.tabs.filter { t ->
         val sp = s.space(t.spaceId)
@@ -242,7 +244,7 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     val tabMatch = if (q.length < 2) null else inSpace.firstOrNull(exact) ?: inSpace.firstOrNull(showsAddress) ?: inSpace.firstOrNull { t ->
         val host = Urls.displayHost(t.url)
         // A whole address opens: a tab on another page of that site is listed below. Part of a name goes to its tab.
-        if (isAddress) host.startsWith(lower) && host != lower
+        if (isAddress) host.startsWith(lower) && host != lower && !Urls.isCompleteName(q)
         else host.startsWith(lower) || t.displayTitle.lowercase().startsWith(lower)
     }
     if (tabMatch != null) top += PaletteItem.SwitchTab(tabMatch, null)
@@ -273,9 +275,18 @@ fun buildSections(c: WindowController, query: String, history: List<HistoryItem>
     return sections
 }
 
+/** The address of [typed], a host name with an ending the internet doesn't have, when a page of that host was opened before. */
+private fun visitedAddress(typed: String, history: List<HistoryItem>, tabs: List<Tab>): String? {
+    val address = Urls.address(typed) ?: return null
+    val host = Urls.host(address) ?: return null
+    val page = (tabs.map { it.url } + history.map { it.url }).firstOrNull { Urls.host(it) == host } ?: return null
+    // Routers and the like often have no https:// at all: the page opened before says which it is.
+    return if (page.startsWith("http://", ignoreCase = true)) "http://" + address.substringAfter("://") else address
+}
+
 /** Gray inline completion of a host the user often visits. */
 fun completionFor(query: String, history: List<HistoryItem>, tabs: List<Tab>): String? {
-    if (query.length < 2 || query.contains(' ') || query.contains('/')) return null
+    if (query.length < 2 || query.contains(' ') || query.contains('/') || Urls.isCompleteName(query)) return null
     val lower = query.lowercase()
     val hosts = (tabs.map { it.url } + history.map { it.url }).mapNotNull { Urls.host(it)?.removePrefix("www.") }
     return hosts.firstOrNull { it.startsWith(lower) && it.length > lower.length }
@@ -387,7 +398,9 @@ private fun PaletteContent(c: WindowController, mode: PaletteMode, scrim: Float,
 
     fun submit(where: OpenIn) {
         if (completion != null && flat.getOrNull(selectedIndex) !is PaletteItem.SwitchTab && selectedIndex == 0) {
-            val url = Urls.fixup(completion, c.searchTemplate(space), anyEnding = true) // a site visited before
+            // A site visited before.
+            val url = (if (Urls.isAddress(completion)) null else visitedAddress(completion, history, c.store.current.tabsIn(space.id)))
+                ?: Urls.fixup(completion, c.searchTemplate(space), anyEnding = true)
             c.palette = null
             if (mode == PaletteMode.NEW_TAB) c.openFromNewTab(url, where) else c.open(url, where)
             c.focusPage(where)

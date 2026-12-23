@@ -33,11 +33,13 @@ import app.strata.browser.ui.command.Calculator
 import app.strata.browser.ui.command.PaletteItem
 import app.strata.browser.ui.command.PaletteSection
 import app.strata.browser.ui.command.buildSections
+import app.strata.browser.ui.command.completionFor
 import app.strata.browser.ui.command.paletteActions
 import app.strata.browser.ui.customtab.CustomTabConfig
 import app.strata.browser.util.Urls
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -125,6 +127,15 @@ class KeysAndPaletteTest {
             val first = buildSections(c, q, emptyList(), emptyList()).first().items.first()
             assertEquals(q, home.id, (first as? PaletteItem.SwitchTab)?.tab?.id)
         }
+        // A complete name isn't the start of a longer one: not another country's site, nor another site altogether.
+        val au = open(space, "https://www.amazon.com.au/gp/cart", "Cart")
+        val company = open(space, "https://x.company.com/", "Company")
+        for ((q, other) in listOf("amazon.com" to au, "x.com" to company)) {
+            assertEquals("https://$q", (buildSections(c, q, emptyList(), emptyList()).first().items.first() as? PaletteItem.Open)?.url)
+            assertNull("Return would open the completion", completionFor(q, emptyList(), listOf(other)))
+        }
+        assertEquals("amazon.com.au", completionFor("amazon.co", emptyList(), listOf(au)))
+        assertEquals("github.com", completionFor("github.co", emptyList(), listOf(home)))
     }
 
     @Test
@@ -157,6 +168,12 @@ class KeysAndPaletteTest {
         val engine = app.settings.searchEngineFor(c.currentSpace()).name
         val top = buildSections(c, "node.js", emptyList(), emptyList()).first().items
         assertEquals(listOf(PaletteItem.Search("node.js", engine), PaletteItem.Open("https://node.js", "node.js", "Open address")), top)
+        // One on the user's own network opens once they have been there, as it was opened then.
+        fun visited(vararg urls: String) = urls.mapIndexed { i, url -> HistoryItem(i + 1L, url, "", 3, 0) }
+        assertEquals(PaletteItem.Open("https://wiki.corp", "wiki.corp", "Open address"),
+            buildSections(c, "wiki.corp", visited("https://wiki.corp/start"), emptyList()).first().items.first())
+        assertEquals("http://pi.hole", (buildSections(c, "pi.hole", visited("https://other.test/pi.hole", "http://pi.hole/admin"), emptyList()).first().items.first() as PaletteItem.Open).url)
+        assertTrue(buildSections(c, "node.js", visited("https://nodejs.org/node.js"), emptyList()).first().items.first() is PaletteItem.Search)
         val address = buildSections(c, "example.com", emptyList(), emptyList()).first().items
         assertTrue("$address", address[0] is PaletteItem.Open && address[1] is PaletteItem.Search)
     }
@@ -237,6 +254,12 @@ class KeysAndPaletteTest {
         }
         assertTrue(zoom() < start)
         assertEquals("no tab was picked", tabs.first().id, c.selectedTabId())
+        // Czech and Slovak keyboards type "+" with the 1 key: Ctrl+1 is still the first tab.
+        c.select(tabs[3].id)
+        assertTrue(Shortcuts.handle(c, LayoutKey(KeyEvent.KEYCODE_1, '+', ctrl)))
+        assertEquals(c.orderedTabs().first().id, c.selectedTabId())
+        assertNotEquals(tabs[3].id, c.selectedTabId())
+        c.select(tabs.first().id)
         // Under the Reader they wait like the other zoom keys, and never go Back or Forward instead.
         c.reader = ReaderContent(tabs.first().id, "T1", null, "<p>Text</p>", null)
         assertFalse(Shortcuts.handle(c, LayoutKey(KeyEvent.KEYCODE_RIGHT_BRACKET, '+', ctrl)))

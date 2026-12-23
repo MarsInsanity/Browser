@@ -52,6 +52,17 @@ object Urls {
         return searchUrl(text, searchTemplate)
     }
 
+    private val completeEndings = setOf("com", "org", "net", "edu", "gov")
+
+    /**
+     * Whether [text] is a whole host name that isn't the start of a longer one: amazon.com is not on the way to
+     * amazon.com.au. Two-letter endings are left out, being where github.com and bbc.co.uk pass through.
+     */
+    fun isCompleteName(text: String): Boolean {
+        val labels = text.lowercase(Locale.ROOT).split('.')
+        return labels.size > 1 && labels.none { it.isEmpty() } && labels.last() in completeEndings
+    }
+
     /** Whether [input] typed in the address field opens a page rather than searching. */
     fun isAddress(input: String): Boolean = !fixup(input, NO_SEARCH).startsWith(NO_SEARCH.substringBefore('%'))
 
