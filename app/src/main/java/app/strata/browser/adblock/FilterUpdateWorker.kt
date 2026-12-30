@@ -18,6 +18,8 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
 
 /** Refreshes filter lists in the background (every few days, on unmetered-or-any network). */
@@ -87,7 +89,9 @@ class FilterUpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
             val tmp = File(dir, "$id.tmp")
             val kept = try {
                 tmp.writeText(body)
-                tmp.renameTo(File(dir, "$id.txt"))
+                // Unlike renameTo, Files.move replaces an existing destination on the Windows test host.
+                Files.move(tmp.toPath(), File(dir, "$id.txt").toPath(), StandardCopyOption.REPLACE_EXISTING)
+                true
             } catch (t: Throwable) {
                 Log.w(TAG, "$id: can't store the list: ${t.message}")
                 false

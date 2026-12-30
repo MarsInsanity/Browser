@@ -177,6 +177,7 @@ class NavigationTest {
 
         // The app died in front, and starts again with what is on disk.
         fun restart(): TabSession {
+            app.engine.awaitStateWrites()
             val engine = TabEngine(app)
             app.unregisterComponentCallbacks(engine)
             engine.registerHost(host)

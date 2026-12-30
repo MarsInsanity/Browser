@@ -40,6 +40,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -75,6 +76,14 @@ class SavedDataTest {
         override fun getDatabasePath(name: String) = File(dir, name)
     }
     private val session = File(dir, "session.json")
+
+    /** Whether this host can replace a file by rename, as AtomicFile requires. */
+    private fun replacesOnRename(): Boolean {
+        val base = File(dir, "rename-probe").apply { writeText("old") }
+        return runCatching {
+            File(dir, "rename-probe.new").apply { writeText("new") }.renameTo(base)
+        }.getOrDefault(false)
+    }
 
     private fun waitFor(what: String, ms: Long = 5_000, cond: () -> Boolean) {
         val end = System.currentTimeMillis() + ms
@@ -193,6 +202,7 @@ class SavedDataTest {
             Thread.sleep(100)
         }
         assertTrue("saved while the title kept changing", session.exists() && "opened-meanwhile" in session.readText())
+        assumeTrue("the host can't replace a file by rename, so no save after the first is readable", replacesOnRename())
 
         // A change that changes nothing doesn't write the whole session again.
         waitFor("the last title is saved") { "New message ${i - 1}" in session.readText() }
