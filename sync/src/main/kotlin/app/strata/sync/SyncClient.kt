@@ -14,9 +14,9 @@ import kotlinx.serialization.json.contentOrNull
 import okhttp3.OkHttpClient
 
 /**
- * Firefox Sync 1.5 client for the engines Zen uses (§7). Read-mostly and never destructive: it never writes
- * meta/global, crypto/keys or meta/syncids, never wipes, and only writes our own clients/tabs records and the
- * history the app hands it.
+ * Firefox Sync 1.5 client for the engines Zen uses (§7). Read-mostly: it never writes meta/global, crypto/keys
+ * or meta/syncids, and only writes our own clients/tabs records and the history the app hands it. Local engine
+ * wipes are delegated to [LocalData.onWipeEngine] before their commands are acknowledged.
  */
 class SyncClient(
     private val http: OkHttpClient,
@@ -32,9 +32,10 @@ class SyncClient(
      */
     suspend fun sync(account: FxaAccount, local: LocalData): SyncResult {
         var acct = account
+        val wipedEngines = mutableSetOf<String>()
         for (attempt in 0 until 2) {
             try {
-                return SyncPass(http, auth, options, clock, acct, local).run()
+                return SyncPass(http, auth, options, clock, acct, local, wipedEngines).run()
             } catch (e: NodeReassigned) {
                 acct = e.account
             }
@@ -76,6 +77,7 @@ private class SyncPass(
     private val clock: () -> Long,
     account: FxaAccount,
     private val local: LocalData,
+    private val wipedEngines: MutableSet<String>,
 ) {
     private val s = StorageSession(http, auth, account, clock)
     private val errors = mutableListOf<String>()
@@ -150,11 +152,11 @@ private class SyncPass(
 
         val requested = requestedEngines()
         if ("clients" in requested) engine("clients") { syncClients() }
-        if ("tabs" in requested) engine("tabs") { syncTabs() }
-        if ("bookmarks" in requested) engine("bookmarks") { syncBookmarks() }
-        if ("history" in requested) engine("history") { syncHistory() }
-        if ("passwords" in requested) engine("passwords") { syncPasswords() }
-        if ("spaces" in requested) engine("spaces") { syncSpaces() }
+        if ("tabs" in requested && "tabs" !in wipedEngines) engine("tabs") { syncTabs() }
+        if ("bookmarks" in requested && "bookmarks" !in wipedEngines) engine("bookmarks") { syncBookmarks() }
+        if ("history" in requested && "history" !in wipedEngines) engine("history") { syncHistory() }
+        if ("passwords" in requested && "passwords" !in wipedEngines) engine("passwords") { syncPasswords() }
+        if ("spaces" in requested && "spaces" !in wipedEngines) engine("spaces") { syncSpaces() }
         if ("tabs" !in requested) removeOwnTabs()
 
         cleanUpOldOwnRecords()
@@ -174,6 +176,7 @@ private class SyncPass(
             deletedHistoryIds = deletedHistory.keys.toList(),
             deletedHistoryAtMs = deletedHistory.toMap(),
             clientCommands = clientCommands.toList(),
+            wipedEngines = wipedEngines.toSet(),
         )
     }
 
@@ -315,6 +318,8 @@ private class SyncPass(
             throw e
         } catch (e: SyncException.UpgradeRequired) {
             throw e
+        } catch (e: SyncException.WipeFailed) {
+            throw e
         } catch (e: java.io.IOException) {
             // The connection dropped: end the pass (as a Network error, keeping what it got) rather than have every
             // engine after this one wait out its own timeouts and the pass then report itself as synced.
@@ -385,7 +390,23 @@ private class SyncPass(
                     cmd == null -> kept += el
                     name == "resetAll" && args.isEmpty() -> { resetEngine(null); handled += cmd }
                     name == "resetEngine" && args.size == 1 && args[0] != null -> { resetEngine(args[0]); handled += cmd }
-                    name == "wipeEngine" && args.size == 1 && args[0] != null -> { resetEngine(args[0]); handled += cmd }
+                    name == "wipeEngine" && args.size == 1 && args[0] != null -> {
+                        val engineName = args[0]!!
+                        if (engineName !in ENGINE_VERSIONS) {
+                            kept += el // A newer client may understand this engine; leave its command intact.
+                        } else {
+                            // Never upload pre-wipe data or acknowledge a known engine whose local wipe failed.
+                            val wiped = try { local.onWipeEngine(engineName) } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                throw SyncException.WipeFailed("Could not wipe local $engineName data; the command was kept", e)
+                            }
+                            if (!wiped) throw SyncException.WipeFailed("Could not wipe local $engineName data; the command was kept")
+                            resetEngine(engineName)
+                            wipedEngines += engineName
+                            handled += cmd
+                        }
+                    }
                     name == "logout" && args.isEmpty() -> handled += cmd
                     else -> kept += el
                 }
@@ -653,5 +674,6 @@ private fun SyncException.withAccount(a: FxaAccount): SyncException = when (this
     is SyncException.Backoff -> SyncException.Backoff(untilMs, message ?: "", a)
     is SyncException.Http -> SyncException.Http(status, errno, message ?: "", a)
     is SyncException.Network -> SyncException.Network(message ?: "", cause, a)
+    is SyncException.WipeFailed -> SyncException.WipeFailed(message ?: "", cause, a)
     is SyncException.SignInFailed -> this
 }

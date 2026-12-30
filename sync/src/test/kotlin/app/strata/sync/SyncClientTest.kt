@@ -46,7 +46,12 @@ class SyncClientTest {
         ),
         history: List<LocalVisit> = emptyList(),
         engines: Set<String> = allEngines,
-    ) = LocalData("Strata on Pixel Tablet", tabs, history, null, engines, clientInfo = ClientInfo(appPackage = "app.strata", device = "Pixel Tablet"))
+        onWipeEngine: suspend (String) -> Boolean = { false },
+    ) = LocalData(
+        "Strata on Pixel Tablet", tabs, history, null, engines,
+        clientInfo = ClientInfo(appPackage = "app.strata", device = "Pixel Tablet"),
+        onWipeEngine = onWipeEngine,
+    )
 
     private fun populateZenAccount() {
         fake.setupMetaAndKeys()
@@ -457,12 +462,73 @@ class SyncClientTest {
         // Register first so the device id is ours, then plant commands in our record.
         val registered = auth.registerOrUpdateDevice(acct, "Strata on Pixel Tablet", "tablet")
         fake.putRecord("clients", """{"id":"${fake.deviceId}","name":"Strata on Pixel Tablet","type":"mobile","formfactor":"tablet","fxaDeviceId":"${fake.deviceId}","commands":[
-            {"command":"wipeEngine","args":["history"]},{"command":"resetEngine","args":["bookmarks"]},{"command":"someFutureCommand","args":["x"]}]}""")
-        val result = client.sync(registered, localData())
+            {"command":"wipeEngine","args":["history"]},{"command":"resetEngine","args":["bookmarks"]},
+            {"command":"someFutureCommand","args":["x"]},{"command":"wipeEngine","args":["future"]}]}""")
+        val wiped = mutableListOf<String>()
+        val historyRequests = fake.requests.count { "/storage/history" in it.path }
+        val result = client.sync(registered, localData(
+            history = listOf(LocalVisit(42, "https://pre-wipe.example/", "Before", listOf(1764287900000L to 1))),
+            onWipeEngine = { name -> wiped += name; true },
+        ))
+        assertEquals(listOf("history"), wiped)
+        assertEquals(setOf("history"), result.wipedEngines)
         assertEquals(listOf(ClientCommand("wipeEngine", listOf("history"))), result.clientCommands)
+        assertEquals("the wiped engine is not read or uploaded again in this pass", historyRequests, fake.requests.count { "/storage/history" in it.path })
+        assertNull(result.engineStatus["history"])
         val cmds = fake.decrypt("clients", fake.deviceId)["commands"] as JsonArray
-        assertEquals(listOf("someFutureCommand"), cmds.map { it.jsonObject["command"]!!.jsonPrimitive.content })
+        assertEquals(listOf("someFutureCommand", "wipeEngine"), cmds.map { it.jsonObject["command"]!!.jsonPrimitive.content })
         assertEquals(emptyList<String>(), result.errors)
+    }
+
+    @Test fun aDeclinedLocalWipeKeepsTheCommandAndStopsThePass() = runBlocking {
+        populateZenAccount()
+        val acct = fake.account().copy(deviceId = fake.deviceId, deviceName = "Strata on Pixel Tablet", deviceType = "tablet")
+        val registered = auth.registerOrUpdateDevice(acct, "Strata on Pixel Tablet", "tablet")
+        fake.putRecord("clients", """{"id":"${fake.deviceId}","name":"Strata on Pixel Tablet","type":"mobile","formfactor":"tablet","fxaDeviceId":"${fake.deviceId}","commands":[
+            {"command":"wipeEngine","args":["history"]}]}""")
+        val historyRequests = fake.requests.count { "/storage/history" in it.path }
+        try {
+            client.sync(registered, localData(
+                history = listOf(LocalVisit(42, "https://pre-wipe.example/", "Before", listOf(1764287900000L to 1))),
+            ))
+            fail("a declined local wipe must fail the pass")
+        } catch (e: SyncException.WipeFailed) {
+            assertNotNull(e.account)
+        }
+        assertEquals(historyRequests, fake.requests.count { "/storage/history" in it.path })
+        val cmds = fake.decrypt("clients", fake.deviceId)["commands"] as JsonArray
+        assertEquals(listOf("wipeEngine"), cmds.map { it.jsonObject["command"]!!.jsonPrimitive.content })
+
+        val retried = client.sync(registered, localData(onWipeEngine = { true }))
+        assertEquals(setOf("history"), retried.wipedEngines)
+        assertEquals(historyRequests, fake.requests.count { "/storage/history" in it.path })
+        assertEquals(0, (fake.decrypt("clients", fake.deviceId)["commands"] as JsonArray).size)
+    }
+
+    @Test fun aWipeSurvivesNodeReassignmentWithoutUploadingOldData() = runBlocking {
+        populateZenAccount()
+        val acct = fake.account().copy(deviceId = fake.deviceId, deviceName = "Strata on Pixel Tablet", deviceType = "tablet")
+        val registered = auth.registerOrUpdateDevice(acct, "Strata on Pixel Tablet", "tablet")
+        fake.putRecord("clients", """{"id":"${fake.deviceId}","name":"Strata on Pixel Tablet","type":"mobile","formfactor":"tablet","fxaDeviceId":"${fake.deviceId}","commands":[
+            {"command":"wipeEngine","args":["history"]}]}""")
+        fake.reassignNodeOn = "/storage/tabs" // the clients ack is written first; the next engine moves nodes
+        val historyRequests = fake.requests.count { "/storage/history" in it.path }
+        val tokenHits = fake.tokenServerHits
+        val wiped = mutableListOf<String>()
+
+        val result = client.sync(registered, localData(
+            history = listOf(LocalVisit(42, "https://pre-wipe.example/", "Before", listOf(1764287900000L to 1))),
+            onWipeEngine = { name -> wiped += name; true },
+        ))
+
+        assertEquals(listOf("history"), wiped)
+        assertEquals(setOf("history"), result.wipedEngines)
+        assertEquals("/storage/1.5/43", fake.apiPath)
+        assertEquals("the 401 forced a token refresh before the retry", tokenHits + 2, fake.tokenServerHits)
+        assertEquals(fake.url(fake.apiPath), result.account.sync.apiEndpoint)
+        assertEquals("the retry still skips the wiped engine", historyRequests, fake.requests.count { "/storage/history" in it.path })
+        assertNull(result.engineStatus["history"])
+        assertEquals(0, (fake.decrypt("clients", fake.deviceId)["commands"] as JsonArray).size)
     }
 
     @Test fun backoffIsHonoured() = runBlocking {

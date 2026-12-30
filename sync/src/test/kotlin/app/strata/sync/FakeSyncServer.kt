@@ -49,6 +49,8 @@ class FakeSyncServer : Dispatcher() {
     var configuration: JsonObject? = null
     var beforeWrite: ((collection: String) -> Unit)? = null
     var reject401Once = false
+    /** Next request under this path prefix gets a 401 and moves the fake to a new storage node. */
+    var reassignNodeOn: String? = null
     var tokenServerHits = 0
     var deviceRegistrations = mutableListOf<JsonObject>()
     var hawkFailures = 0
@@ -180,6 +182,13 @@ class FakeSyncServer : Dispatcher() {
     private fun storage(request: RecordedRequest, rel: String, body: String): MockResponse {
         if (!verifyHawk(request, body)) {
             hawkFailures++
+            return json(401, "{}")
+        }
+        val reassign = reassignNodeOn
+        if (reassign != null && rel.startsWith(reassign)) {
+            reassignNodeOn = null
+            tokenId = "token-id-2"
+            apiPath = "/storage/1.5/43"
             return json(401, "{}")
         }
         if (reject401Once) {

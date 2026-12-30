@@ -177,6 +177,9 @@ data class LocalData(
     val forceDownload: Set<String> = emptySet(),
     /** Experimental, only used when [SyncOptions.enableZenSpacesWrites] is true. Cleartexts from [ZenSpaces.buildUploadRecords]. */
     val zenSpacesToUpload: List<kotlinx.serialization.json.JsonObject> = emptyList(),
+    /** Delete one engine's local sync data before acknowledging wipeEngine. False keeps the command and aborts the pass.
+     * Must be idempotent: a node reassignment can retry the pass and call the hook again. */
+    val onWipeEngine: suspend (String) -> Boolean = { false },
 )
 
 /** Extra fields for our clients record (§5.2). */
@@ -263,6 +266,8 @@ data class SyncResult(
     val deletedHistoryAtMs: Map<String, Long> = emptyMap(),
     /** Clients-engine commands addressed to us that the app should act on ("wipeEngine", "logout"). */
     val clientCommands: List<ClientCommand> = emptyList(),
+    /** Engines whose local data was wiped during this pass; their collections were not synced again. */
+    val wipedEngines: Set<String> = emptySet(),
 )
 
 data class RemoteClient(
@@ -430,6 +435,10 @@ sealed class SyncException(message: String, cause: Throwable? = null, val accoun
 
     /** Network failure (wraps the [java.io.IOException]); retry later. */
     class Network(message: String, cause: Throwable?, account: FxaAccount? = null) : SyncException(message, cause, account)
+
+    /** A remote wipe could not be applied locally; its command remains on the server. */
+    class WipeFailed(message: String, cause: Throwable? = null, account: FxaAccount? = null) :
+        SyncException(message, cause, account)
 
     /** Sign-in finished without the expected tokens or keys. */
     class SignInFailed(message: String, cause: Throwable? = null) : SyncException(message, cause, null)

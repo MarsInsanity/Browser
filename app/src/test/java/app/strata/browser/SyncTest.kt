@@ -43,9 +43,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -127,6 +129,25 @@ class SyncTest {
 
         // A Space picked for history in Settings gets it.
         assertTrue(sync.isNewHistorySpace(synced, other))
+    }
+
+    @Test
+    fun nonWebTabsFromSyncAreNotPublished() {
+        val sync = app.sync
+        val good = RemoteTab("Good", "https://sync-tab-good.example.com/", null, lastUsed = 2)
+        val bad = listOf(
+            RemoteTab("JS", "javascript:alert(1)", null, lastUsed = 5),
+            RemoteTab("Content", "content://settings/system", null, lastUsed = 4),
+            RemoteTab("File", "file:///data/data/app.strata.browser/shared_prefs/private.xml", null, lastUsed = 3),
+            RemoteTab("Data", "data:text/html,hello", null, lastUsed = 1),
+        )
+        sync.keepRemoteClients(listOf(
+            RemoteClient("zen1", "Zen", "desktop", "fxa1", lastModified = 1, tabs = bad + good),
+            RemoteClient("stale", "Stale", "desktop", "fxa2", lastModified = 1, tabs = listOf(good), isStale = true),
+        ))
+        val clients = sync.remoteClients.value
+        assertEquals(listOf("zen1"), clients.map { it.id })
+        assertEquals(listOf(good), clients.single().tabs)
     }
 
     @Test
@@ -710,6 +731,25 @@ class SyncTest {
     }
 
     @Test
+    fun nonWebAddressesFromSyncNeverEnterHistory() {
+        val db = app.history
+        val sid = app.store.current.orderedSpaces().first { !it.isPrivate }.storageId
+        val good = "https://sync-good.example.com/"
+        val bad = listOf(
+            "javascript:alert(1)",
+            "content://settings/system",
+            "file:///data/data/app.strata.browser/shared_prefs/private.xml",
+            "data:text/html,<script>alert(1)</script>",
+        )
+        val remote = bad.map { RemoteVisit(it, "Bad", 1000) } + RemoteVisit(good, "Good", 1000)
+        app.sync.applyHistory(sid, passResult(remote), emptyList())
+        db.awaitWrites()
+        val urls = db.recent(sid).map { it.url }
+        assertTrue(good in urls)
+        assertTrue(bad.none { it in urls })
+    }
+
+    @Test
     fun pagesDeletedInZenAreDeletedHereToo() {
         val db = app.history
         val sid = app.store.current.orderedSpaces().first { !it.isPrivate }.storageId
@@ -733,6 +773,78 @@ class SyncTest {
         assertTrue("a page visited here since stays", since in all())
         assertTrue(kept in all())
         assertEquals(emptyList<String>(), db.search(sid, "from-zen").map { it.url })
+    }
+
+    @Test
+    fun aRemoteHistoryWipeClearsOnlyTheSyncedSpace() = runBlocking {
+        val sync = app.sync
+        val space = sync.historySpace()!!
+        val other = app.store.createSpace("Other", "O", space.theme)
+        app.history.recordVisit(space.storageId, "https://synced.example/", "Synced")
+        app.history.recordVisit(other.storageId, "https://local.example/", "Local")
+        app.history.awaitWrites()
+        assertEquals(listOf("https://synced.example/"), app.history.recent(space.storageId).map { it.url })
+        assertEquals(listOf("https://local.example/"), app.history.recent(other.storageId).map { it.url })
+        sync.updatePrefs { it.copy(historyDownloadedTo = space.id) }
+
+        assertTrue(sync.wipeEngine("history"))
+
+        assertEquals(emptyList<String>(), app.history.recent(space.storageId).map { it.url })
+        assertEquals(listOf("https://local.example/"), app.history.recent(other.storageId).map { it.url })
+        assertNull(sync.prefs.value.historyDownloadedTo)
+    }
+
+    @Test
+    fun remoteWipesClearSyncCachesButKeepTheUserLibrary() = runBlocking {
+        val sync = app.sync
+        val space = sync.historySpace()!!
+        val saved = app.store.openTab(space.id, "https://saved.example/", TabKind.SAVED)
+        val zen = zen("""{"id":"{aaaa}","kind":"space","data":{"uuid":"{aaaa}","name":"Work","icon":null,"theme":null,"containerGuid":null,"children":[]}}""")
+        val bookmarks = BookmarkNode(BookmarkNode.ROOT, BookmarkType.FOLDER, null, null, null)
+        val zenFile = File(app.filesDir, "sync-zen-spaces.json")
+        val bookmarksFile = File(app.filesDir, "sync-zen-bookmarks.json")
+        sync.keepZenSpaces(zen)
+        sync.keepBookmarks(bookmarks)
+        val remote = RemoteClient("zen1", "Zen", "desktop", "fxa1", lastModified = 1,
+            tabs = listOf(RemoteTab("Page", "https://remote.example/", null, 1)))
+        sync.keepRemoteClients(listOf(remote))
+        assertTrue(zenFile.exists())
+        assertTrue(bookmarksFile.exists())
+
+        assertTrue(sync.wipeEngine("tabs"))
+        assertTrue(sync.remoteClients.value.single().tabs.isEmpty())
+        assertTrue(sync.remoteClients.value.single().tabGroups.isEmpty())
+        assertNotNull(app.store.current.tab(saved.id))
+        assertTrue(sync.wipeEngine("clients"))
+        assertTrue(sync.remoteClients.value.isEmpty())
+        sync.keepRemoteClients(listOf(remote))
+        assertEquals(1, sync.remoteClients.value.size)
+        sync.keepRemoteClients(listOf(remote), setOf("clients"))
+        assertTrue(sync.remoteClients.value.isEmpty())
+        assertTrue(sync.wipeEngine("bookmarks"))
+        assertTrue(sync.wipeEngine("spaces"))
+
+        assertNull(sync.bookmarks.value)
+        assertNull(sync.zenSpaces.value)
+        assertFalse(bookmarksFile.exists())
+        assertFalse(zenFile.exists())
+        assertNotNull(app.store.current.tab(saved.id))
+        assertNotNull(app.store.current.space(space.id))
+        assertTrue(sync.wipeEngine("passwords"))
+        assertFalse(sync.wipeEngine("future"))
+    }
+
+    @Test
+    fun aFailedCacheDeleteIsNotAcknowledged() = runBlocking {
+        val file = File(app.filesDir, "sync-zen-spaces.json")
+        file.deleteRecursively()
+        assertTrue(file.mkdirs())
+        File(file, "child").writeText("x")
+        val sync = SyncController(app)
+
+        assertFalse(sync.wipeEngine("spaces"))
+        assertTrue(file.exists())
+        assertTrue(file.deleteRecursively())
     }
 
     @Test

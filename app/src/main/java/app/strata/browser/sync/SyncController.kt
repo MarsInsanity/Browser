@@ -191,9 +191,12 @@ class SyncController(private val app: StrataApp) {
 
     private fun read(file: AtomicFile): String? = runCatching { if (file.baseFile.exists()) String(file.readFully()) else null }.getOrNull()
 
-    private fun write(file: AtomicFile, text: String?) {
-        if (text == null) { file.delete(); return }
-        runCatching {
+    private fun write(file: AtomicFile, text: String?): Boolean {
+        if (text == null) {
+            file.delete()
+            return !file.baseFile.exists()
+        }
+        return runCatching {
             val out = file.startWrite()
             try {
                 out.write(text.toByteArray())
@@ -202,7 +205,7 @@ class SyncController(private val app: StrataApp) {
                 file.failWrite(out)
                 throw t
             }
-        }.onFailure { Log.w(TAG, "Could not save ${file.baseFile.name}", it) }
+        }.onFailure { Log.w(TAG, "Could not save ${file.baseFile.name}", it) }.isSuccess
     }
 
     internal fun keepZenSpaces(zen: ZenSpaces) {
@@ -215,11 +218,30 @@ class SyncController(private val app: StrataApp) {
         write(bookmarksFile, json.encodeToString(BookmarkNode.serializer(), root))
     }
 
-    private fun forgetDownloads() {
+    internal fun keepRemoteClients(clients: List<RemoteClient>, wipedEngines: Set<String> = emptySet()) {
+        if ("clients" in wipedEngines) {
+            _clients.value = emptyList()
+            return
+        }
+        // Remote tabs are untrusted: the palette opens them through the typed-address path.
+        _clients.value = clients.filter { !it.isStale }.map { client ->
+            client.copy(tabs = client.tabs.filter { Urls.isHttp(it.url) })
+        }
+    }
+
+    private fun forgetZenSpaces(): Boolean {
         _zen.value = null
+        return write(zenFile, null)
+    }
+
+    private fun forgetBookmarks(): Boolean {
         _bookmarks.value = null
-        write(zenFile, null)
-        write(bookmarksFile, null)
+        return write(bookmarksFile, null)
+    }
+
+    private fun forgetDownloads() {
+        forgetZenSpaces()
+        forgetBookmarks()
     }
 
     val deviceName: String
@@ -366,15 +388,16 @@ class SyncController(private val app: StrataApp) {
                     if (_bookmarks.value == null) add("bookmarks")
                     if (newHistorySpace) add("history") // Zen's last 30 days, as on the first sync
                 },
+                onWipeEngine = ::wipeEngine,
             )
             val sync = SyncClient(http, auth, SyncOptions(ignoreBackoff = manual))
             val result = sync.sync(acct, local)
             if (generation.get() != gen) return true // signed out (or in again) during the pass: drop it
             if (result.engineStatus["tabs"] == EngineStatus.SYNCED) sentTabs = local.openTabs
-            _clients.value = result.remoteClients.filter { !it.isStale }
+            keepRemoteClients(result.remoteClients, result.wipedEngines)
             if (result.engineStatus["spaces"] != EngineStatus.UNCHANGED) result.zenSpaces?.let { keepZenSpaces(it) }
             if (result.engineStatus["bookmarks"] != EngineStatus.UNCHANGED) result.bookmarks?.let { keepBookmarks(it) }
-            historySpace?.let { sp ->
+            if ("history" !in result.wipedEngines) historySpace?.let { sp ->
                 val failed = app.history.failedWrites
                 applyHistory(sp.storageId, result, unsynced.map { (item, _) -> item })
                 app.history.awaitWrites()
@@ -406,6 +429,7 @@ class SyncController(private val app: StrataApp) {
                     is SyncException.Backoff -> "The sync server asked to wait a while."
                     is SyncException.Network -> "Couldn't reach the sync server."
                     is SyncException.UpgradeRequired -> e.message ?: "Update Strata to keep syncing."
+                    is SyncException.WipeFailed -> "Couldn't wipe this device's synced data. Sync will retry."
                     else -> "Sync failed. Strata will try again later."
                 },
             )
@@ -419,6 +443,33 @@ class SyncController(private val app: StrataApp) {
             _status.value = _status.value.copy(running = false)
         }
         return true
+    }
+
+    /** Applies a remote engine wipe to local sync state, not the user's tabs, Spaces or saved library. */
+    internal suspend fun wipeEngine(name: String): Boolean = when (name) {
+        "clients" -> { _clients.value = emptyList(); true }
+        "tabs" -> {
+            // Only the remote mirror is engine data; the user's open tabs stay.
+            _clients.value = _clients.value.map { it.copy(tabs = emptyList(), tabGroups = emptyMap()) }
+            true
+        }
+        "history" -> {
+            val space = historySpace()
+            val failed = app.history.failedWrites
+            if (space != null) {
+                app.history.clearHistory(space.storageId)
+                app.history.awaitWrites()
+            }
+            if (app.history.failedWrites != failed) false
+            else {
+                updatePrefs { it.copy(historyDownloadedTo = null) }
+                true
+            }
+        }
+        "bookmarks" -> forgetBookmarks()
+        "spaces" -> forgetZenSpaces()
+        "passwords" -> true // Strata keeps no local logins.
+        else -> false
     }
 
     /**
@@ -447,6 +498,8 @@ class SyncController(private val app: StrataApp) {
     /** Saves what a pass brought for the history Space's [storageId]; [uploaded] are the rows it was given to upload. */
     internal fun applyHistory(storageId: String, result: SyncResult, uploaded: List<HistoryItem>) {
         for (v in result.remoteHistory) {
+            // Sync records are untrusted: never import a non-web address into local history.
+            if (!Urls.isHttp(v.url)) continue
             // Another device's GUID for the page, so its visits from here update that record (not a derived one: we wrote it).
             val guid = v.id.takeIf { it.isNotEmpty() && it != SyncClient.historyGuidForUrl(v.url) }
             app.history.mergeRemoteVisit(storageId, v.url, v.title, v.lastVisitMs, guid)
