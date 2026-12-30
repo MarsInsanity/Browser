@@ -1,5 +1,5 @@
 {
-  "reviewedAt": "2026-12-22",
+  "reviewedAt": "2026-12-30",
   "crest": {
     "repo": "crest-browser/Crest",
     "commit": "eb9ad48787cda9d894714057ddce16c99b419019",
@@ -7,9 +7,9 @@
   },
   "adblock": "0.14.0",
   "ublock": {
-    "gorhill/uBlock": "2025c1699cb1dbdc317713e44b942db64af60143",
-    "uBlockOrigin/uAssets": "3d6c505c9a7981c96ebd715d00957755725e2556",
-    "resources": 266
+    "gorhill/uBlock": "f123c705ad5d4434d61d70aaa77785b89063ddcc",
+    "uBlockOrigin/uAssets": "234276d568251bdd8209e2f02c17a01f5d72a8e2",
+    "resources": 271
   },
   "build": {
     "agp": "8.13.2",
@@ -22,7 +22,8 @@
   "deferred": [
     "Compose BOM 2026.04.01+ (Compose UI 1.11+; latest 2026.12.00): ComposeUiFlags.isSemanticAutofillEnabled is gone. Turning Compose's semantic autofill off is what lets Bitwarden fill web pages (CLAUDE.md). A replacement has to be checked on a device before updating.",
     "Compose BOM 2026.08.00+ also needs compileSdk 37 and AGP 9.1+.",
-    "AGP 9.x (latest 9.5.3) with Gradle 9.x (latest 9.9.4) is a migration: built-in Kotlin, new DSL defaults, and SDK platform 37 in CI and locally. Do it as its own change."
+    "AGP 9.x (latest 9.5.3) with Gradle 9.x (latest 9.9.4) is a migration: built-in Kotlin, new DSL defaults, and SDK platform 37 in CI and locally. Do it as its own change.",
+    "OkHttp 5.5.1 requires compileSdk 37; keep 5.3.2 until the AGP/SDK migration."
   ],
   "tidyModel": {
     "repo": "minishlab/potion-base-8M",

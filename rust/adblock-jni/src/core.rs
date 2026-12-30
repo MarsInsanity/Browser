@@ -107,7 +107,7 @@ fn condition_token(token: &str) -> Option<bool> {
     Some(holds != not)
 }
 
-// adblock-rust (0.13.6) rebuilds a procedural operator's argument token by token through
+// adblock-rust (0.14.0) rebuilds a procedural operator's argument token by token through
 // cssparser, which reads it as CSS: escapes and numbers are rewritten, so `/^Sponsored\s*$/`
 // comes out as `/^Sponsoreds*$/`, `/\d+ ads/` as `/\d + ads/` and `\[0\]` as `[0]`. The arguments
 // are text, regexes or XPath. Before a list is parsed, each ASCII character inside one becomes the
