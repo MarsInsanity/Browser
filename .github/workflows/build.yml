@@ -88,6 +88,18 @@ jobs:
           echo "VERSION_CODE=$(( 1000 + ${{ github.run_number }} ))" >> "$GITHUB_ENV"
           echo "name=0.1.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
+      - name: Decide whether to release
+        id: gate
+        run: |
+          set -euo pipefail
+          release=false
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "schedule" ]; then
+            for b in $RELEASE_BRANCHES; do
+              if [ "$GITHUB_REF_NAME" = "$b" ]; then release=true; fi
+            done
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
       # Robolectric fetches its Android framework jar (~200 MB) from Maven Central into ~/.m2 while the
       # tests run; setup-gradle only caches ~/.gradle.
       - name: Cache Robolectric framework jars
@@ -112,27 +124,36 @@ jobs:
             app/build/test-results/
             sync/build/test-results/
           if-no-files-found: ignore
+          overwrite: true
 
       - name: Build
+        id: apk
         # The signing secrets exist only in this step's environment, and the keystore only while it runs.
         env:
+          RELEASE: ${{ steps.gate.outputs.release }}
           KEYSTORE_B64: ${{ secrets.STRATA_KEYSTORE_BASE64 }}
           STRATA_KEYSTORE_PASSWORD: ${{ secrets.STRATA_KEYSTORE_PASSWORD }}
           STRATA_KEY_ALIAS: ${{ secrets.STRATA_KEY_ALIAS }}
           STRATA_KEY_PASSWORD: ${{ secrets.STRATA_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            export STRATA_KEYSTORE="$RUNNER_TEMP/release.jks"
-            echo "SIGNING_NOTE=Signed with the project's private release key." >> "$GITHUB_ENV"
-          else
-            echo "::warning::STRATA_KEYSTORE_* secrets are not set; signing with the public development key."
-            echo "SIGNING_NOTE=⚠️ Signed with the public development key (add the STRATA_KEYSTORE_* secrets to use a private key)." >> "$GITHUB_ENV"
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$STRATA_KEYSTORE_PASSWORD" ] || [ -z "$STRATA_KEY_ALIAS" ] || [ -z "$STRATA_KEY_PASSWORD" ]; then
+            if [ "$RELEASE" = "true" ]; then
+              echo "::error::All four private signing secrets are required for a release."
+              exit 1
+            fi
+            echo "::warning::Private signing secrets are incomplete; skipping the APK for this non-release run."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          ./gradlew --no-daemon --stacktrace :app:assembleRelease
+          trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          export STRATA_KEYSTORE="$RUNNER_TEMP/release.jks"
+          echo "SIGNING_NOTE=Signed with the project's private release key." >> "$GITHUB_ENV"
+          ./gradlew --no-daemon --stacktrace -PrequireReleaseSigning=true :app:assembleRelease
 
       - name: Collect APK
+        if: steps.apk.outputs.skip != 'true'
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -153,28 +174,20 @@ jobs:
           echo "Signing certificate SHA-256: ${CERT}"
           ls -la dist
 
-      - name: Decide whether to release
-        id: gate
+      - name: Verify the release signing certificate
+        if: steps.gate.outputs.release == 'true'
         env:
           # The SHA-256 digest of the key installed copies were signed with. A release signed with
           # another key (secrets lost or renamed) can't update them. A fork that signs with its own
           # key sets the repository variable.
           EXPECTED_CERT: ${{ vars.STRATA_SIGNING_CERT_SHA256 || '187eec3366a397045e669801f35a9ed56615cfc359fd2c4e9bb1bde8ba768009' }}
         run: |
-          release=false
-          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "schedule" ]; then
-            for b in $RELEASE_BRANCHES; do
-              if [ "${GITHUB_REF_NAME}" = "$b" ]; then release=true; fi
-            done
+          set -euo pipefail
+          norm() { echo "$1" | tr -d ': ' | tr 'A-F' 'a-f'; }
+          if [ "$(norm "$SIGNING_CERT")" != "$(norm "$EXPECTED_CERT")" ]; then
+            echo "::error::APK signed with ${SIGNING_CERT}, expected ${EXPECTED_CERT}: installed copies would refuse this update. Check the STRATA_KEYSTORE_* secrets, or set the repository variable STRATA_SIGNING_CERT_SHA256 on purpose (with a migration note)."
+            exit 1
           fi
-          if [ "$release" = true ]; then
-            norm() { echo "$1" | tr -d ': ' | tr 'A-F' 'a-f'; }
-            if [ "$(norm "$SIGNING_CERT")" != "$(norm "$EXPECTED_CERT")" ]; then
-              echo "::error::APK signed with ${SIGNING_CERT}, expected ${EXPECTED_CERT}: installed copies would refuse this update. Check the STRATA_KEYSTORE_* secrets, or set the repository variable STRATA_SIGNING_CERT_SHA256 on purpose (with a migration note)."
-              exit 1
-            fi
-          fi
-          echo "release=$release" >> "$GITHUB_OUTPUT"
 
       - name: Release notes
         if: steps.gate.outputs.release == 'true'
@@ -191,9 +204,11 @@ jobs:
           } > dist/NOTES.md
 
       - uses: actions/upload-artifact@v4
+        if: steps.apk.outputs.skip != 'true'
         with:
           name: strata-${{ steps.version.outputs.name }}
           path: dist/
+          overwrite: true
 
   # Publishing gets the write token but no signing secrets, and is never cancelled halfway: a
   # cancelled publish could leave the latest release without its APK for Obtainium.
@@ -217,8 +232,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
-        # gh keeps the release a draft until the files are uploaded, then publishes it as latest.
+        # Create a missing release as a draft, then upload/clobber its assets before publishing.
+        # Reruns update the same tag and assets instead of failing on an existing release.
         run: |
-          gh release create "v${VERSION}" "dist/strata-${VERSION}.apk" dist/SHA256SUMS "dist/mapping-${VERSION}.txt.gz" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Strata ${VERSION}" --notes-file dist/NOTES.md --latest
+          set -euo pipefail
+          if ! gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "v${VERSION}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Strata ${VERSION}" --notes-file dist/NOTES.md --draft
+          fi
+          gh release upload "v${VERSION}" --repo "$GITHUB_REPOSITORY" \
+            "dist/strata-${VERSION}.apk" dist/SHA256SUMS "dist/mapping-${VERSION}.txt.gz" --clobber
+          gh release edit "v${VERSION}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Strata ${VERSION}" --notes-file dist/NOTES.md --draft=false --latest

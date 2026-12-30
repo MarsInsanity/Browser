@@ -22,6 +22,10 @@ fun signingValue(env: String, prop: String): String? =
 
 val releaseStoreFile = signingValue("STRATA_KEYSTORE", "storeFile")
 val hasReleaseSigning = releaseStoreFile != null && file(releaseStoreFile).exists()
+val requireReleaseSigning = project.findProperty("requireReleaseSigning") == "true"
+if (requireReleaseSigning && !hasReleaseSigning) {
+    throw GradleException("Private release signing is required; configure STRATA_* or keystore.properties")
+}
 
 android {
     namespace = "app.strata.browser"
@@ -37,8 +41,8 @@ android {
     }
 
     signingConfigs {
-        // Public development key committed to the repo so every build (local or CI) can update
-        // the previous one. Configure the STRATA_* secrets to sign releases with a private key.
+        // Public development key for debug and local builds. CI release builds require the private
+        // STRATA_* key; -PrequireReleaseSigning=true also enforces it locally.
         create("shared") {
             storeFile = file("debug-shared.keystore")
             storePassword = "strata-public-dev"

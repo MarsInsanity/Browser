@@ -47,8 +47,9 @@ Use `-PrustAbis=arm64-v8a` to build a single ABI while developing.
 
 ## Release signing
 
-CI signs releases with the private key from these repository secrets, falling back to the public
-development key in `app/debug-shared.keystore`:
+CI release APKs require the private key from these repository secrets; CI never falls back to the public
+development key in `app/debug-shared.keystore`. A non-release run without the secrets skips the APK after
+its tests. The release gate also checks the signing certificate against the installed-release pin.
 
 | Secret | Value |
 | --- | --- |
@@ -56,6 +57,9 @@ development key in `app/debug-shared.keystore`:
 | `STRATA_KEYSTORE_PASSWORD` | keystore password |
 | `STRATA_KEY_ALIAS` | key alias |
 | `STRATA_KEY_PASSWORD` | key password |
+
+Local builds can use `keystore.properties` or the same `STRATA_*` environment variables. To require a
+private key for a local release build too, run `./gradlew -PrequireReleaseSigning=true :app:assembleRelease`.
 
 ## Layout
 
