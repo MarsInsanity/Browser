@@ -119,4 +119,28 @@ class PageFocusTest {
         assertEquals(listOf(peeked), focused)
         assertEquals(page(promoted), peeked)
     }
+
+    @Test
+    fun aLockedSpaceNeverGetsPageFocus() {
+        val activity = compose.activity
+        val app = activity.application as StrataApp
+        val c = activity.controller
+        val focused = mutableListOf<View>()
+        c.requestPageFocus = { focused += it }
+        val vault = app.store.createSpace("Vault", "V", c.currentSpace().theme)
+        app.store.updateSpaceSettings(vault.id) { it.copy(lockWithBiometrics = true) }
+        val tab = app.store.openTab(vault.id, "https://locked.example/", TabKind.TEMP).id
+        compose.runOnUiThread { c.switchSpace(vault.id); c.select(tab) }
+        compose.waitForIdle()
+        assertEquals(true, app.isLocked(app.store.current.space(vault.id)!!))
+
+        focused.clear()
+        compose.runOnUiThread { c.focusPage(); app.unlock(vault) }
+        compose.waitForIdle()
+        assertEquals("no focus was pending behind the lock", emptyList<View>(), focused)
+        assertNotNull(app.engine.peekSession(tab)?.webView)
+        compose.runOnUiThread { c.focusPage() }
+        compose.waitForIdle()
+        assertEquals(listOf(app.engine.peekSession(tab)?.webView), focused)
+    }
 }

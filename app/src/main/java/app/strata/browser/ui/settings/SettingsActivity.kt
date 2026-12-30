@@ -622,50 +622,76 @@ private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: 
     val spaces = session.orderedSpaces().filter { !it.isPrivate }
     var spaceId by remember { mutableStateOf(spaces.firstOrNull()?.id) }
     val space = session.space(spaceId) ?: return
-    var confirm by remember { mutableStateOf<String?>(null) }
+    // Settings can't ask for the device lock. Re-resolve at action time too, so a re-lock while a
+    // confirmation is open can't clear its data.
+    fun unlockedSpace() = app.store.current.space(space.id)?.takeIf { !app.isLocked(it) }
+    val locked = app.isLocked(space, session)
+    // A re-lock or Space change dismisses the confirmation instead of retargeting or resurrecting it.
+    var confirm by remember(space.id, locked) { mutableStateOf<String?>(null) }
     var version by remember { mutableIntStateOf(0) }
     Section("Space") {
         Choice("Settings for", spaces.map { it.id to it.name }, space.id) { spaceId = it }
     }
-    var shorterHistory by remember { mutableStateOf<Int?>(null) }
-    Section("Keep") {
-        // A Sub-Space group shares its history, so it shares this too.
-        val kept = app.store.groupPrimary(space, session).settings.retentionDays
-        Choice("History", RETENTION_CHOICES, kept) { v ->
-            if (shortensRetention(v, kept)) shorterHistory = v
-            else app.store.updateGroupSettings(space.id) { it.copy(retentionDays = v) }
-        }
-    }
-    shorterHistory?.let { v ->
-        ShorterRetentionDialog("history", v, onConfirm = { app.store.updateGroupSettings(space.id) { it.copy(retentionDays = v) } }, onDismiss = { shorterHistory = null })
-    }
-    val perms = remember(space.storageId, version) { app.history.allSiteSettings(space.storageId) }
-    Section("Site permissions") {
-        if (perms.isEmpty()) Text("No saved permissions", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        for ((host, list) in perms.groupBy { it.host }) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(host, fontSize = 15.sp)
-                    Text(list.joinToString(" · ") { "${it.key}: ${it.value}" }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                TextButton(onClick = { app.history.clearSiteSettings(space.storageId, host); version++ }) { Text("Remove") }
-            }
-        }
-    }
     // Spaces that share sign-ins and history are cleared together: named here and in the dialog.
     val shared = sharedClearNote(session, space)
-    Section("Clear browsing data") {
-        ActionItem("Clear History…", shared.trim().ifEmpty { "Other Spaces aren't affected." }, danger = true) { confirm = "history" }
-        Divider()
-        ActionItem("Clear Cookies and Site Data…", "You'll be signed out of every site in this Space.$shared", danger = true) { confirm = "cookies" }
-        Divider()
-        ActionItem("Clear Cached Images and Files", null) {
-            scope.launch {
-                withContext(Dispatchers.Main) {
-                    runCatching {
-                        WebView(context).apply { Profiles.apply(this, space) }.also { it.clearCache(true); it.destroy() }
+    if (locked) {
+        Note("Unlock ${space.name} in a browser window to see or clear its data.")
+    } else {
+        var shorterHistory by remember { mutableStateOf<Int?>(null) }
+        Section("Keep") {
+            // A Sub-Space group shares its history, so it shares this too.
+            val kept = app.store.groupPrimary(space, session).settings.retentionDays
+            Choice("History", RETENTION_CHOICES, kept) { v ->
+                if (unlockedSpace() != null) {
+                    if (shortensRetention(v, kept)) shorterHistory = v
+                    else app.store.updateGroupSettings(space.id) { it.copy(retentionDays = v) }
+                }
+            }
+        }
+        shorterHistory?.let { v ->
+            ShorterRetentionDialog("history", v, onConfirm = {
+                if (unlockedSpace() != null) app.store.updateGroupSettings(space.id) { it.copy(retentionDays = v) }
+            }, onDismiss = { shorterHistory = null })
+        }
+        val perms = remember(space.storageId, version) { app.history.allSiteSettings(space.storageId) }
+        Section("Site permissions") {
+            if (perms.isEmpty()) Text("No saved permissions", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            for ((host, list) in perms.groupBy { it.host }) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(host, fontSize = 15.sp)
+                        Text(list.joinToString(" · ") { "${it.key}: ${it.value}" }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    app.favicons.clear()
+                    TextButton(onClick = {
+                        unlockedSpace()?.let { target ->
+                            app.history.clearSiteSettings(target.storageId, host)
+                            version++
+                        }
+                    }) { Text("Remove") }
+                }
+            }
+        }
+        Section("Clear browsing data") {
+            ActionItem("Clear History…", shared.trim().ifEmpty { "Other Spaces aren't affected." }, danger = true) {
+                if (unlockedSpace() != null) confirm = "history"
+            }
+            Divider()
+            ActionItem("Clear Cookies and Site Data…", "You'll be signed out of every site in this Space.$shared", danger = true) {
+                if (unlockedSpace() != null) confirm = "cookies"
+            }
+            Divider()
+            ActionItem("Clear Cached Images and Files", null) {
+                if (unlockedSpace() != null) {
+                    scope.launch {
+                        withContext(Dispatchers.Main) {
+                            unlockedSpace()?.let { target ->
+                                runCatching {
+                                    WebView(context).apply { Profiles.apply(this, target) }.also { it.clearCache(true); it.destroy() }
+                                }
+                                app.favicons.clear()
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -694,13 +720,19 @@ private fun Privacy(app: StrataApp, s: AppSettings, session: SessionState, set: 
         Toggle("Allow third-party cookies", s.thirdPartyCookies, "Some sign-ins and embeds need them") { v -> set { it.copy(thirdPartyCookies = v) } }
     }
     confirm?.let { what ->
-        ConfirmDialog(
-            if (what == "history") "Clear history in ${space.name}?" else "Clear cookies and site data in ${space.name}?",
-            (if (what == "history") "Completed visits in this Space are deleted." else "You'll be signed out of every site in this Space.") + shared,
-            confirm = "Clear", danger = true,
-            onConfirm = { if (what == "history") app.history.clearHistory(space.storageId) else Profiles.clearData(space) },
-            onDismiss = { confirm = null },
-        )
+        if (!locked) {
+            ConfirmDialog(
+                if (what == "history") "Clear history in ${space.name}?" else "Clear cookies and site data in ${space.name}?",
+                (if (what == "history") "Completed visits in this Space are deleted." else "You'll be signed out of every site in this Space.") + shared,
+                confirm = "Clear", danger = true,
+                onConfirm = {
+                    unlockedSpace()?.let { target ->
+                        if (what == "history") app.history.clearHistory(target.storageId) else Profiles.clearData(target)
+                    }
+                },
+                onDismiss = { confirm = null },
+            )
+        }
     }
 }
 

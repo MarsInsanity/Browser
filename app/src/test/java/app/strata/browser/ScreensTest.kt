@@ -626,6 +626,36 @@ class PeekScreenTest {
     }
 
     @Test
+    fun aPeekIsDiscardedWhenItsSpaceLocksAgain() {
+        val space = c.currentSpace()
+        compose.runOnUiThread {
+            app.store.updateSpaceSettings(space.id) { it.copy(lockWithBiometrics = true) }
+            app.unlock(space)
+        }
+        val page = peek("https://example.net/relock")
+        compose.runOnUiThread { app.unlockedSpaces.clear() }
+        compose.waitForIdle()
+        assertNull(c.peek)
+        assertNull(app.engine.peekSession(page.tabId))
+    }
+
+    @Test
+    fun aPeekIsDiscardedWhenItsOriginSpaceIsDeleted() {
+        val origin = c.currentSpace()
+        val page = peek("https://example.net/origin")
+        val elsewhere = app.store.createSpace("Elsewhere", "E", origin.theme)
+        compose.runOnUiThread { c.switchSpace(elsewhere.id) }
+        compose.waitForIdle()
+        assertNotNull("an ordinary Space switch keeps the Peek", c.peek)
+        var deleted = false
+        compose.runOnUiThread { deleted = app.deleteSpace(origin.id) }
+        compose.waitForIdle()
+        assertTrue(deleted)
+        assertNull(c.peek)
+        assertNull(app.engine.peekSession(page.tabId))
+    }
+
+    @Test
     fun aLinkFromAPeekOpensInThePeeksSpace() {
         val page = peek()
         val home = c.currentSpace().id

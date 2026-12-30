@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
@@ -213,6 +214,36 @@ class WindowsAndLocksTest {
         c.syncDialog = true
         main.newIntent(view("https://mail-link.test/"))
         assertTrue(c.syncDialog)
+    }
+
+    @Test
+    fun aPeekDoesNotCrossLockOrPrivateBoundaries() {
+        val main = Robolectric.buildActivity(BrowserActivity::class.java).create()
+        val c = main.get().controller
+        val source = app.store.openTab(home().id, "https://home.example/", TabKind.TEMP)
+        fun openPeek(url: String): String {
+            c.peekUrl(url, app.engine.session(source.id))
+            return c.peek!!.session.tabId
+        }
+
+        val lockedPeek = openPeek("https://home.example/locked")
+        c.switchSpace(lockedSpace().id)
+        assertNull(c.peek)
+        assertNull(app.engine.peekSession(lockedPeek))
+
+        c.switchSpace(home().id)
+        val privateEntryPeek = openPeek("https://home.example/private-entry")
+        c.togglePrivate(openStartPage = false)
+        assertNull(c.peek)
+        assertNull(app.engine.peekSession(privateEntryPeek))
+
+        val privateSource = app.store.openTab(app.privateSpace().id, "https://private.example/", TabKind.TEMP)
+        c.peekUrl("https://private.example/secret", app.engine.session(privateSource.id))
+        val privatePeek = c.peek!!.session.tabId
+        c.togglePrivate(openStartPage = false)
+        assertNull(c.peek)
+        assertNull(app.engine.peekSession(privatePeek))
+        main.pause().stop().destroy()
     }
 
     @Test
@@ -502,6 +533,69 @@ class WindowsAndLocksTest {
         compose.onNodeWithText("Material You").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText("main window closes", substring = true).assertExists()
+    }
+
+    @Test
+    fun settingsHidesALockedSpacesPrivacyDataAndActions() {
+        val vault = lockedSpace()
+        app.history.setSiteSetting(vault.storageId, "secret.test", "camera", "allow")
+        app.history.awaitWrites()
+        compose.setContent { SettingsRoot(app, Page.PRIVACY) {} }
+        compose.onNodeWithText("Vault").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Unlock Vault in a browser window", substring = true).assertExists()
+        compose.onNodeWithText("secret.test").assertDoesNotExist()
+        compose.onNodeWithText("KEEP").assertDoesNotExist()
+        compose.onNodeWithText("SITE PERMISSIONS").assertDoesNotExist()
+        compose.onNodeWithText("Clear History…").assertDoesNotExist()
+        compose.onNodeWithText("Clear Cookies and Site Data…").assertDoesNotExist()
+        compose.onNodeWithText("Clear Cached Images and Files").assertDoesNotExist()
+        compose.runOnUiThread { app.unlock(vault) }
+        compose.waitForIdle()
+        compose.onNodeWithText("secret.test").performScrollTo().assertExists()
+        compose.onNodeWithText("Clear History…").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun relockingDismissesAnOpenClearConfirmation() {
+        val vault = lockedSpace()
+        compose.runOnUiThread { app.unlock(vault) }
+        compose.setContent { SettingsRoot(app, Page.PRIVACY) {} }
+        compose.onNodeWithText("Vault").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Clear History…").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Clear history in Vault?").assertExists()
+        compose.runOnUiThread { app.unlockedSpaces.clear() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Clear history in Vault?").assertDoesNotExist()
+        compose.runOnUiThread { app.unlock(vault) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Clear history in Vault?").assertDoesNotExist()
+    }
+
+    @Test
+    fun relockingBeforeConfirmationDoesntClearSpaceHistory() {
+        val vault = lockedSpace()
+        compose.runOnUiThread { app.unlock(vault) }
+        app.history.recordVisit(vault.storageId, "https://secret.test/", "Secret")
+        app.history.awaitWrites()
+        compose.setContent { SettingsRoot(app, Page.PRIVACY) {} }
+        compose.onNodeWithText("Vault").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Clear History…").performScrollTo().performClick()
+        compose.waitForIdle()
+        val confirmClick = compose.onNodeWithText("Clear").fetchSemanticsNode()
+            .config[SemanticsActions.OnClick].action
+        assertNotNull("the Clear button's click action", confirmClick)
+        compose.runOnUiThread {
+            app.unlockedSpaces.clear()
+            confirmClick?.invoke()
+        }
+        compose.waitForIdle()
+        app.history.awaitWrites()
+        assertEquals(listOf("https://secret.test/"), app.history.recent(vault.storageId).map { it.url })
+        compose.onNodeWithText("Clear history in Vault?").assertDoesNotExist()
     }
 
     @Test

@@ -84,7 +84,13 @@ fun PeekOverlay(c: WindowController) {
     val peek = c.peek ?: return
     val colors = LocalSpaceColors.current
     val state by c.store.state.collectAsState()
-    val space = state.space(peek.spaceId) ?: c.currentSpace()
+    val current = c.currentSpace(state)
+    val origin = state.space(peek.spaceId)
+    val hidden = c.peekHidden(state)
+    // Store-side deletion and a re-lock do not call switchSpace; hide at once, then discard through the same guard.
+    LaunchedEffect(current.id, origin?.id, hidden) { c.closePeekAtBoundary(state) }
+    if (hidden) return
+    val space = origin ?: current
     val host = c.activity ?: return
     val entrance = remember(peek.session.tabId) { Animatable(0.85f) }
     LaunchedEffect(peek.session.tabId) { entrance.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) }

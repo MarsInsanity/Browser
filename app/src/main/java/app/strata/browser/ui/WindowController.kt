@@ -518,6 +518,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
         store.updateWindow(windowId) { it.copy(spaceId = spaceId) }
         utility = null
         clearMultiSelection()
+        closePeekAtBoundary()
     }
 
     fun cycleSpace(delta: Int) {
@@ -658,7 +659,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
      * opened as a Peek or in another window keeps the keyboard there.
      */
     fun focusPage(where: OpenIn = OpenIn.CURRENT) {
-        if (where == OpenIn.PEEK || where == OpenIn.NEW_WINDOW) return
+        if (where == OpenIn.PEEK || where == OpenIn.NEW_WINDOW || app.isLocked(currentSpace())) return
         val id = focusedTabId() ?: return
         val s = engine.peekSession(id)
         val v = s?.webView
@@ -823,6 +824,19 @@ class WindowController(val app: StrataApp, val windowId: String) {
         engine.discardPeek(p.session.tabId)
         peek = null
         if (hadKeyboard) focusPage()
+    }
+
+    /** Whether the open Peek must not stay attached in [s]'s current lock/private context. */
+    internal fun peekHidden(s: SessionState = store.current): Boolean {
+        val p = peek ?: return false
+        val current = currentSpace(s)
+        val origin = s.space(p.spaceId)
+        return app.isLocked(current, s) || origin?.isPrivate != current.isPrivate || hidesPagesOf(origin, s)
+    }
+
+    /** Ordinary Space switches keep a Peek for its page's background links; lock/private boundaries do not. */
+    internal fun closePeekAtBoundary(s: SessionState = store.current) {
+        if (peekHidden(s)) closePeek()
     }
 
     /**
@@ -1549,6 +1563,7 @@ class WindowController(val app: StrataApp, val windowId: String) {
             store.updateWindow(windowId) { it.copy(beforePrivateSpaceId = currentSpace().id, spaceId = sp.id) }
             if (openStartPage && store.current.tabsIn(sp.id).isEmpty()) newTab()
         }
+        closePeekAtBoundary()
     }
 
     fun newWindow(blank: Boolean = false, privateWindow: Boolean = false) {
