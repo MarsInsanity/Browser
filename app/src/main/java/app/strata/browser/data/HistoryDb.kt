@@ -127,11 +127,11 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
                     )
                     id
                 } else {
-                    db.insert("history", null, ContentValues().apply {
+                    db.insertOrThrow("history", null, ContentValues().apply {
                         put("storage_id", storageId); put("url", url); put("title", title); put("last_visit", now)
                     })
                 }
-                db.insert("visits", null, ContentValues().apply { put("history_id", rowId); put("time", now); put("transition", transition) })
+                db.insertOrThrow("visits", null, ContentValues().apply { put("history_id", rowId); put("time", now); put("transition", transition) })
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
@@ -279,11 +279,12 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
     fun archiveTab(tab: Tab, storageId: String) {
         if (tab.url.startsWith("about:") && tab.title.isBlank()) return
         write {
-            writableDatabase.insertWithOnConflict("archive", null, ContentValues().apply {
+            val row = writableDatabase.insertWithOnConflict("archive", null, ContentValues().apply {
                 put("id", tab.id); put("storage_id", storageId); put("space_id", tab.spaceId); put("url", tab.url)
                 put("title", tab.displayTitle); put("closed_at", System.currentTimeMillis())
                 put("tab_json", json.encodeToString(Tab.serializer(), tab))
             }, SQLiteDatabase.CONFLICT_REPLACE)
+            check(row != -1L) { "archive insert failed" }
             _archiveVersion.value++
         }
     }
@@ -384,9 +385,10 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
             if (value == null) {
                 writableDatabase.delete("site_settings", "storage_id=? AND host=? AND key=?", arrayOf(storageId, host, key))
             } else {
-                writableDatabase.insertWithOnConflict("site_settings", null, ContentValues().apply {
+                val row = writableDatabase.insertWithOnConflict("site_settings", null, ContentValues().apply {
                     put("storage_id", storageId); put("host", host); put("key", key); put("value", value)
                 }, SQLiteDatabase.CONFLICT_REPLACE)
+                check(row != -1L) { "site_settings insert failed" }
             }
         }
     }
@@ -412,10 +414,11 @@ class HistoryDb(context: Context) : SQLiteOpenHelper(context, "strata.db", null,
     fun recordDownload(id: Long, url: String, fileName: String, mime: String?, storageId: String?) {
         if (storageId != null && isPrivateStorage(storageId)) { privateDownloads[id] = storageId; return }
         write {
-            writableDatabase.insertWithOnConflict("downloads", null, ContentValues().apply {
-                put("id", id); put("url", url); put("file_name", fileName); put("mime", mime)
-                put("created_at", System.currentTimeMillis()); put("storage_id", storageId)
-            }, SQLiteDatabase.CONFLICT_REPLACE)
+            // execSQL throws on failure; insertWithOnConflict also returns -1 for a successful explicit id of -1.
+            writableDatabase.execSQL(
+                "INSERT OR REPLACE INTO downloads(id, url, file_name, mime, created_at, storage_id) VALUES(?,?,?,?,?,?)",
+                arrayOf<Any?>(id, url, fileName, mime, System.currentTimeMillis(), storageId),
+            )
         }
     }
 

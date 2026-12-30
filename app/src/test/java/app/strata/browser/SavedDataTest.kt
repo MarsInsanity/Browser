@@ -150,13 +150,16 @@ class SavedDataTest {
         db.recordVisit("s", "https://before.test/", "Before")
         db.awaitWrites()
         setFull(db, true)
+        val beforeFailures = db.failedWrites
         val crashes = uncaught {
             db.archiveTab(Tab(spaceId = "s", url = "https://closed.test/", title = "x".repeat(300_000)), "s")
             db.recordVisit("s", "https://full.test/" + "y".repeat(300_000), "Full")
             db.setSiteSetting("s", "z".repeat(300_000), "zoom", "125")
+            db.recordDownload(-1L, "https://download.test/" + "y".repeat(300_000), "file.bin", "application/octet-stream", "s")
             db.awaitWrites()
         }
         assertEquals(emptyList<Throwable>(), crashes)
+        assertEquals("every failed insert is counted", beforeFailures + 4, db.failedWrites)
         // A page downloaded by a sync pass: the pass has to hear that it wasn't kept, or it is never downloaded again.
         val failed = db.failedWrites
         db.mergeRemoteVisit("s", "https://zen.test/" + "w".repeat(300_000), "Zen", 1)
@@ -166,6 +169,15 @@ class SavedDataTest {
         db.recordVisit("s", "https://after.test/", "After")
         db.awaitWrites()
         assertEquals("works again once there is room", setOf("https://before.test/", "https://after.test/"), db.recent("s").map { it.url }.toSet())
+        val failures = db.failedWrites
+        db.recordDownload(-1L, "content://media/external/downloads/1", "file.bin", "application/octet-stream", "s")
+        db.awaitWrites()
+        assertEquals("a successful MediaStore id of -1 is not a failure", failures, db.failedWrites)
+        assertEquals(listOf(-1L), db.downloadIds(storageId = "s"))
+        db.readableDatabase.rawQuery("SELECT COUNT(*) FROM visits WHERE history_id NOT IN (SELECT id FROM history)", null).use {
+            assertTrue(it.moveToFirst())
+            assertEquals("no orphan visits", 0, it.getInt(0))
+        }
     }
 
     @Test
